@@ -34,26 +34,40 @@ git push origin v0.2.0
    - runs `scripts/make-latest-json.sh <version> <base_url> dist`;
    - uploads `releases/<version>/*` and `releases/latest.json` to Cloudflare R2
      (the manifest with `Cache-Control: no-cache`);
-   - creates a GitHub Release with the tarballs attached.
+   - creates a GitHub Release with the tarballs and their `.sha256` files
+     attached (or uploads them with `--clobber` when the release already
+     exists).
 
 The website's `install.sh` and `foxai update` both read
 `<DOWNLOAD_BASE_URL>/releases/latest.json`.
 
-The workflow serializes releases with a repository-wide `concurrency` group so
-two tag pushes cannot race on `releases/latest.json`. Every third-party action
-is pinned to a full commit SHA (with the human-readable version in a comment),
-because the publish job holds signing and R2 credentials.
+The build job uses a per-tag `concurrency` group, so re-pushing one tag does
+not start it twice while different tags still build in parallel. The publish
+job uses a single `release-publish` group (with `cancel-in-progress: false`) so
+two releases cannot race on `releases/latest.json`. The GitHub Release step is
+idempotent: it creates the release, or uploads the tarballs and `.sha256` files
+with `--clobber` if it already exists. Every third-party action is pinned to a
+full commit SHA (with the human-readable version in a comment), because the
+publish job holds signing and R2 credentials.
+
+`crates/foxai-app/tauri.conf.json` sets `productName` to `FoxAI` (so the bundle
+is `FoxAI.app` without a rename), `identifier` to `ai.fox.app`, and
+`bundle.macOS.minimumSystemVersion` to `12.0`.
 
 ## Scripts
 
 Both scripts are `bash` with `set -euo pipefail` and are `shellcheck`-clean.
+`.github/workflows/ci.yml` runs `shellcheck` on them and a smoke test that
+generates `latest.json` from fixture tarballs and checks the JSON with `jq`.
 
 ### `scripts/package-macos.sh <version> <arch>`
 
 `<version>` has no leading `v` (`0.2.0`); `<arch>` is `arm64` or `x64`. It:
 
 - builds `foxai` for `aarch64-apple-darwin` / `x86_64-apple-darwin`;
-- builds `FoxAI.app` with `cargo tauri build --bundles app --target <triple>`;
+- builds `FoxAI.app` with `cargo tauri build --bundles app --target <triple>`,
+  run from `crates/foxai-app` so tauri-cli finds `tauri.conf.json` (the
+  workspace target directory stays at the repository root);
 - builds the Swift audio helper for the target architecture and copies it to
   `FoxAI.app/Contents/MacOS/foxai-audio-tap`. Both arches target macOS 14.2
   because the helper uses the 14.2 Core Audio process-tap API, which does not

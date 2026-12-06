@@ -93,7 +93,9 @@ fn bundle_executable(app: &Path) -> Option<PathBuf> {
             return Some(candidate);
         }
     }
-    for name in ["foxai-app", "Fox AI"] {
+    // `FoxAI` is the bundle's product name; `foxai-app` is the crate binary
+    // name and `Fox AI` an older product name.
+    for name in ["foxai-app", "FoxAI", "Fox AI"] {
         let candidate = macos.join(name);
         if candidate.is_file() {
             return Some(candidate);

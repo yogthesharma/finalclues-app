@@ -20,6 +20,18 @@ version="$1"
 base_url="${2%/}"
 dist_dir="$3"
 
+if [ -z "$base_url" ]; then
+  echo "error: base_url must not be empty" >&2
+  exit 2
+fi
+case "$base_url" in
+  https://*) ;;
+  *)
+    echo "error: base_url must start with https:// (got '$base_url')" >&2
+    exit 2
+    ;;
+esac
+
 if [ ! -d "$dist_dir" ]; then
   echo "error: dist directory '$dist_dir' does not exist" >&2
   exit 1

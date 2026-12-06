@@ -5,18 +5,17 @@ on:
     tags:
       - "v*"
 
-# Serialize releases for the repository so two overlapping tag pushes cannot
-# race on releases/latest.json.
-concurrency:
-  group: release-${{ github.repository }}
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
 jobs:
   build:
     name: macos-${{ matrix.arch }}
+    # A per-tag group keeps re-pushes of the same tag from running twice while
+    # letting different tags build in parallel. Publishing is serialized below.
+    concurrency:
+      group: release-build-${{ github.ref }}
+      cancel-in-progress: false
     # macos-13 was retired. Build both arches on macos-14: arm64 natively and
     # x64 by adding the x86_64-apple-darwin target and passing --target to
     # package-macos.sh.
@@ -113,6 +112,11 @@ jobs:
     name: Publish
     needs: build
     runs-on: ubuntu-latest
+    # Serialize every publish so two releases cannot race on
+    # releases/latest.json (last writer wins, and it should be the newest).
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -151,11 +155,16 @@ jobs:
             --cache-control "no-cache" \
             --content-type "application/json"
 
-      - name: Create GitHub Release
+      - name: Create or update the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --title "Fox AI $VERSION" \
-            --generate-notes \
-            dist/foxai-*.tar.gz
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" \
+              dist/foxai-*.tar.gz dist/foxai-*.tar.gz.sha256 --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "Fox AI $VERSION" \
+              --generate-notes \
+              dist/foxai-*.tar.gz dist/foxai-*.tar.gz.sha256
+          fi

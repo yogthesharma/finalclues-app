@@ -61,10 +61,25 @@ fi
 echo "==> Building foxai ($target)"
 cargo build --release --target "$target" -p foxai-cli
 
-echo "==> Building the Fox AI app bundle ($target)"
-cargo tauri build --bundles app --target "$target"
+echo "==> Building the FoxAI.app bundle ($target)"
+# tauri-cli resolves the app from its working directory, so build from the app
+# crate; the workspace target directory stays at the repository root.
+( cd crates/foxai-app && cargo tauri build --bundles app --target "$target" )
 
-bundle_dir="target/$target/release/bundle/macos"
+bundle_dir=""
+for candidate in \
+  "target/$target/release/bundle/macos" \
+  "crates/foxai-app/target/$target/release/bundle/macos"; do
+  if [ -d "$candidate" ]; then
+    bundle_dir="$candidate"
+    break
+  fi
+done
+if [ -z "$bundle_dir" ]; then
+  echo "error: no bundle directory was produced for $target" >&2
+  exit 1
+fi
+
 app_source=""
 for candidate in "$bundle_dir"/*.app; do
   if [ -d "$candidate" ]; then
