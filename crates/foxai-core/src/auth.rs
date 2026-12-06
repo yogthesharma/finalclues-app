@@ -1,0 +1,263 @@
+//! Login state: device flow, access token caching and refresh rotation.
+//!
+//! The access token lives in memory only (C1). The refresh token is stored
+//! through a [`TokenStore`]; every refresh returns a new refresh token and the
+//! old one is replaced immediately.
+
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use thiserror::Error;
+use tokio::time::sleep;
+
+use crate::api::{
+    AcceptNoticeResponse, ApiClient, ApiError, DeviceCodeRequest, DeviceCodeResponse,
+    DevicePollOutcome, DeviceTokenResponse, MeResponse,
+};
+use crate::token_store::{TokenStore, TokenStoreError};
+
+/// Refresh the access token when less than this much lifetime remains (C1).
+pub const REFRESH_MARGIN: Duration = Duration::from_secs(5 * 60);
+
+/// Polling behaviour for the device flow. Production uses the server-provided
+/// interval and a 5 second `slow_down` increment; tests inject short values.
+#[derive(Debug, Clone, Copy)]
+pub struct PollTiming {
+    /// Override the initial interval returned by fox-api.
+    pub initial_interval: Option<Duration>,
+    /// Amount added to the interval on `slow_down` (C2 requires 5 seconds).
+    pub slow_down_increment: Duration,
+}
+
+impl Default for PollTiming {
+    fn default() -> Self {
+        Self {
+            initial_interval: None,
+            slow_down_increment: Duration::from_secs(5),
+        }
+    }
+}
+
+/// Errors from authentication.
+#[derive(Debug, Error)]
+pub enum AuthError {
+    /// There is no stored refresh token.
+    #[error("not logged in; please run `foxai login`")]
+    NotLoggedIn,
+    /// fox-api rejected the refresh token; it has been deleted.
+    #[error("your session has expired; please run `foxai login`")]
+    SessionExpired,
+    /// The user clicked Deny on the device page.
+    #[error("login was denied")]
+    LoginDenied,
+    /// The device code expired before the user approved it.
+    #[error("the login code expired; run `foxai login` again")]
+    CodeExpired,
+    /// The token store failed.
+    #[error("token storage failed: {0}")]
+    TokenStore(#[from] TokenStoreError),
+    /// The HTTP request failed.
+    #[error(transparent)]
+    Api(#[from] ApiError),
+}
+
+#[derive(Debug, Clone)]
+struct CachedAccess {
+    token: String,
+    expires_at: Instant,
+}
+
+/// Holds the in-memory access token and coordinates login and refresh.
+pub struct AuthManager {
+    api: ApiClient,
+    store: Arc<dyn TokenStore>,
+    access: RwLock<Option<CachedAccess>>,
+}
+
+impl AuthManager {
+    /// Create an auth manager. The token store is shared with the caller so a
+    /// GUI can observe the same keychain entry.
+    pub fn new(api: ApiClient, store: Arc<dyn TokenStore>) -> Self {
+        Self {
+            api,
+            store,
+            access: RwLock::new(None),
+        }
+    }
+
+    /// The underlying HTTP client.
+    pub fn api(&self) -> &ApiClient {
+        &self.api
+    }
+
+    /// True when a refresh token is stored. This touches the keychain.
+    pub fn is_logged_in(&self) -> bool {
+        match self.store.get_refresh_token() {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(err) => {
+                tracing::warn!(error = %err, "could not read the refresh token");
+                false
+            }
+        }
+    }
+
+    /// Cache an access token returned by login or notice acceptance.
+    pub fn set_access_token(&self, token: impl Into<String>, expires_in: u64) {
+        let cached = CachedAccess {
+            token: token.into(),
+            expires_at: Instant::now() + Duration::from_secs(expires_in),
+        };
+        *self
+            .access
+            .write()
+            .expect("auth access token lock is not poisoned") = Some(cached);
+    }
+
+    /// The cached access token, if it still has more than [`REFRESH_MARGIN`]
+    /// left.
+    pub fn cached_access_token(&self) -> Option<String> {
+        let cached = self
+            .access
+            .read()
+            .expect("auth access token lock is not poisoned")
+            .clone()?;
+        let remaining = cached.expires_at.saturating_duration_since(Instant::now());
+        (remaining > REFRESH_MARGIN).then_some(cached.token)
+    }
+
+    fn clear_access_token(&self) {
+        *self
+            .access
+            .write()
+            .expect("auth access token lock is not poisoned") = None;
+    }
+
+    fn expire_session(&self) -> AuthError {
+        if let Err(err) = self.store.delete_refresh_token() {
+            tracing::warn!(error = %err, "could not delete the rejected refresh token");
+        }
+        self.clear_access_token();
+        AuthError::SessionExpired
+    }
+
+    /// Return a valid access token, refreshing when needed.
+    pub async fn access_token(&self) -> Result<String, AuthError> {
+        if let Some(token) = self.cached_access_token() {
+            return Ok(token);
+        }
+        self.refresh_access_token().await
+    }
+
+    /// Refresh unconditionally from the stored refresh token. Stores the
+    /// rotated refresh token before returning the new access token.
+    pub async fn refresh_access_token(&self) -> Result<String, AuthError> {
+        let refresh_token = self
+            .store
+            .get_refresh_token()?
+            .ok_or(AuthError::NotLoggedIn)?;
+
+        match self.api.refresh(&refresh_token).await {
+            Ok(response) => {
+                self.store.set_refresh_token(&response.refresh_token)?;
+                let token = response.access_token;
+                self.set_access_token(&token, response.expires_in);
+                Ok(token)
+            }
+            Err(err) if err.is_unauthorized() => Err(self.expire_session()),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// `POST /api/device/code`; show the code to the user, then poll with
+    /// [`Self::wait_for_device_login`].
+    pub async fn start_device_login(
+        &self,
+        request: &DeviceCodeRequest,
+    ) -> Result<DeviceCodeResponse, AuthError> {
+        Ok(self.api.start_device_code(request).await?)
+    }
+
+    /// Poll until the user approves, denies, or the code expires. On success
+    /// the refresh token is stored and the access token cached.
+    pub async fn wait_for_device_login(
+        &self,
+        code: &DeviceCodeResponse,
+        timing: PollTiming,
+    ) -> Result<DeviceTokenResponse, AuthError> {
+        let mut interval = timing
+            .initial_interval
+            .unwrap_or_else(|| Duration::from_secs(code.interval.max(1)));
+        let deadline = Instant::now() + Duration::from_secs(code.expires_in);
+
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(AuthError::CodeExpired);
+            }
+            sleep(interval.min(deadline.saturating_duration_since(now))).await;
+            if Instant::now() >= deadline {
+                return Err(AuthError::CodeExpired);
+            }
+
+            match self.api.poll_device_token(&code.device_code).await? {
+                DevicePollOutcome::Success(response) => {
+                    self.store.set_refresh_token(&response.refresh_token)?;
+                    self.set_access_token(&response.access_token, response.expires_in);
+                    return Ok(response);
+                }
+                DevicePollOutcome::Pending => {}
+                DevicePollOutcome::SlowDown => {
+                    interval = interval.saturating_add(timing.slow_down_increment);
+                }
+                DevicePollOutcome::AccessDenied => return Err(AuthError::LoginDenied),
+                DevicePollOutcome::ExpiredToken => return Err(AuthError::CodeExpired),
+            }
+        }
+    }
+
+    /// `GET /api/me`.
+    pub async fn me(&self) -> Result<MeResponse, AuthError> {
+        let token = self.access_token().await?;
+        match self.api.me(&token).await {
+            Ok(me) => Ok(me),
+            Err(err) if err.is_unauthorized() => Err(self.expire_session()),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// `POST /api/notice/accept`; caches the new access token.
+    pub async fn accept_notice(&self, version: i64) -> Result<AcceptNoticeResponse, AuthError> {
+        let token = self.access_token().await?;
+        match self.api.accept_notice(&token, version).await {
+            Ok(response) => {
+                self.set_access_token(&response.access_token, response.expires_in);
+                Ok(response)
+            }
+            Err(err) if err.is_unauthorized() => Err(self.expire_session()),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Revoke this device (best effort) and delete the stored refresh token.
+    /// Network and revocation errors are logged but do not prevent the local
+    /// logout.
+    pub async fn logout(&self, device_id: Option<&str>) -> Result<(), AuthError> {
+        if let Some(device_id) = device_id.filter(|id| !id.is_empty()) {
+            match self.access_token().await {
+                Ok(token) => {
+                    if let Err(err) = self.api.revoke_device(&token, device_id).await {
+                        tracing::warn!(error = %err, "could not revoke the device; logging out locally");
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "could not get an access token to revoke the device");
+                }
+            }
+        }
+
+        self.store.delete_refresh_token()?;
+        self.clear_access_token();
+        Ok(())
+    }
+}

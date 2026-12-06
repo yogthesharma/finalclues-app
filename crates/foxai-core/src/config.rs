@@ -1,0 +1,819 @@
+//! The Fox AI configuration file.
+//!
+//! `config.toml` holds user preferences only. It is parsed into typed structs
+//! for reading, and edited through [`toml_edit`] so that comments and unknown
+//! keys written by a newer version of the app survive a `foxai config set`.
+//!
+//! Keys are addressed as dotted paths (`voice.capture_mic`) and are checked
+//! against the schema in [`KEYS`] before anything is written.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use toml_edit::{DocumentMut, Item, Table, Value};
+
+/// Placeholder used until the production domain is chosen (contracts use
+/// `https://api.<domain>`). Set `account.api_base_url` to the real API.
+pub const DEFAULT_API_BASE_URL: &str = "https://api.<domain>";
+/// Placeholder used until the production domain is chosen.
+pub const DEFAULT_REALTIME_URL: &str = "wss://rt.<domain>/ws";
+
+/// The values in `[shortcuts]`: action, default accelerator, description.
+pub const SHORTCUTS: &[(&str, &str, &str)] = &[
+    ("screenshot", "CmdOrCtrl+Shift+S", "Take a screenshot"),
+    (
+        "toggle_overlay",
+        "CmdOrCtrl+Shift+Space",
+        "Show or hide the answer overlay",
+    ),
+    (
+        "error_capture",
+        "CmdOrCtrl+Shift+E",
+        "Capture an error from the screen",
+    ),
+    ("dictation", "Alt+M", "Start and stop dictation"),
+];
+
+/// A configuration value type, used for `config get/set` type checking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueKind {
+    /// TOML boolean.
+    Bool,
+    /// TOML integer.
+    Int,
+    /// TOML float.
+    Float,
+    /// TOML string.
+    String,
+    /// TOML array of strings.
+    StringList,
+}
+
+impl ValueKind {
+    /// Human-readable expectation for error messages.
+    pub fn expected(self) -> &'static str {
+        match self {
+            Self::Bool => "a boolean (true or false)",
+            Self::Int => "an integer",
+            Self::Float => "a number",
+            Self::String => "a string",
+            Self::StringList => "a list of strings (comma separated or a JSON array)",
+        }
+    }
+}
+
+/// One settable configuration key.
+#[derive(Debug, Clone, Copy)]
+pub struct KeySpec {
+    /// Dotted path, for example `voice.capture_mic`.
+    pub path: &'static str,
+    /// Type of the value.
+    pub kind: ValueKind,
+    /// One-line description shown by `foxai config list` and docs.
+    pub description: &'static str,
+}
+
+/// Every settable configuration key. Shortcut actions are added dynamically.
+pub const KEYS: &[KeySpec] = &[
+    KeySpec {
+        path: "account.api_base_url",
+        kind: ValueKind::String,
+        description: "fox-api base URL",
+    },
+    KeySpec {
+        path: "account.realtime_url",
+        kind: ValueKind::String,
+        description: "fox-realtime WebSocket URL",
+    },
+    KeySpec {
+        path: "account.device_id",
+        kind: ValueKind::String,
+        description: "device id assigned by fox-api (set automatically)",
+    },
+    KeySpec {
+        path: "account.email",
+        kind: ValueKind::String,
+        description: "email cached at login for `foxai status`",
+    },
+    KeySpec {
+        path: "voice.capture_mic",
+        kind: ValueKind::Bool,
+        description: "capture the microphone in addition to system audio",
+    },
+    KeySpec {
+        path: "voice.programming_language",
+        kind: ValueKind::String,
+        description: "preferred programming language for answers",
+    },
+    KeySpec {
+        path: "voice.auto_screenshot",
+        kind: ValueKind::Bool,
+        description: "allow Fox AI to take screenshots when a question refers to the screen",
+    },
+    KeySpec {
+        path: "voice.stt_keyterms",
+        kind: ValueKind::StringList,
+        description: "words to bias speech recognition towards",
+    },
+    KeySpec {
+        path: "project.workspace_dir",
+        kind: ValueKind::String,
+        description: "project folder to share with Fox AI (empty disables project mode)",
+    },
+    KeySpec {
+        path: "profile.resume_path",
+        kind: ValueKind::String,
+        description: "résumé file to attach",
+    },
+    KeySpec {
+        path: "profile.profile_path",
+        kind: ValueKind::String,
+        description: "profile file to attach",
+    },
+    KeySpec {
+        path: "ui.opacity",
+        kind: ValueKind::Float,
+        description: "answer overlay opacity, between 0.0 and 1.0",
+    },
+    KeySpec {
+        path: "ui.click_through",
+        kind: ValueKind::Bool,
+        description: "let clicks pass through the overlay",
+    },
+    KeySpec {
+        path: "notice.accepted_version",
+        kind: ValueKind::Int,
+        description: "privacy and usage notice version the user accepted",
+    },
+];
+
+/// Keys for the four shortcut actions: `shortcuts.<action>`.
+pub fn shortcut_specs() -> impl Iterator<Item = KeySpec> {
+    SHORTCUTS.iter().map(|(action, _, description)| KeySpec {
+        path: match *action {
+            "screenshot" => "shortcuts.screenshot",
+            "toggle_overlay" => "shortcuts.toggle_overlay",
+            "error_capture" => "shortcuts.error_capture",
+            "dictation" => "shortcuts.dictation",
+            _ => "shortcuts.unknown",
+        },
+        kind: ValueKind::String,
+        description,
+    })
+}
+
+fn shortcut_defaults() -> BTreeMap<String, String> {
+    SHORTCUTS
+        .iter()
+        .map(|(action, accelerator, _)| ((*action).to_owned(), (*accelerator).to_owned()))
+        .collect()
+}
+
+/// `[account]` settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccountConfig {
+    /// Base URL of fox-api, including scheme and no trailing slash.
+    pub api_base_url: String,
+    /// WebSocket URL of fox-realtime.
+    pub realtime_url: String,
+    /// Device id assigned by fox-api at login. Not a secret.
+    pub device_id: String,
+    /// Last email returned by fox-api, used by `foxai status`.
+    pub email: String,
+}
+
+impl Default for AccountConfig {
+    fn default() -> Self {
+        Self {
+            api_base_url: DEFAULT_API_BASE_URL.to_owned(),
+            realtime_url: DEFAULT_REALTIME_URL.to_owned(),
+            device_id: String::new(),
+            email: String::new(),
+        }
+    }
+}
+
+/// `[voice]` settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceConfig {
+    /// Capture the microphone as well as system audio.
+    pub capture_mic: bool,
+    /// Preferred programming language for answers.
+    pub programming_language: String,
+    /// Allow Fox AI to take screenshots when the other side refers to the screen.
+    pub auto_screenshot: bool,
+    /// Terms passed to the speech-to-text provider to improve recognition.
+    pub stt_keyterms: Vec<String>,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self {
+            capture_mic: true,
+            programming_language: "python".to_owned(),
+            auto_screenshot: true,
+            stt_keyterms: Vec::new(),
+        }
+    }
+}
+
+/// `[project]` settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProjectConfig {
+    /// Folder scanned as the project workspace; empty disables project mode.
+    pub workspace_dir: String,
+}
+
+/// `[profile]` settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProfileConfig {
+    /// Résumé file path; empty means none.
+    pub resume_path: String,
+    /// Profile file path; empty means none.
+    pub profile_path: String,
+}
+
+/// `[ui]` settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiConfig {
+    /// Answer overlay opacity, between 0.0 and 1.0.
+    pub opacity: f64,
+    /// Let mouse clicks pass through the overlay.
+    pub click_through: bool,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            opacity: 0.95,
+            click_through: false,
+        }
+    }
+}
+
+/// `[notice]` settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct NoticeConfig {
+    /// Privacy and usage notice version accepted by the user; 0 means none.
+    pub accepted_version: i64,
+}
+
+/// The complete typed configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// `[account]`
+    pub account: AccountConfig,
+    /// `[voice]`
+    pub voice: VoiceConfig,
+    /// `[project]`
+    pub project: ProjectConfig,
+    /// `[profile]`
+    pub profile: ProfileConfig,
+    /// `[shortcuts]`, action name to accelerator string.
+    pub shortcuts: BTreeMap<String, String>,
+    /// `[ui]`
+    pub ui: UiConfig,
+    /// `[notice]`
+    pub notice: NoticeConfig,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            account: AccountConfig::default(),
+            voice: VoiceConfig::default(),
+            project: ProjectConfig::default(),
+            profile: ProfileConfig::default(),
+            shortcuts: shortcut_defaults(),
+            ui: UiConfig::default(),
+            notice: NoticeConfig::default(),
+        }
+    }
+}
+
+/// Errors from reading, validating or writing the configuration.
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    /// The file could not be read.
+    #[error("failed to read {path}: {source}")]
+    Read {
+        /// Path that failed.
+        path: PathBuf,
+        /// Underlying I/O error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The file could not be written.
+    #[error("failed to write {path}: {source}")]
+    Write {
+        /// Path that failed.
+        path: PathBuf,
+        /// Underlying I/O error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The file is not valid TOML or has the wrong types.
+    #[error("invalid configuration in {path}: {message}")]
+    Parse {
+        /// Path that failed.
+        path: PathBuf,
+        /// Parser or deserializer message.
+        message: String,
+    },
+    /// A key outside the schema was requested.
+    #[error("unknown config key `{key}`. Valid keys are: {valid}")]
+    UnknownKey {
+        /// The attempted key.
+        key: String,
+        /// Comma-separated list of valid keys.
+        valid: String,
+    },
+    /// The value cannot be stored in the key.
+    #[error("invalid value for `{key}`: expected {expected}, got `{value}`")]
+    InvalidValue {
+        /// The key being set.
+        key: String,
+        /// Expected type description.
+        expected: &'static str,
+        /// The raw value.
+        value: String,
+    },
+    /// Serializing the typed configuration failed.
+    #[error("failed to serialize configuration: {0}")]
+    Serialize(String),
+}
+
+/// Return the schema entry for a key, including shortcut actions.
+pub fn key_spec(key: &str) -> Option<KeySpec> {
+    if let Some(action) = key.strip_prefix("shortcuts.") {
+        return SHORTCUTS.iter().find(|(name, _, _)| *name == action).map(
+            |(name, _, description)| KeySpec {
+                path: match *name {
+                    "screenshot" => "shortcuts.screenshot",
+                    "toggle_overlay" => "shortcuts.toggle_overlay",
+                    "error_capture" => "shortcuts.error_capture",
+                    "dictation" => "shortcuts.dictation",
+                    _ => "shortcuts.unknown",
+                },
+                kind: ValueKind::String,
+                description,
+            },
+        );
+    }
+    KEYS.iter().copied().find(|spec| spec.path == key)
+}
+
+/// Every key accepted by `foxai config set`, sorted.
+pub fn valid_keys() -> Vec<String> {
+    let mut keys: Vec<String> = KEYS.iter().map(|spec| spec.path.to_owned()).collect();
+    keys.extend(shortcut_specs().map(|spec| spec.path.to_owned()));
+    keys
+}
+
+fn parse_bool(key: &str, raw: &str) -> Result<bool, ConfigError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "yes" | "on" | "1" => Ok(true),
+        "false" | "no" | "off" | "0" => Ok(false),
+        _ => Err(ConfigError::InvalidValue {
+            key: key.to_owned(),
+            expected: ValueKind::Bool.expected(),
+            value: raw.to_owned(),
+        }),
+    }
+}
+
+fn parse_int(key: &str, raw: &str) -> Result<i64, ConfigError> {
+    raw.trim()
+        .parse::<i64>()
+        .map_err(|_| ConfigError::InvalidValue {
+            key: key.to_owned(),
+            expected: ValueKind::Int.expected(),
+            value: raw.to_owned(),
+        })
+}
+
+fn parse_float(key: &str, raw: &str) -> Result<f64, ConfigError> {
+    raw.trim()
+        .parse::<f64>()
+        .map_err(|_| ConfigError::InvalidValue {
+            key: key.to_owned(),
+            expected: ValueKind::Float.expected(),
+            value: raw.to_owned(),
+        })
+}
+
+fn parse_string_list(key: &str, raw: &str) -> Result<Vec<String>, ConfigError> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('[') {
+        let value: serde_json::Value =
+            serde_json::from_str(trimmed).map_err(|_| ConfigError::InvalidValue {
+                key: key.to_owned(),
+                expected: ValueKind::StringList.expected(),
+                value: raw.to_owned(),
+            })?;
+        let array = value.as_array().ok_or_else(|| ConfigError::InvalidValue {
+            key: key.to_owned(),
+            expected: ValueKind::StringList.expected(),
+            value: raw.to_owned(),
+        })?;
+        let mut items = Vec::with_capacity(array.len());
+        for item in array {
+            match item.as_str() {
+                Some(text) => items.push(text.to_owned()),
+                None => {
+                    return Err(ConfigError::InvalidValue {
+                        key: key.to_owned(),
+                        expected: ValueKind::StringList.expected(),
+                        value: raw.to_owned(),
+                    });
+                }
+            }
+        }
+        Ok(items)
+    } else if trimmed.is_empty() {
+        Ok(Vec::new())
+    } else {
+        Ok(trimmed
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+}
+
+fn validate_value(key: &str, kind: ValueKind, raw: &str) -> Result<Value, ConfigError> {
+    match kind {
+        ValueKind::Bool => Ok(Value::from(parse_bool(key, raw)?)),
+        ValueKind::Int => Ok(Value::from(parse_int(key, raw)?)),
+        ValueKind::Float => {
+            let number = parse_float(key, raw)?;
+            if key == "ui.opacity" && !(0.0..=1.0).contains(&number) {
+                return Err(ConfigError::InvalidValue {
+                    key: key.to_owned(),
+                    expected: "a number between 0.0 and 1.0",
+                    value: raw.to_owned(),
+                });
+            }
+            Ok(Value::from(number))
+        }
+        ValueKind::String => Ok(Value::from(raw.to_owned())),
+        ValueKind::StringList => {
+            let list = parse_string_list(key, raw)?;
+            Ok(Value::from(toml_edit::Array::from_iter(
+                list.into_iter().map(Value::from),
+            )))
+        }
+    }
+}
+
+fn set_in_table(table: &mut Table, parts: &[&str], value: Value) {
+    let Some((first, rest)) = parts.split_first() else {
+        return;
+    };
+
+    if rest.is_empty() {
+        table.insert(first, Item::Value(value));
+        return;
+    }
+
+    let item = table
+        .entry(first)
+        .or_insert_with(|| Item::Table(Table::new()));
+
+    if item.is_inline_table() {
+        let previous = std::mem::replace(item, Item::Table(Table::new()));
+        if let Item::Value(Value::InlineTable(inline)) = previous
+            && let Item::Table(converted) = item
+        {
+            for (key, inner) in inline {
+                converted.insert(&key, Item::Value(inner));
+            }
+        }
+    } else if !item.is_table() {
+        *item = Item::Table(Table::new());
+    }
+
+    if let Item::Table(inner) = item {
+        set_in_table(inner, rest, value);
+    }
+}
+
+fn merge(base: &mut toml::Value, overlay: toml::Value) {
+    match (base, overlay) {
+        (toml::Value::Table(base), toml::Value::Table(overlay)) => {
+            for (key, value) in overlay {
+                if let Some(existing) = base.get_mut(&key) {
+                    merge(existing, value);
+                } else {
+                    base.insert(key, value);
+                }
+            }
+        }
+        (base, overlay) => *base = overlay,
+    }
+}
+
+fn flatten(prefix: &str, value: &toml::Value, out: &mut Vec<(String, String)>) {
+    match value {
+        toml::Value::Table(table) => {
+            for (key, child) in table {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                flatten(&path, child, out);
+            }
+        }
+        value => out.push((prefix.to_owned(), format_value(value))),
+    }
+}
+
+fn format_value(value: &toml::Value) -> String {
+    match value {
+        toml::Value::String(text) => text.clone(),
+        toml::Value::Integer(number) => number.to_string(),
+        toml::Value::Float(number) => number.to_string(),
+        toml::Value::Boolean(flag) => flag.to_string(),
+        toml::Value::Array(items) => items
+            .iter()
+            .map(format_value)
+            .collect::<Vec<_>>()
+            .join(", "),
+        toml::Value::Datetime(datetime) => datetime.to_string(),
+        toml::Value::Table(_) => String::new(),
+    }
+}
+
+/// The default file written when no configuration exists yet. Keeping this as
+/// text (instead of serializing [`Config`]) gives new files useful comments.
+const DEFAULT_CONFIG: &str = r#"# Fox AI configuration.
+# The refresh token is stored in the OS keychain, never in this file.
+# `foxai config set <key> <value>` edits this file without losing comments.
+
+[account]
+# Base URL of fox-api. Replace <domain> with the Fox AI domain.
+api_base_url = "https://api.<domain>"
+# WebSocket URL of fox-realtime.
+realtime_url = "wss://rt.<domain>/ws"
+# Set automatically by `foxai login`.
+device_id = ""
+# Set automatically by `foxai login`; shown by `foxai status`.
+email = ""
+
+[voice]
+# Capture the microphone as well as system audio.
+capture_mic = true
+# Preferred programming language for answers.
+programming_language = "python"
+# Allow screenshots when the other side refers to the screen.
+auto_screenshot = true
+# Words to bias speech recognition towards. Example: ["Kubernetes", "Tauri"]
+stt_keyterms = []
+
+[project]
+# Folder shared as the project workspace. Empty disables project mode.
+workspace_dir = ""
+
+[profile]
+# Optional résumé and profile files.
+resume_path = ""
+profile_path = ""
+
+[shortcuts]
+# Accelerators use the same names as the desktop app: CmdOrCtrl, Shift, Alt.
+screenshot = "CmdOrCtrl+Shift+S"
+toggle_overlay = "CmdOrCtrl+Shift+Space"
+error_capture = "CmdOrCtrl+Shift+E"
+dictation = "Alt+M"
+
+[ui]
+# Answer overlay opacity, between 0.0 and 1.0.
+opacity = 0.95
+# Let mouse clicks pass through the overlay.
+click_through = false
+
+[notice]
+# Privacy and usage notice version accepted by the user; 0 means none.
+accepted_version = 0
+"#;
+
+/// A configuration file backed by a format-preserving TOML document.
+#[derive(Debug, Clone)]
+pub struct ConfigFile {
+    path: PathBuf,
+    doc: DocumentMut,
+}
+
+impl ConfigFile {
+    /// Load `path`, using the commented default document when it is missing.
+    pub fn load(path: impl Into<PathBuf>) -> Result<Self, ConfigError> {
+        let path = path.into();
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == ErrorKind::NotFound => DEFAULT_CONFIG.to_owned(),
+            Err(source) => return Err(ConfigError::Read { path, source }),
+        };
+        Self::from_text(path, &text)
+    }
+
+    /// Parse a configuration from text. `path` is only used in errors.
+    pub fn from_text(path: impl Into<PathBuf>, text: &str) -> Result<Self, ConfigError> {
+        let path = path.into();
+        let doc = text
+            .parse::<DocumentMut>()
+            .map_err(|err| ConfigError::Parse {
+                path: path.clone(),
+                message: err.to_string(),
+            })?;
+        let file = Self { path, doc };
+        file.config()?;
+        Ok(file)
+    }
+
+    /// Path of the file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The typed configuration, with defaults for missing keys and shortcut
+    /// actions.
+    pub fn config(&self) -> Result<Config, ConfigError> {
+        let mut config: Config =
+            toml::from_str(&self.doc.to_string()).map_err(|err| ConfigError::Parse {
+                path: self.path.clone(),
+                message: err.to_string(),
+            })?;
+        for (action, accelerator) in shortcut_defaults() {
+            config.shortcuts.entry(action).or_insert(accelerator);
+        }
+        Ok(config)
+    }
+
+    /// Get a single value as display text.
+    pub fn get(&self, key: &str) -> Result<String, ConfigError> {
+        let spec = key_spec(key).ok_or_else(|| ConfigError::UnknownKey {
+            key: key.to_owned(),
+            valid: valid_keys().join(", "),
+        })?;
+        let config = self.config()?;
+        let value = toml::Value::try_from(&config)
+            .map_err(|err| ConfigError::Serialize(err.to_string()))?;
+        let mut current = &value;
+        for part in spec.path.split('.') {
+            current = current
+                .get(part)
+                .ok_or_else(|| ConfigError::Serialize(format!("missing key `{key}`")))?;
+        }
+        Ok(format_value(current))
+    }
+
+    /// Set a single value, validating it against the schema.
+    pub fn set(&mut self, key: &str, raw: &str) -> Result<(), ConfigError> {
+        let spec = key_spec(key).ok_or_else(|| ConfigError::UnknownKey {
+            key: key.to_owned(),
+            valid: valid_keys().join(", "),
+        })?;
+        let value = validate_value(key, spec.kind, raw)?;
+
+        let mut candidate = self.doc.clone();
+        let parts: Vec<&str> = spec.path.split('.').collect();
+        set_in_table(candidate.as_table_mut(), &parts, value);
+
+        // Validate the whole document before committing, so a bad edit never
+        // leaves the in-memory document half changed.
+        let check = Self {
+            path: self.path.clone(),
+            doc: candidate.clone(),
+        };
+        check.config()?;
+
+        self.doc = candidate;
+        Ok(())
+    }
+
+    /// Set a value directly from a raw TOML value, used for values that were
+    /// already validated by the caller.
+    pub fn set_bool(&mut self, key: &str, value: bool) -> Result<(), ConfigError> {
+        self.set(key, if value { "true" } else { "false" })
+    }
+
+    /// Set an integer value.
+    pub fn set_int(&mut self, key: &str, value: i64) -> Result<(), ConfigError> {
+        self.set(key, &value.to_string())
+    }
+
+    /// Set a string value.
+    pub fn set_string(&mut self, key: &str, value: &str) -> Result<(), ConfigError> {
+        self.set(key, value)
+    }
+
+    /// All keys and values, including unknown keys preserved from the file.
+    pub fn entries(&self) -> Result<Vec<(String, String)>, ConfigError> {
+        let config = self.config()?;
+        let mut merged = toml::Value::try_from(&config)
+            .map_err(|err| ConfigError::Serialize(err.to_string()))?;
+        let document: toml::Value =
+            toml::from_str(&self.doc.to_string()).map_err(|err| ConfigError::Parse {
+                path: self.path.clone(),
+                message: err.to_string(),
+            })?;
+        merge(&mut merged, document);
+
+        let mut entries = Vec::new();
+        flatten("", &merged, &mut entries);
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(entries)
+    }
+
+    /// Write the document back to disk, creating the parent directory.
+    pub fn save(&self) -> Result<(), ConfigError> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent).map_err(|source| ConfigError::Write {
+                path: self.path.clone(),
+                source,
+            })?;
+        }
+        fs::write(&self.path, self.doc.to_string()).map_err(|source| ConfigError::Write {
+            path: self.path.clone(),
+            source,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_matches_typed_defaults() {
+        let file = ConfigFile::from_text("config.toml", "").expect("empty config parses");
+        assert_eq!(file.config().expect("defaults"), Config::default());
+    }
+
+    #[test]
+    fn template_contains_every_key() {
+        let file = ConfigFile::from_text("config.toml", DEFAULT_CONFIG).expect("template parses");
+        let config = file.config().expect("defaults");
+        assert_eq!(config, Config::default());
+        for key in valid_keys() {
+            assert!(
+                file.get(&key).is_ok(),
+                "template should contain a value for {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn setting_unknown_key_lists_valid_keys() {
+        let mut file = ConfigFile::from_text("config.toml", "").expect("parse");
+        let error = file.set("voice.nope", "1").expect_err("must fail");
+        let message = error.to_string();
+        assert!(message.contains("unknown config key `voice.nope`"));
+        assert!(message.contains("voice.capture_mic"));
+        assert!(message.contains("shortcuts.dictation"));
+    }
+
+    #[test]
+    fn list_values_round_trip() {
+        let mut file = ConfigFile::from_text("config.toml", "").expect("parse");
+        file.set("voice.stt_keyterms", "Tauri, Rust").expect("set");
+        assert_eq!(file.get("voice.stt_keyterms").expect("get"), "Tauri, Rust");
+        file.set("voice.stt_keyterms", "[\"a\",\"b\"]")
+            .expect("set");
+        assert_eq!(file.get("voice.stt_keyterms").expect("get"), "a, b");
+    }
+
+    #[test]
+    fn opacity_is_range_checked() {
+        let mut file = ConfigFile::from_text("config.toml", "").expect("parse");
+        assert!(file.set("ui.opacity", "1.5").is_err());
+        assert!(file.set("ui.opacity", "0.5").is_ok());
+        assert_eq!(file.get("ui.opacity").expect("get"), "0.5");
+    }
+
+    #[test]
+    fn type_errors_name_the_expected_type() {
+        let mut file = ConfigFile::from_text("config.toml", "").expect("parse");
+        let error = file
+            .set("voice.capture_mic", "maybe")
+            .expect_err("must fail");
+        assert!(error.to_string().contains("a boolean"));
+        let error = file
+            .set("notice.accepted_version", "one")
+            .expect_err("must fail");
+        assert!(error.to_string().contains("an integer"));
+    }
+}

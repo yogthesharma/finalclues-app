@@ -1,0 +1,137 @@
+use std::path::PathBuf;
+
+use assert_cmd::Command;
+use foxai_core::platform;
+use predicates::prelude::*;
+use tempfile::TempDir;
+
+struct TestEnv {
+    _dir: TempDir,
+    config_dir: PathBuf,
+    data_dir: PathBuf,
+}
+
+impl TestEnv {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config_dir = dir.path().join("config");
+        let data_dir = dir.path().join("data");
+        Self {
+            _dir: dir,
+            config_dir,
+            data_dir,
+        }
+    }
+
+    fn foxai(&self) -> Command {
+        let mut command = Command::cargo_bin("foxai").expect("foxai binary");
+        command
+            .env("FOXAI_CONFIG_DIR", &self.config_dir)
+            .env("FOXAI_DATA_DIR", &self.data_dir)
+            .env("FOXAI_DISABLE_KEYCHAIN", "1");
+        command
+    }
+
+    fn config_file(&self) -> PathBuf {
+        self.config_dir.join("config.toml")
+    }
+}
+
+#[test]
+fn version_prints_client_version_and_platform() {
+    let env = TestEnv::new();
+    env.foxai()
+        .arg("version")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(env!("CARGO_PKG_VERSION")))
+        .stdout(predicate::str::contains(format!(
+            "({})",
+            platform::platform()
+        )))
+        .stdout(predicate::str::contains("fox-app/"));
+}
+
+#[test]
+fn config_set_get_list_and_path_round_trip() {
+    let env = TestEnv::new();
+
+    env.foxai()
+        .args(["config", "set", "voice.capture_mic", "false"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("voice.capture_mic = false"));
+
+    env.foxai()
+        .args(["config", "get", "voice.capture_mic"])
+        .assert()
+        .success()
+        .stdout("false\n");
+
+    env.foxai()
+        .args(["config", "get", "voice.programming_language"])
+        .assert()
+        .success()
+        .stdout("python\n");
+
+    env.foxai()
+        .args(["config", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "voice.programming_language = python",
+        ))
+        .stdout(predicate::str::contains(
+            "shortcuts.toggle_overlay = CmdOrCtrl+Shift+Space",
+        ));
+
+    let path = env.config_file();
+    env.foxai()
+        .args(["config", "path"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(path.to_string_lossy().to_string()));
+
+    let text = std::fs::read_to_string(&path).expect("config written");
+    assert!(text.contains("# Fox AI configuration."));
+    assert!(text.contains("capture_mic = false"));
+}
+
+#[test]
+fn config_set_rejects_unknown_keys_with_a_helpful_message() {
+    let env = TestEnv::new();
+    env.foxai()
+        .args(["config", "set", "voice.nope", "true"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unknown config key `voice.nope`"))
+        .stderr(predicate::str::contains("voice.capture_mic"))
+        .stderr(predicate::str::contains("shortcuts.dictation"));
+}
+
+#[test]
+fn config_set_rejects_wrong_types() {
+    let env = TestEnv::new();
+    env.foxai()
+        .args(["config", "set", "voice.capture_mic", "sometimes"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("expected a boolean"));
+}
+
+#[test]
+fn status_reports_not_running_and_not_logged_in() {
+    let env = TestEnv::new();
+    env.foxai()
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("status: not running"))
+        .stdout(predicate::str::contains("account: not logged in"))
+        .stdout(predicate::str::contains("config: "))
+        .stdout(predicate::str::contains(
+            env.config_file().to_string_lossy().to_string(),
+        ));
+
+    assert!(!env.data_dir.join("foxai.pid").exists());
+}

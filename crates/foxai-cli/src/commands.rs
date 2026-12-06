@@ -1,0 +1,426 @@
+//! Implementations of the CLI commands.
+
+use std::env;
+use std::fs;
+use std::path::Path;
+use std::process::Command as ProcessCommand;
+
+use anyhow::{Context, Result, bail};
+use foxai_core::api::{DeviceCodeRequest, MeResponse, NoticeResponse};
+use foxai_core::auth::{AuthError, PollTiming};
+use foxai_core::config::ConfigFile;
+use foxai_core::paths;
+use foxai_core::platform;
+use inquire::{Confirm, Text};
+
+use crate::app::App;
+use crate::cli::{Command, ConfigCommand};
+use crate::gui;
+
+/// Dispatch a parsed command.
+pub async fn run(command: Command) -> Result<()> {
+    match command {
+        Command::Setup => setup().await,
+        Command::Login { no_browser } => login(no_browser).await,
+        Command::Logout => logout().await,
+        Command::Whoami => whoami().await,
+        Command::Config { command } => config_command(command),
+        Command::Start => gui::launch(false),
+        Command::Stop => gui::stop(),
+        Command::Status => status(),
+        Command::Logs { follow, lines } => gui::show_logs(follow, lines).await,
+        Command::Settings => gui::launch(true),
+        Command::Version => {
+            print_version();
+            Ok(())
+        }
+    }
+}
+
+fn print_version() {
+    println!("foxai {} ({})", platform::version(), platform::platform());
+    println!("client: {}", platform::client_string());
+}
+
+async fn setup() -> Result<()> {
+    let mut app = App::load()?;
+
+    let notice = app
+        .auth
+        .api()
+        .notice()
+        .await
+        .context("could not fetch the privacy and usage notice")?;
+    print_notice(&app, &notice).await;
+    println!();
+
+    let accepted = Confirm::new("Accept the privacy and usage notice?")
+        .with_default(false)
+        .prompt()
+        .context("could not read the answer")?;
+    if !accepted {
+        tracing::info!(version = notice.version, "user declined the privacy notice");
+        bail!("privacy notice declined; setup stopped");
+    }
+
+    if !app.auth.is_logged_in() {
+        perform_login(&mut app, false, false).await?;
+    }
+
+    let accepted_version = accept_notice_or_login(&mut app, notice.version).await?;
+    app.config_file
+        .set_int("notice.accepted_version", accepted_version)?;
+    app.config_file.save()?;
+
+    let config = app.config()?;
+    let capture_mic = Confirm::new("Capture your microphone as well as system audio?")
+        .with_default(config.voice.capture_mic)
+        .prompt()
+        .context("could not read the answer")?;
+    let language = Text::new("Preferred programming language:")
+        .with_default(&config.voice.programming_language)
+        .prompt()
+        .context("could not read the answer")?;
+    let workspace = Text::new("Project folder to share (leave empty to skip):")
+        .with_default(&config.project.workspace_dir)
+        .prompt()
+        .context("could not read the answer")?;
+
+    let language = if language.trim().is_empty() {
+        config.voice.programming_language
+    } else {
+        language.trim().to_owned()
+    };
+    app.config_file.set_bool("voice.capture_mic", capture_mic)?;
+    app.config_file
+        .set_string("voice.programming_language", &language)?;
+    app.config_file
+        .set_string("project.workspace_dir", workspace.trim())?;
+    app.config_file.save()?;
+
+    println!();
+    println!("Configuration saved to {}.", app.config_path().display());
+    println!("Run `foxai start` to launch Fox AI.");
+    Ok(())
+}
+
+async fn accept_notice_or_login(app: &mut App, version: i64) -> Result<i64> {
+    match app.auth.accept_notice(version).await {
+        Ok(response) => Ok(response.version),
+        Err(AuthError::NotLoggedIn | AuthError::SessionExpired) => {
+            println!("Your saved session is no longer valid; signing in again.");
+            perform_login(app, false, false).await?;
+            let response = app
+                .auth
+                .accept_notice(version)
+                .await
+                .with_context(|| format!("could not record acceptance of notice v{version}"))?;
+            Ok(response.version)
+        }
+        Err(err) => {
+            Err(err).with_context(|| format!("could not record acceptance of notice v{version}"))
+        }
+    }
+}
+
+fn device_name() -> String {
+    for variable in ["COMPUTERNAME", "HOSTNAME"] {
+        if let Ok(value) = env::var(variable) {
+            let value = value.trim();
+            if !value.is_empty() {
+                return value.to_owned();
+            }
+        }
+    }
+
+    if let Ok(output) = ProcessCommand::new("hostname").output() {
+        let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if !value.is_empty() {
+            return value;
+        }
+    }
+
+    format!("Fox AI on {}", platform::platform())
+}
+
+async fn login(no_browser: bool) -> Result<()> {
+    let mut app = App::load()?;
+    perform_login(&mut app, no_browser, true).await
+}
+
+async fn perform_login(app: &mut App, no_browser: bool, check_notice: bool) -> Result<()> {
+    let request = DeviceCodeRequest {
+        client: platform::client_string(),
+        device_name: device_name(),
+        platform: platform::platform().to_owned(),
+    };
+
+    let code = app
+        .auth
+        .start_device_login(&request)
+        .await
+        .context("could not start the device login")?;
+
+    println!();
+    println!("Sign in to Fox AI:");
+    println!("  1. Open {}", code.verification_uri);
+    println!("  2. Enter this code: {}", code.user_code);
+    println!();
+    println!("Or open this link directly:");
+    println!("  {}", code.verification_uri_complete);
+
+    if !no_browser {
+        match open::that_detached(&code.verification_uri_complete) {
+            Ok(()) => {}
+            Err(err) => {
+                eprintln!("Could not open the browser ({err}); open the link above manually.")
+            }
+        }
+    }
+
+    println!();
+    println!("Waiting for approval...");
+    let response = app
+        .auth
+        .wait_for_device_login(&code, PollTiming::default())
+        .await
+        .context("login failed")?;
+
+    app.config_file
+        .set_string("account.device_id", &response.device_id)?;
+    app.config_file
+        .set_string("account.email", &response.user.email)?;
+    app.config_file.save()?;
+
+    println!();
+    println!(
+        "Signed in as {} (plan: {}).",
+        response.user.email, response.user.plan
+    );
+
+    if check_notice {
+        offer_notice_if_needed(app).await?;
+    }
+    Ok(())
+}
+
+async fn offer_notice_if_needed(app: &mut App) -> Result<()> {
+    let me = match app.auth.me().await {
+        Ok(me) => me,
+        Err(err) => {
+            eprintln!("Could not check the privacy notice version: {err}");
+            return Ok(());
+        }
+    };
+    let notice = match app.auth.api().notice().await {
+        Ok(notice) => notice,
+        Err(err) => {
+            eprintln!("Could not fetch the current privacy notice: {err}");
+            return Ok(());
+        }
+    };
+    if me.notice_version >= notice.version {
+        return Ok(());
+    }
+
+    println!();
+    println!(
+        "Fox AI has an updated privacy and usage notice (you accepted v{}, current is v{}).",
+        me.notice_version, notice.version
+    );
+    print_notice(app, &notice).await;
+    println!();
+
+    let accepted = Confirm::new("Accept the updated privacy and usage notice?")
+        .with_default(false)
+        .prompt()
+        .context("could not read the answer")?;
+    if !accepted {
+        println!("The notice was not accepted. Run `foxai setup` to accept it later.");
+        return Ok(());
+    }
+
+    let response = app
+        .auth
+        .accept_notice(notice.version)
+        .await
+        .with_context(|| format!("could not record acceptance of notice v{}", notice.version))?;
+    app.config_file
+        .set_int("notice.accepted_version", response.version)?;
+    app.config_file.save()?;
+    println!("Notice version {} accepted.", response.version);
+    Ok(())
+}
+
+async fn print_notice(app: &App, notice: &NoticeResponse) {
+    println!(
+        "Fox AI privacy and usage notice, version {}",
+        notice.version
+    );
+    match app.auth.api().download_markdown(&notice.markdown_url).await {
+        Ok(markdown) => println!("\n{}\n", markdown.trim()),
+        Err(err) => println!(
+            "\nCould not download the notice text ({err}).\nRead it at: {}\n",
+            notice.url
+        ),
+    }
+}
+
+async fn whoami() -> Result<()> {
+    let app = App::load()?;
+    let me = app.auth.me().await.context("could not load the account")?;
+    print_me(&me);
+    Ok(())
+}
+
+fn print_me(me: &MeResponse) {
+    println!("email:   {}", me.email);
+    println!("plan:    {}", me.plan);
+    println!(
+        "minutes: {}",
+        if me.mins_left < 0 {
+            "unlimited".to_owned()
+        } else {
+            format!("{} left", me.mins_left)
+        }
+    );
+    println!("notice:  v{}", me.notice_version);
+    if me.devices.is_empty() {
+        println!("devices: none");
+    } else {
+        println!("devices:");
+        for device in &me.devices {
+            let name = if device.name.is_empty() {
+                device.id.as_str()
+            } else {
+                device.name.as_str()
+            };
+            let platform = if device.platform.is_empty() {
+                "unknown platform"
+            } else {
+                device.platform.as_str()
+            };
+            match &device.last_seen_at {
+                Some(last_seen) => println!("  - {name} ({platform}), last seen {last_seen}"),
+                None => println!("  - {name} ({platform})"),
+            }
+        }
+    }
+}
+
+async fn logout() -> Result<()> {
+    let mut app = App::load()?;
+    let config = app.config()?;
+    app.auth
+        .logout(Some(config.account.device_id.as_str()))
+        .await
+        .context("logout failed")?;
+    app.config_file.set_string("account.device_id", "")?;
+    app.config_file.set_string("account.email", "")?;
+    app.config_file.save()?;
+    println!("Logged out.");
+    Ok(())
+}
+
+fn status() -> Result<()> {
+    let app = App::load()?;
+
+    match gui::running_pid()? {
+        Some(pid) => println!("status: running (pid {pid})"),
+        None => println!("status: not running"),
+    }
+
+    if app.auth.is_logged_in() {
+        let config = app.config()?;
+        if config.account.email.is_empty() {
+            println!("account: logged in");
+        } else {
+            println!("account: {}", config.account.email);
+        }
+    } else {
+        println!("account: not logged in");
+    }
+
+    println!("config: {}", app.config_path().display());
+    Ok(())
+}
+
+fn config_command(command: ConfigCommand) -> Result<()> {
+    let path = paths::config_file().context("could not resolve the config path")?;
+    match command {
+        ConfigCommand::Get { key } => {
+            let file = ConfigFile::load(&path)?;
+            println!("{}", file.get(&key)?);
+        }
+        ConfigCommand::Set { key, value } => {
+            let mut file = ConfigFile::load(&path)?;
+            file.set(&key, &value)?;
+            file.save()?;
+            println!("{key} = {}", file.get(&key)?);
+        }
+        ConfigCommand::List => {
+            let file = ConfigFile::load(&path)?;
+            for (key, value) in file.entries()? {
+                println!("{key} = {value}");
+            }
+        }
+        ConfigCommand::Edit => edit_config(&path)?,
+        ConfigCommand::Path => println!("{}", path.display()),
+    }
+    Ok(())
+}
+
+fn edit_config(path: &Path) -> Result<()> {
+    // Create the commented default file when it is missing. An existing but
+    // invalid file is opened as-is so the user can fix it.
+    if !path.exists() {
+        let file = ConfigFile::load(path)?;
+        file.save()?;
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("could not create {}", parent.display()))?;
+    }
+
+    let editor = env::var_os("VISUAL")
+        .filter(|value| !value.is_empty())
+        .or_else(|| env::var_os("EDITOR").filter(|value| !value.is_empty()));
+    let status = if let Some(editor) = editor {
+        let editor = editor.to_string_lossy();
+        let mut parts = editor.split_whitespace();
+        let program = parts
+            .next()
+            .context("the editor command in $VISUAL or $EDITOR is empty")?;
+        ProcessCommand::new(program)
+            .args(parts)
+            .arg(path)
+            .status()
+            .with_context(|| format!("could not run editor `{program}`"))?
+    } else {
+        default_editor(path)?
+    };
+
+    if !status.success() {
+        bail!("the editor exited with status {status}");
+    }
+    Ok(())
+}
+
+fn default_editor(path: &Path) -> Result<std::process::ExitStatus> {
+    #[cfg(target_os = "macos")]
+    let status = ProcessCommand::new("open").arg("-t").arg(path).status();
+
+    #[cfg(target_os = "windows")]
+    let status = ProcessCommand::new("notepad").arg(path).status();
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = ProcessCommand::new("xdg-open").arg(path).status();
+
+    #[cfg(not(any(unix, windows)))]
+    let status: std::io::Result<std::process::ExitStatus> = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "no editor is available on this platform",
+    ));
+
+    status.context("could not open the configuration file in an editor")
+}
