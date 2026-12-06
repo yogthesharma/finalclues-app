@@ -171,8 +171,10 @@
                     window.electronAPI.onPanelOpacity((_event, data) => {
                         const alpha = data && parseFloat(data.alpha);
                         if (Number.isFinite(alpha)) {
+                            // --panel-alpha is a <percentage> so it can feed
+                            // color-mix() for the panel background.
                             document.documentElement.style.setProperty(
-                                '--panel-alpha', String(Math.max(0.1, Math.min(1, alpha))));
+                                '--panel-alpha', (Math.max(0.1, Math.min(1, alpha)) * 100) + '%');
                         }
                     });
                 }

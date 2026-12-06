@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Fox AI</title>
+    <link rel="stylesheet" href="theme.css">
     <!-- Tauri bridge: provides window.electronAPI from window.__TAURI__. -->
     <script src="bridge.js"></script>
     <!-- GFM parser: fenced code blocks, tables, lists. markdown.js stays as a fallback. -->
@@ -13,20 +14,22 @@
     <script src="vendor/mermaid.min.js"></script>
     <style>
         /* Background alpha of the panel. PANEL_OPACITY overrides it at runtime. */
-        :root { --panel-alpha: 0.3; }
+        :root { --panel-alpha: 30%; }
 
-        .text-white { color: white; }
-        .text-gray-300 { color: #d1d5db; }
+        .text-white { color: var(--foreground); }
+        .text-gray-300 { color: var(--muted-foreground); }
         .text-sm { font-size: 0.875rem; }
         .font-medium { font-weight: 500; }
         .mr-2 { margin-right: 0.5rem; }
 
+        :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
         body {
             background: linear-gradient(135deg,
-                rgba(0, 0, 0, var(--panel-alpha)) 0%,
-                rgba(20, 20, 20, min(1, calc(var(--panel-alpha) + 0.1))) 100%);
+                color-mix(in srgb, var(--background) var(--panel-alpha), transparent) 0%,
+                color-mix(in srgb, var(--popover) var(--panel-alpha), transparent) 100%);
             -webkit-app-region: no-drag;
-            color: white;
+            color: var(--foreground);
             margin: 0;
             padding: 0;
             overflow: hidden;
@@ -38,52 +41,52 @@
         }
         .markdown-content {
             line-height: 1.55;
-            color: white;
+            color: var(--foreground);
             font-size: 1rem;
         }
         .markdown-content h1, .markdown-content h2, .markdown-content h3 {
             margin-top: 1.2rem;
             margin-bottom: 0.8rem;
             font-weight: bold;
-            color: white;
+            color: var(--foreground);
         }
         /* em-based sizes so the fit-to-window function can scale the text down. */
         .markdown-content h1 { font-size: 1.35em; }
         .markdown-content h2 { font-size: 1.25em; }
         .markdown-content h3 { font-size: 1.1em; }
-        .markdown-content p { margin-bottom: 0.8rem; color: white; font-size: 1em; }
+        .markdown-content p { margin-bottom: 0.8rem; color: var(--foreground); font-size: 1em; }
         .markdown-content ul, .markdown-content ol { margin-bottom: 0.8rem; padding-left: 1.2rem; font-size: 1em; }
-        .markdown-content li { margin-bottom: 0.4rem; color: white; font-size: 1em; }
+        .markdown-content li { margin-bottom: 0.4rem; color: var(--foreground); font-size: 1em; }
         .markdown-content code { 
-            background-color: rgba(0, 0, 0, 0.4); 
+            background-color: var(--muted); 
             padding: 0.2rem 0.4rem; 
-            border-radius: 0.25rem; 
+            border-radius: var(--radius); 
             font-family: 'Courier New', monospace;
-            color: #e5e7eb;
+            color: var(--foreground);
         }
         .markdown-content pre { 
-            background-color: rgba(0, 0, 0, 0.4); 
+            background-color: var(--muted); 
             line-height: 1.32;  /* tighter than prose: a 40-line file must fit */
             padding: 0.7rem 0.85rem; 
-            border-radius: 0.5rem; 
+            border-radius: var(--radius); 
             margin: 1rem 0;
             max-width: 100%;
             white-space: pre-wrap;
             word-break: break-word;
             overflow: hidden;
-            border: 1px solid rgba(255, 255, 255, 0.1);
+            border: 1px solid var(--border);
         }
         .markdown-content pre code { 
             background-color: transparent; 
             padding: 0; 
-            color: #e5e7eb;
+            color: var(--foreground);
         }
         .markdown-content blockquote {
-            border-left: 4px solid #6b7280;
+            border-left: 4px solid var(--muted-foreground);
             padding-left: 1rem;
             margin: 1rem 0;
             font-style: italic;
-            color: #d1d5db;
+            color: var(--muted-foreground);
         }
         .math {
             font-family: 'Cambria Math', 'STIX Two Math', 'Latin Modern Math', Georgia, serif;
@@ -151,10 +154,10 @@
 
         .full-content-inner {
             height: 100%;
-            background-color: rgba(255, 255, 255, 0.05);
+            background-color: color-mix(in srgb, var(--foreground) 5%, transparent);
             backdrop-filter: blur(10px);
-            border-radius: 0.5rem;
-            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
             overflow-y: auto;
             overflow-x: auto;
             padding: 1rem;
@@ -179,26 +182,26 @@
 
         /* Code block styling */
         .code-block {
-            background-color: rgba(0, 0, 0, 0.3); 
+            background-color: var(--muted); 
             margin-bottom: 1rem;
-            border-radius: 0.5rem;
-            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
         }
         .code-header {
-            background-color: rgba(0, 0, 0, 0.4);
+            background-color: color-mix(in srgb, var(--foreground) 6%, transparent);
             padding: 0.5rem 0.75rem;
-            border-radius: 0.5rem 0.5rem 0 0;
+            border-radius: var(--radius) var(--radius) 0 0;
             font-family: 'Courier New', monospace;
             font-size: 0.75rem;
-            color: #d1d5db;
+            color: var(--muted-foreground);
             font-weight: bold;
         }
         .code-content {
             padding: 1rem;
             max-width: 100%;
             overflow-x: auto;
-            background-color: rgba(0, 0, 0, 0.2);
-            border-radius: 0 0 0.5rem 0.5rem;
+            background-color: transparent;
+            border-radius: 0 0 var(--radius) var(--radius);
             font-size: 1rem;
         }
         .code-content pre {
@@ -212,7 +215,7 @@
         }
         .code-content code {
             background-color: transparent;
-            color: #e5e7eb;
+            color: var(--foreground);
         }
         /* Mermaid diagrams rendered in place of ```mermaid code blocks */
         .mermaid-block {
@@ -234,19 +237,19 @@
         .mermaid-block small,
         .mermaid-block foreignObject small {
             font-size: 0.78em;
-            color: rgba(255, 255, 255, 0.7);
+            color: color-mix(in srgb, var(--foreground) 70%, transparent);
             line-height: 1.2;
         }
         /* In-place focus highlight for the diagram node the interviewer asks
            about. Stroke/filter only: box sizes and layout stay untouched. */
         .fox-focus {
-            filter: drop-shadow(0 0 4px rgba(76, 175, 80, 0.85));
+            filter: drop-shadow(0 0 4px var(--ring));
         }
         .fox-focus rect,
         .fox-focus polygon,
         .fox-focus circle,
         .fox-focus path {
-            stroke: #4caf50 !important;
+            stroke: var(--ring) !important;
             stroke-width: 3px !important;
         }
 
@@ -255,7 +258,7 @@
             align-items: center;
             justify-content: center;
             height: 100%;
-            color: #9ca3af;
+            color: var(--muted-foreground);
             font-style: italic;
         }
 
@@ -265,7 +268,7 @@
             align-items: center;
             justify-content: center;
             height: 100vh;
-            background-color: rgba(255, 255, 255, 0.1);
+            background-color: color-mix(in srgb, var(--foreground) 10%, transparent);
             backdrop-filter: blur(8px);
         }
         
@@ -288,7 +291,7 @@
             width: 8px;
             height: 8px;
             border-radius: 50%;
-            background-color: #4CAF50;
+            background-color: var(--primary);
             animation: bounce 1.4s infinite ease-in-out;
         }
         
@@ -325,11 +328,11 @@
         .token.prolog,
         .token.doctype,
         .token.cdata {
-            color: #6a737d;
+            color: var(--muted-foreground);
         }
         
         .token.punctuation {
-            color: #e1e4e8;
+            color: var(--foreground);
         }
         
         .token.property,
@@ -339,7 +342,7 @@
         .token.constant,
         .token.symbol,
         .token.deleted {
-            color: #79b8ff;
+            color: var(--destructive);
         }
         
         .token.selector,
@@ -348,7 +351,7 @@
         .token.char,
         .token.builtin,
         .token.inserted {
-            color: #85e89d;
+            color: var(--primary);
         }
         
         .token.operator,
@@ -356,24 +359,24 @@
         .token.url,
         .language-css .token.string,
         .style .token.string {
-            color: #f97583;
+            color: var(--ring);
         }
         
         .token.atrule,
         .token.attr-value,
         .token.keyword {
-            color: #f97583;
+            color: var(--ring);
         }
         
         .token.function,
         .token.class-name {
-            color: #b392f0;
+            color: var(--primary);
         }
         
         .token.regex,
         .token.important,
         .token.variable {
-            color: #ffab70;
+            color: var(--primary);
         }
         
         .token.important,
@@ -397,29 +400,29 @@
         #connection-indicator {
             width: 8px; height: 8px; border-radius: 50%;
             display: inline-block; margin-right: 8px;
-            background: #6b7280; /* unknown */
+            background: var(--muted-foreground); /* unknown */
             transition: background 0.2s ease;
         }
-        #connection-indicator.conn-connected { background: #4caf50; }
-        #connection-indicator.conn-disconnected { background: #f28b82; }
+        #connection-indicator.conn-connected { background: var(--primary); }
+        #connection-indicator.conn-disconnected { background: var(--destructive); }
 
         /* Short banner for connection/fatal/capture messages. */
         #overlay-banner {
             position: absolute; top: 36px; left: 8px; right: 8px; z-index: 60;
-            background: rgba(15, 17, 21, 0.92);
-            border: 1px solid rgba(255, 255, 255, 0.18);
-            border-radius: 8px; padding: 8px 10px;
-            color: #e8eaed; font-size: 12px; line-height: 1.45;
+            background: color-mix(in srgb, var(--popover) 92%, transparent);
+            border: 1px solid var(--border);
+            border-radius: var(--radius); padding: 8px 10px;
+            color: var(--popover-foreground); font-size: 12px; line-height: 1.45;
             -webkit-app-region: no-drag;
         }
-        #overlay-banner a { color: #f97316; word-break: break-all; }
+        #overlay-banner a { color: var(--primary); word-break: break-all; }
         #overlay-banner button {
             display: block; margin-top: 6px;
-            background: rgba(249, 115, 22, 0.2); color: #e8eaed;
-            border: 1px solid rgba(249, 115, 22, 0.55); border-radius: 6px;
+            background: var(--primary); color: var(--primary-foreground);
+            border: 1px solid var(--primary); border-radius: var(--radius);
             padding: 4px 10px; cursor: pointer; font: inherit; font-weight: 600;
         }
-        #overlay-banner button:hover { background: rgba(249, 115, 22, 0.32); }
+        #overlay-banner button:hover { opacity: 0.9; }
 
         /* Draggable header bar */
         .window-header {
@@ -434,18 +437,29 @@
             justify-content: space-between;
             padding: 0 10px;
             box-sizing: border-box;
-            background: linear-gradient(180deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0.04) 100%);
+            background: linear-gradient(180deg,
+                color-mix(in srgb, var(--foreground) 10%, transparent) 0%,
+                color-mix(in srgb, var(--foreground) 4%, transparent) 100%);
             backdrop-filter: blur(10px);
-            border-bottom: 1px solid rgba(255,255,255,0.12);
+            border-bottom: 1px solid var(--border);
             z-index: 50;
-            color: #e5e7eb;
+            color: var(--foreground);
             font-size: 12px;
             letter-spacing: 0.3px;
         }
         .window-title {
+            display: flex;
+            align-items: center;
+            gap: 6px;
             pointer-events: none;
             user-select: none;
             opacity: 0.9;
+        }
+        .brand-logo {
+            width: 16px;
+            height: 14px;
+            color: var(--primary);
+            flex: 0 0 auto;
         }
         .window-controls {
             display: flex;
@@ -458,23 +472,23 @@
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            border-radius: 4px;
-            background: rgba(255,255,255,0.06);
-            color: #e5e7eb;
-            border: 1px solid rgba(255,255,255,0.12);
+            border-radius: var(--radius);
+            background: color-mix(in srgb, var(--foreground) 6%, transparent);
+            color: var(--foreground);
+            border: 1px solid var(--border);
             cursor: pointer;
             transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
             font-weight: 600;
             line-height: 1;
         }
         .window-btn:hover {
-            background: rgba(255,255,255,0.12);
-            border-color: rgba(255,255,255,0.2);
+            background: color-mix(in srgb, var(--foreground) 12%, transparent);
+            border-color: color-mix(in srgb, var(--foreground) 20%, transparent);
         }
         .window-btn-close:hover {
-            background: rgba(239, 68, 68, 0.25);
-            border-color: rgba(239, 68, 68, 0.45);
-            color: #fff;
+            background: var(--destructive);
+            border-color: var(--destructive);
+            color: var(--destructive-foreground);
         }
         
         /* Push content below header */
@@ -492,20 +506,21 @@
             position: absolute; 
             top: 6px; 
             right: 6px; 
-            background: rgba(0,0,0,0.5); 
-            color: rgba(255,255,255,0.9); 
-            border: 1px solid rgba(255,255,255,0.2); 
+            background: color-mix(in srgb, var(--background) 60%, transparent); 
+            color: color-mix(in srgb, var(--foreground) 90%, transparent); 
+            border: 1px solid var(--border); 
             padding: 4px 8px; 
             font-size: 11px; 
-            border-radius: 4px; 
+            border-radius: var(--radius); 
             cursor: pointer; 
             -webkit-app-region: no-drag; 
             transition: background 0.2s ease, border-color 0.2s ease, transform 0.12s ease;
         }
-        .copy-btn:hover { background: rgba(0,0,0,0.7); }
+        .copy-btn:hover { background: color-mix(in srgb, var(--background) 80%, transparent); }
         .copy-btn.copied { 
-            background: rgba(76,175,80,0.85); 
-            border-color: rgba(76,175,80,0.95); 
+            background: var(--primary); 
+            border-color: var(--primary); 
+            color: var(--primary-foreground);
             transform: scale(0.98);
         }
             /* No scrolling in overlays: code wraps (overrides Prism's white-space: pre). */
@@ -520,7 +535,12 @@
     <div class="main-container has-header">
         <!-- Draggable Header -->
         <div class="window-header">
-            <div class="window-title">AI Response</div>
+            <div class="window-title">
+                <svg class="brand-logo" viewBox="0 0 56 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                    <path d="M56 11.8L46.4 0H21.8L31.4 11.8L21.8 23.6L12.2 11.8L21.8 0H9.59999L0 11.8L9.59999 23.6L0 35.4L9.59999 47.2H34.3L24.6 35.4L34.3 23.6L43.9 35.4L34.3 47.2H46.4L56 35.4L46.4 23.6L56 11.8Z" fill="currentColor"/>
+                </svg>
+                <span>AI Response</span>
+            </div>
             <div class="window-controls">
                 <span id="connection-indicator" class="conn-disconnected" title="Disconnected"></span>
                 <button id="close-window-btn" class="window-btn window-btn-close" title="Close">×</button>

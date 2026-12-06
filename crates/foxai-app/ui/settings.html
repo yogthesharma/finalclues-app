@@ -4,31 +4,23 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Fox AI Settings</title>
+  <link rel="stylesheet" href="theme.css">
   <script src="vendor/marked.min.js"></script>
   <style>
-    :root {
-      color-scheme: dark;
-      --bg: rgba(15, 17, 21, 0.92);
-      --panel: rgba(255, 255, 255, 0.04);
-      --border: rgba(255, 255, 255, 0.10);
-      --text: #e8eaed;
-      --muted: #9aa0a6;
-      --accent: #f97316;
-    }
     * { box-sizing: border-box; }
     html, body {
       margin: 0; height: 100%; width: 100%;
       overflow: hidden;
       background: transparent;
-      color: var(--text);
+      color: var(--foreground);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       font-size: 13px;
     }
     #panel {
       height: 100vh; width: 100vw;
-      background: var(--bg);
+      background: color-mix(in srgb, var(--background) 94%, transparent);
       border: 1px solid var(--border);
-      border-radius: 14px;
+      border-radius: var(--radius);
       display: flex; flex-direction: column;
       overflow: hidden;
     }
@@ -37,67 +29,73 @@
       display: flex; align-items: center; justify-content: space-between;
       padding: 10px 14px;
       border-bottom: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.03);
+      background: color-mix(in srgb, var(--foreground) 4%, transparent);
       user-select: none;
     }
+    .brand { display: flex; align-items: center; gap: 8px; }
+    .brand-logo { width: 22px; height: 19px; color: var(--primary); flex: 0 0 auto; }
     #header h1 { margin: 0; font-size: 13px; font-weight: 650; letter-spacing: 0.01em; }
     #close-btn {
-      width: 24px; height: 24px; border-radius: 6px;
-      background: rgba(255,255,255,0.06); color: var(--text);
+      width: 24px; height: 24px; border-radius: var(--radius);
+      background: var(--muted); color: var(--foreground);
       border: 1px solid var(--border); cursor: pointer;
     }
-    #close-btn:hover { background: rgba(239, 68, 68, 0.25); }
+    #close-btn:hover {
+      background: var(--destructive);
+      color: var(--destructive-foreground);
+      border-color: var(--destructive);
+    }
+    :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
     #body { flex: 1 1 auto; overflow-y: auto; padding: 12px 14px 20px; }
     #body::-webkit-scrollbar { width: 8px; }
-    #body::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 8px; }
+    #body::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--foreground) 18%, transparent);
+      border-radius: var(--radius);
+    }
     section { margin-bottom: 16px; }
     section > h2 {
       font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
-      color: var(--muted); margin: 0 0 8px;
+      color: var(--muted-foreground); margin: 0 0 8px;
     }
     .card {
-      background: var(--panel); border: 1px solid var(--border);
-      border-radius: 10px; padding: 10px 12px;
+      background: var(--popover); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 10px 12px;
     }
     .row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-    .row label { flex: 0 0 auto; min-width: 150px; color: var(--text); }
+    .row label { flex: 0 0 auto; min-width: 150px; color: var(--foreground); }
     .row input[type="text"] {
       flex: 1 1 auto; min-width: 0;
-      background: rgba(0,0,0,0.35); color: var(--text);
-      border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px;
+      background: var(--muted); color: var(--foreground);
+      border: 1px solid var(--input); border-radius: var(--radius); padding: 5px 7px;
       font-family: inherit; font-size: 12px;
     }
-    .row .desc { flex: 1 1 100%; color: var(--muted); font-size: 11px; }
-    button.save {
-      flex: 0 0 auto; background: rgba(249,115,22,0.18); color: var(--text);
-      border: 1px solid rgba(249,115,22,0.5); border-radius: 6px;
+    .row .desc { flex: 1 1 100%; color: var(--muted-foreground); font-size: 11px; }
+    button.save, button.buy, button.signin, button.accept {
+      background: var(--primary); color: var(--primary-foreground);
+      border: 1px solid var(--primary); border-radius: var(--radius);
       padding: 5px 10px; cursor: pointer; font-size: 12px;
     }
-    button.save:hover { background: rgba(249,115,22,0.3); }
-    button.buy {
-      background: rgba(249,115,22,0.18); color: var(--text);
-      border: 1px solid rgba(249,115,22,0.5); border-radius: 6px;
-      padding: 5px 10px; cursor: pointer; font-size: 12px; margin-top: 8px;
+    button.save:hover, button.buy:hover, button.signin:hover, button.accept:hover {
+      opacity: 0.9;
     }
-    button.buy:hover { background: rgba(249,115,22,0.3); }
+    button.buy { margin-top: 8px; }
     button.buy:disabled { opacity: 0.5; cursor: default; }
     button.signin, button.signout, button.cancel {
-      border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 12px;
+      border-radius: var(--radius); padding: 6px 12px; cursor: pointer; font-size: 12px;
     }
-    button.signin {
-      background: rgba(249,115,22,0.18); color: var(--text);
-      border: 1px solid rgba(249,115,22,0.5);
-    }
-    button.signin:hover { background: rgba(249,115,22,0.3); }
     button.signout, button.cancel {
-      background: rgba(255,255,255,0.06); color: var(--text);
+      background: var(--muted); color: var(--foreground);
       border: 1px solid var(--border);
     }
-    button.signout:hover { background: rgba(239,68,68,0.22); }
-    button.cancel:hover { background: rgba(255,255,255,0.12); }
+    button.signout:hover {
+      background: var(--destructive);
+      color: var(--destructive-foreground);
+      border-color: var(--destructive);
+    }
+    button.cancel:hover { background: color-mix(in srgb, var(--foreground) 12%, transparent); }
     .account-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
     .account-actions button { margin-top: 0; }
-    #account .muted { color: var(--muted); font-size: 11px; }
+    #account .muted { color: var(--muted-foreground); font-size: 11px; }
     .user-code {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 20px; letter-spacing: 0.14em; margin: 8px 0 2px;
@@ -107,26 +105,25 @@
     #account .value { font-weight: 600; }
     #notice-content {
       max-height: 220px; overflow-y: auto; margin: 6px 0 10px;
-      padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
-      background: rgba(0,0,0,0.25); line-height: 1.5;
+      padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius);
+      background: var(--muted); line-height: 1.5;
     }
     #notice-content h1, #notice-content h2, #notice-content h3 { font-size: 1.05em; margin: 0.7em 0 0.4em; }
     #notice-content p { margin: 0.5em 0; }
-    button.accept {
-      background: rgba(76,175,80,0.2); color: var(--text);
-      border: 1px solid rgba(76,175,80,0.55); border-radius: 6px;
-      padding: 6px 12px; cursor: pointer;
-    }
-    button.accept:hover { background: rgba(76,175,80,0.32); }
-    #status-line { color: var(--muted); font-size: 11px; min-height: 14px; margin-top: 8px; }
-    .flash-ok { color: #85e89d; }
-    .flash-err { color: #f28b82; }
+    #status-line { color: var(--muted-foreground); font-size: 11px; min-height: 14px; margin-top: 8px; }
+    .flash-ok { color: var(--primary); }
+    .flash-err { color: var(--destructive); }
   </style>
 </head>
 <body>
   <div id="panel">
     <div id="header">
-      <h1>Fox AI Settings</h1>
+      <div class="brand">
+        <svg class="brand-logo" viewBox="0 0 56 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path d="M56 11.8L46.4 0H21.8L31.4 11.8L21.8 23.6L12.2 11.8L21.8 0H9.59999L0 11.8L9.59999 23.6L0 35.4L9.59999 47.2H34.3L24.6 35.4L34.3 23.6L43.9 35.4L34.3 47.2H46.4L56 35.4L46.4 23.6L56 11.8Z" fill="currentColor"/>
+        </svg>
+        <h1>Fox AI Settings</h1>
+      </div>
       <button id="close-btn" title="Close">×</button>
     </div>
     <div id="body">

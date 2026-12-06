@@ -1,19 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Diagram</title>
+  <link rel="stylesheet" href="theme.css">
   <style>
-    :root {
-      color-scheme: dark;
-      --panel-bg: rgba(15, 17, 21, 0.35);
-      --panel-border: rgba(255, 255, 255, 0.09);
-      --text: #e8eaed;
-      --muted: #9aa0a6;
-      --accent: #8ab4f8;
-    }
-
     * { box-sizing: border-box; }
 
     html, body {
@@ -23,19 +15,21 @@
       width: 100%;
       overflow: hidden;
       background: transparent;
-      color: var(--text);
+      color: var(--foreground);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
       -webkit-app-region: no-drag;
     }
+
+    :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
     #panel {
       height: 100vh;
       width: 100vw;
       display: flex;
       flex-direction: column;
-      background: var(--panel-bg);
-      border: 1px solid var(--panel-border);
-      border-radius: 14px;
+      background: color-mix(in srgb, var(--background) 35%, transparent);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
       box-shadow: none;
       overflow: hidden;
     }
@@ -47,8 +41,8 @@
       justify-content: space-between;
       gap: 16px;
       padding: 9px 16px;
-      border-bottom: 1px solid var(--panel-border);
-      background: rgba(255, 255, 255, 0.03);
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in srgb, var(--foreground) 3%, transparent);
       user-select: none;
     }
 
@@ -56,7 +50,7 @@
       font-size: 12px;
       font-weight: 600;
       letter-spacing: 0.01em;
-      color: var(--text);
+      color: var(--foreground);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -65,7 +59,7 @@
 
     #hints {
       font-size: 11px;
-      color: var(--muted);
+      color: var(--muted-foreground);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -77,17 +71,19 @@
       overflow: auto;
       padding: 0;
       scrollbar-width: thin;
-      scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+      scrollbar-color: color-mix(in srgb, var(--foreground) 22%, transparent) transparent;
       scrollbar-gutter: stable;
     }
 
     #scroll::-webkit-scrollbar { width: 8px; height: 8px; }
     #scroll::-webkit-scrollbar-track { background: transparent; }
     #scroll::-webkit-scrollbar-thumb {
-      background: rgba(255, 255, 255, 0.22);
-      border-radius: 8px;
+      background: color-mix(in srgb, var(--foreground) 22%, transparent);
+      border-radius: var(--radius);
     }
-    #scroll::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.34); }
+    #scroll::-webkit-scrollbar-thumb:hover {
+      background: color-mix(in srgb, var(--foreground) 34%, transparent);
+    }
     #scroll::-webkit-scrollbar-corner { background: transparent; }
 
     #content {
@@ -104,7 +100,7 @@
       margin: 1.2em 0 0.55em;
       line-height: 1.25;
       font-weight: 650;
-      color: #f3f4f6;
+      color: var(--foreground);
     }
     #content h1 { font-size: 1.55em; }
     #content h2 { font-size: 1.3em; }
@@ -117,15 +113,15 @@
     #content ol { margin: 0.55em 0; padding-left: 1.5em; }
     #content li { margin: 0.22em 0; }
 
-    #content a { color: var(--accent); text-decoration: none; }
+    #content a { color: var(--primary); text-decoration: none; }
     #content a:hover { text-decoration: underline; }
 
     #content code {
       font-family: "SFMono-Regular", Menlo, Consolas, "Courier New", monospace;
       font-size: 0.9em;
-      background: rgba(0, 0, 0, 0.38);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 4px;
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
       padding: 0.12em 0.35em;
     }
 
@@ -133,9 +129,9 @@
       margin: 0.9em 0;
       padding: 12px 14px;
       overflow-x: auto;
-      background: rgba(0, 0, 0, 0.4);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 8px;
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
     }
     #content pre code {
       padding: 0;
@@ -147,8 +143,8 @@
     #content blockquote {
       margin: 0.9em 0;
       padding: 0.1em 0 0.1em 1em;
-      border-left: 3px solid rgba(138, 180, 248, 0.55);
-      color: #c7cbd1;
+      border-left: 3px solid var(--ring);
+      color: var(--muted-foreground);
     }
 
     #content table {
@@ -158,15 +154,15 @@
     }
     #content th,
     #content td {
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      border: 1px solid var(--border);
       padding: 6px 10px;
       text-align: left;
     }
-    #content th { background: rgba(255, 255, 255, 0.05); }
+    #content th { background: color-mix(in srgb, var(--foreground) 5%, transparent); }
 
     #content hr {
       border: 0;
-      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      border-top: 1px solid var(--border);
       margin: 1.4em 0;
     }
 
@@ -184,22 +180,22 @@
     .diagram-error {
       margin: 1em 0;
       padding: 12px 14px;
-      border: 1px solid rgba(242, 139, 130, 0.45);
-      border-radius: 8px;
-      background: rgba(242, 139, 130, 0.08);
+      border: 1px solid var(--destructive);
+      border-radius: var(--radius);
+      background: color-mix(in srgb, var(--destructive) 8%, transparent);
       text-align: left;
     }
     .diagram-error-title {
       margin: 0 0 8px;
       font-weight: 650;
-      color: #f28b82;
+      color: var(--destructive);
       font-size: 13px;
     }
     .diagram-error-message {
       margin: 0 0 10px;
       font-family: "SFMono-Regular", Menlo, Consolas, monospace;
       font-size: 12px;
-      color: #f6aea8;
+      color: var(--destructive);
       white-space: pre-wrap;
       word-break: break-word;
     }
@@ -213,9 +209,9 @@
     .empty-note {
       margin: 1em 0;
       padding: 12px 14px;
-      border: 1px dashed rgba(255, 255, 255, 0.18);
-      border-radius: 8px;
-      color: var(--muted);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      color: var(--muted-foreground);
     }
   </style>
 </head>
