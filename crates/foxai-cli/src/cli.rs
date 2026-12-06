@@ -24,8 +24,10 @@ pub enum Command {
     },
     /// Revoke this device and delete the stored token.
     Logout,
-    /// Show the signed-in account, plan and devices.
+    /// Show the signed-in account, credits left and devices.
     Whoami,
+    /// Open the account page in the browser to buy more minutes.
+    Buy,
     /// Read or change the configuration file.
     Config {
         /// Configuration operation.
@@ -36,7 +38,7 @@ pub enum Command {
     Start,
     /// Stop the running Fox AI app.
     Stop,
-    /// Show whether the app is running and who is signed in.
+    /// Show whether the app is running, who is signed in and the credits left.
     Status,
     /// Show the app log.
     Logs {

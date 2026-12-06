@@ -111,7 +111,7 @@ pub struct UserSummary {
     /// Email address.
     #[serde(default)]
     pub email: String,
-    /// `trial`, `pro` or `none`.
+    /// `credits` or `none` (C1/C7).
     #[serde(default)]
     pub plan: String,
 }
@@ -195,7 +195,7 @@ pub struct MeResponse {
     /// Email address.
     #[serde(default)]
     pub email: String,
-    /// `trial`, `pro` or `none`.
+    /// `credits` or `none` (C1/C7).
     #[serde(default)]
     pub plan: String,
     /// Voice minutes left; `-1` means unlimited.

@@ -94,7 +94,7 @@ async fn me_401_refreshes_once_and_retries() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "id": "u1",
             "email": "a@b.c",
-            "plan": "pro",
+            "plan": "credits",
             "mins_left": 10,
             "notice_version": 2,
             "devices": []

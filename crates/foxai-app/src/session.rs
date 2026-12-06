@@ -769,7 +769,7 @@ impl Session {
 
     fn on_fatal(&self, reason: foxai_realtime::FatalReason) -> Outcome {
         let config = self.config();
-        match mapping::fatal_action(&reason, &config.account.api_base_url) {
+        match mapping::fatal_action(&reason, &config.account.site_url) {
             FatalAction::OpenSettings { section, message } => {
                 let section = match section {
                     SettingsSection::Notice => "notice",

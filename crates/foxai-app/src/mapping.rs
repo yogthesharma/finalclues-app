@@ -334,8 +334,11 @@ pub fn workspace_sync_frame(id: &str, delta: &WorkspaceDelta) -> Option<Value> {
 }
 
 /// The link shown when a plan or voice-minute limit blocks the session.
-pub fn account_url(api_base_url: &str) -> String {
-    format!("{}/account", api_base_url.trim_end_matches('/'))
+///
+/// Buying minutes happens on the website account page; this is `None` when
+/// `account.site_url` is not configured.
+pub fn account_url(site_url: &str) -> Option<String> {
+    foxai_core::config::account_url(site_url)
 }
 
 /// The instruction shown when no login is stored.
@@ -373,7 +376,7 @@ pub enum FatalAction {
 }
 
 /// Map a [`FatalReason`] to the UI action the app takes.
-pub fn fatal_action(reason: &FatalReason, api_base_url: &str) -> FatalAction {
+pub fn fatal_action(reason: &FatalReason, site_url: &str) -> FatalAction {
     match reason {
         FatalReason::Notice { message } => FatalAction::OpenSettings {
             section: SettingsSection::Notice,
@@ -384,13 +387,13 @@ pub fn fatal_action(reason: &FatalReason, api_base_url: &str) -> FatalAction {
             message: LOGIN_INSTRUCTION.to_owned(),
         },
         FatalReason::Plan { message } => FatalAction::Overlay {
-            message: format!("Your plan does not allow voice sessions. {message}"),
-            link: Some(account_url(api_base_url)),
+            message: format!("You have no voice minutes left. {message}"),
+            link: account_url(site_url),
             stop: false,
         },
         FatalReason::Limit { message } => FatalAction::Overlay {
             message: format!("You are out of voice minutes. {message}"),
-            link: Some(account_url(api_base_url)),
+            link: account_url(site_url),
             stop: false,
         },
         FatalReason::Replaced => FatalAction::Overlay {
@@ -722,23 +725,20 @@ mod tests {
     }
 
     #[test]
-    fn account_url_joins_cleanly() {
+    fn account_url_delegates_to_the_config_helper() {
+        assert_eq!(account_url(""), None);
         assert_eq!(
-            account_url("https://api.example"),
-            "https://api.example/account"
-        );
-        assert_eq!(
-            account_url("https://api.example/"),
-            "https://api.example/account"
+            account_url("https://fox.example"),
+            Some("https://fox.example/account/".to_owned())
         );
     }
 
     #[test]
     fn fatal_reasons_map_to_ui_actions() {
-        let api = "https://api.example";
+        let site = "https://fox.example";
 
         assert_eq!(
-            fatal_action(&FatalReason::NeedsLogin, api),
+            fatal_action(&FatalReason::NeedsLogin, site),
             FatalAction::OpenSettings {
                 section: SettingsSection::Login,
                 message: LOGIN_INSTRUCTION.to_owned(),
@@ -750,7 +750,7 @@ mod tests {
                 &FatalReason::Notice {
                     message: "accept v2".to_owned()
                 },
-                api
+                site
             ),
             FatalAction::OpenSettings {
                 section: SettingsSection::Notice,
@@ -760,17 +760,18 @@ mod tests {
 
         match fatal_action(
             &FatalReason::Plan {
-                message: "no plan".to_owned(),
+                message: "no credits".to_owned(),
             },
-            api,
+            site,
         ) {
             FatalAction::Overlay {
                 message,
                 link,
                 stop,
             } => {
-                assert!(message.contains("no plan"));
-                assert_eq!(link.as_deref(), Some("https://api.example/account"));
+                assert!(message.contains("no credits"));
+                assert!(message.contains("no voice minutes"));
+                assert_eq!(link.as_deref(), Some("https://fox.example/account/"));
                 assert!(!stop);
             }
             other => panic!("expected overlay, got {other:?}"),
@@ -780,16 +781,27 @@ mod tests {
             &FatalReason::Limit {
                 message: "0 mins".to_owned(),
             },
-            api,
+            site,
         ) {
             FatalAction::Overlay { link, stop, .. } => {
-                assert_eq!(link.as_deref(), Some("https://api.example/account"));
+                assert_eq!(link.as_deref(), Some("https://fox.example/account/"));
                 assert!(!stop);
             }
             other => panic!("expected overlay, got {other:?}"),
         }
 
-        match fatal_action(&FatalReason::Replaced, api) {
+        // Without a configured site URL the overlay has no link to open.
+        match fatal_action(
+            &FatalReason::Limit {
+                message: "0 mins".to_owned(),
+            },
+            "",
+        ) {
+            FatalAction::Overlay { link, .. } => assert!(link.is_none()),
+            other => panic!("expected overlay, got {other:?}"),
+        }
+
+        match fatal_action(&FatalReason::Replaced, site) {
             FatalAction::Overlay { link, stop, .. } => {
                 assert!(link.is_none());
                 assert!(stop);
@@ -801,7 +813,7 @@ mod tests {
             &FatalReason::UpgradeRequired {
                 minimum: "0.2.0".to_owned(),
             },
-            api,
+            site,
         ) {
             FatalAction::Overlay { message, .. } => {
                 assert!(message.contains("foxai update"));

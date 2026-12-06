@@ -8,7 +8,7 @@ use std::process::Command as ProcessCommand;
 use anyhow::{Context, Result, bail};
 use foxai_core::api::{DeviceCodeRequest, MeResponse, NoticeResponse};
 use foxai_core::auth::{AuthError, PollTiming};
-use foxai_core::config::ConfigFile;
+use foxai_core::config::{ConfigFile, account_url};
 use foxai_core::paths;
 use foxai_core::platform;
 use foxai_core::update::{self, InstallPaths, ReqwestHttp};
@@ -25,10 +25,11 @@ pub async fn run(command: Command) -> Result<()> {
         Command::Login { no_browser } => login(no_browser).await,
         Command::Logout => logout().await,
         Command::Whoami => whoami().await,
+        Command::Buy => buy(),
         Command::Config { command } => config_command(command),
         Command::Start => gui::launch(false),
         Command::Stop => gui::stop(),
-        Command::Status => status(),
+        Command::Status => status().await,
         Command::Logs { follow, lines } => gui::show_logs(follow, lines).await,
         Command::Settings => gui::launch(true),
         Command::Update { check } => update_command(check).await,
@@ -260,10 +261,15 @@ async fn perform_login(app: &mut App, no_browser: bool, check_notice: bool) -> R
     app.config_file.save()?;
 
     println!();
-    println!(
-        "Signed in as {} (plan: {}).",
-        response.user.email, response.user.plan
-    );
+    println!("Signed in as {}.", response.user.email);
+    let site_url = app
+        .config()
+        .ok()
+        .and_then(|config| account_url(&config.account.site_url));
+    match app.auth.me().await {
+        Ok(me) => println!("{}", credits_line(me.mins_left, site_url.as_deref())),
+        Err(err) => tracing::debug!(error = %err, "could not load the credit balance"),
+    }
 
     if check_notice {
         offer_notice_if_needed(app).await?;
@@ -335,21 +341,17 @@ async fn print_notice(app: &App, notice: &NoticeResponse) {
 
 async fn whoami() -> Result<()> {
     let app = App::load()?;
+    let config = app.config()?;
     let me = app.auth.me().await.context("could not load the account")?;
-    print_me(&me);
+    print_me(&me, &config.account.site_url);
     Ok(())
 }
 
-fn print_me(me: &MeResponse) {
+fn print_me(me: &MeResponse, site_url: &str) {
     println!("email:   {}", me.email);
-    println!("plan:    {}", me.plan);
     println!(
-        "minutes: {}",
-        if me.mins_left < 0 {
-            "unlimited".to_owned()
-        } else {
-            format!("{} left", me.mins_left)
-        }
+        "{}",
+        credits_line(me.mins_left, account_url(site_url).as_deref())
     );
     println!("notice:  v{}", me.notice_version);
     if me.devices.is_empty() {
@@ -375,6 +377,22 @@ fn print_me(me: &MeResponse) {
     }
 }
 
+/// The credits line shown by `foxai status`, `foxai whoami` and after login.
+///
+/// `mins_left` is `-1` for unlimited and `0` when the balance is empty.
+fn credits_line(mins_left: i64, account_url: Option<&str>) -> String {
+    if mins_left < 0 {
+        "Credits: Unlimited".to_owned()
+    } else if mins_left == 0 {
+        match account_url {
+            Some(url) => format!("No minutes left — buy more: {url}"),
+            None => "No minutes left — run `foxai buy` to buy more.".to_owned(),
+        }
+    } else {
+        format!("Credits: {mins_left} min left")
+    }
+}
+
 async fn logout() -> Result<()> {
     let mut app = App::load()?;
     let config = app.config()?;
@@ -389,7 +407,25 @@ async fn logout() -> Result<()> {
     Ok(())
 }
 
-fn status() -> Result<()> {
+fn buy() -> Result<()> {
+    let app = App::load()?;
+    let config = app.config()?;
+    match account_url(&config.account.site_url) {
+        Some(url) => {
+            open::that_detached(&url)
+                .with_context(|| format!("could not open {url} in the browser"))?;
+            println!("Opening {url} to buy minutes.");
+        }
+        None => {
+            println!("No website URL is configured, so `foxai buy` has nowhere to go.");
+            println!("Set it with:");
+            println!("  foxai config set account.site_url https://<your-domain>");
+        }
+    }
+    Ok(())
+}
+
+async fn status() -> Result<()> {
     let app = App::load()?;
 
     match gui::running_pid()? {
@@ -403,6 +439,16 @@ fn status() -> Result<()> {
             println!("account: logged in");
         } else {
             println!("account: {}", config.account.email);
+        }
+        match app.auth.me().await {
+            Ok(me) => println!(
+                "{}",
+                credits_line(
+                    me.mins_left,
+                    account_url(&config.account.site_url).as_deref()
+                )
+            ),
+            Err(err) => eprintln!("Could not load the credit balance: {err}"),
         }
     } else {
         println!("account: not logged in");
@@ -490,4 +536,23 @@ fn default_editor(path: &Path) -> Result<std::process::ExitStatus> {
     ));
 
     status.context("could not open the configuration file in an editor")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::credits_line;
+
+    #[test]
+    fn credits_line_covers_positive_unlimited_and_empty() {
+        assert_eq!(
+            credits_line(47, Some("https://fox.example/account/")),
+            "Credits: 47 min left"
+        );
+        assert_eq!(credits_line(-1, None), "Credits: Unlimited");
+        assert_eq!(
+            credits_line(0, Some("https://fox.example/account/")),
+            "No minutes left — buy more: https://fox.example/account/"
+        );
+        assert!(credits_line(0, None).starts_with("No minutes left"));
+    }
 }

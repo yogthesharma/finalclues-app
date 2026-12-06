@@ -33,7 +33,7 @@ fn token_response() -> serde_json::Value {
         "expires_in": 3600,
         "refresh_token": "frt_new",
         "device_id": "device_1",
-        "user": {"id": "user_1", "email": "user@example.com", "plan": "trial"}
+        "user": {"id": "user_1", "email": "user@example.com", "plan": "credits"}
     })
 }
 

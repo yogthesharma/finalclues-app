@@ -24,6 +24,10 @@ pub const DEFAULT_REALTIME_URL: &str = "wss://rt.<domain>/ws";
 /// Base URL that serves `releases/latest.json` and the release tarballs for
 /// `foxai update`. Set `account.download_url` to the real download host.
 pub const DEFAULT_DOWNLOAD_URL: &str = "https://dl.example.com";
+/// Base URL of the Fox AI website (`<SITE_URL>` in the contracts), used for the
+/// `/account/` page and for buying minutes. Empty by default: set
+/// `account.site_url` to the real site before buying.
+pub const DEFAULT_SITE_URL: &str = "";
 
 /// The values in `[shortcuts]`: full key path, default accelerator, description.
 ///
@@ -191,6 +195,11 @@ pub const KEYS: &[KeySpec] = &[
         description: "base URL serving releases/latest.json for `foxai update`",
     },
     KeySpec {
+        path: "account.site_url",
+        kind: ValueKind::String,
+        description: "website base URL for the account page and buying minutes",
+    },
+    KeySpec {
         path: "account.device_id",
         kind: ValueKind::String,
         description: "device id assigned by fox-api (set automatically)",
@@ -278,6 +287,9 @@ pub struct AccountConfig {
     pub realtime_url: String,
     /// Base URL serving the release manifest and tarballs for `foxai update`.
     pub download_url: String,
+    /// Base URL of the Fox AI website (`<SITE_URL>`), used for the account
+    /// page and buying minutes. Empty until the user sets it.
+    pub site_url: String,
     /// Device id assigned by fox-api at login. Not a secret.
     pub device_id: String,
     /// Last email returned by fox-api, used by `foxai status`.
@@ -290,6 +302,7 @@ impl Default for AccountConfig {
             api_base_url: DEFAULT_API_BASE_URL.to_owned(),
             realtime_url: DEFAULT_REALTIME_URL.to_owned(),
             download_url: DEFAULT_DOWNLOAD_URL.to_owned(),
+            site_url: DEFAULT_SITE_URL.to_owned(),
             device_id: String::new(),
             email: String::new(),
         }
@@ -401,6 +414,17 @@ impl Default for Config {
             ui: UiConfig::default(),
             notice: NoticeConfig::default(),
         }
+    }
+}
+
+/// The website account page URL (`<site_url>/account/`), or `None` when no
+/// site URL is configured. Buying minutes happens on that page.
+pub fn account_url(site_url: &str) -> Option<String> {
+    let base = site_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        None
+    } else {
+        Some(format!("{base}/account/"))
     }
 }
 
@@ -667,6 +691,8 @@ api_base_url = "https://api.<domain>"
 realtime_url = "wss://rt.<domain>/ws"
 # Base URL serving releases/latest.json and the tarballs for `foxai update`.
 download_url = "https://dl.example.com"
+# Website base URL (the account page and `foxai buy`). Empty until you set it.
+site_url = ""
 # Set automatically by `foxai login`.
 device_id = ""
 # Set automatically by `foxai login`; shown by `foxai status`.
@@ -944,5 +970,24 @@ mod tests {
             .set("notice.accepted_version", "one")
             .expect_err("must fail");
         assert!(error.to_string().contains("an integer"));
+    }
+
+    #[test]
+    fn account_url_is_none_without_a_site_url_and_joins_cleanly() {
+        assert_eq!(account_url(""), None);
+        assert_eq!(account_url("   "), None);
+        assert_eq!(
+            account_url("https://fox.example"),
+            Some("https://fox.example/account/".to_owned())
+        );
+        assert_eq!(
+            account_url("https://fox.example/"),
+            Some("https://fox.example/account/".to_owned())
+        );
+    }
+
+    #[test]
+    fn site_url_defaults_to_empty() {
+        assert_eq!(Config::default().account.site_url, "");
     }
 }

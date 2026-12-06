@@ -23,6 +23,12 @@
   }
 
   // ── Account ──
+  function creditsText(status) {
+    if (status.unlimited) return "Unlimited";
+    if (status.minutes === 0) return "No minutes left";
+    return status.minutes + " min left";
+  }
+
   function renderAccount(status) {
     const el = document.getElementById("account");
     if (!el) return;
@@ -35,11 +41,9 @@
       el.appendChild(note);
       return;
     }
-    const minutes = status.unlimited ? "unlimited" : status.minutes + " left";
     const rows = [
       ["Email", status.email],
-      ["Plan", status.plan || "—"],
-      ["Minutes", minutes],
+      ["Credits", creditsText(status)],
     ];
     for (const [label, value] of rows) {
       const row = document.createElement("div");
@@ -53,6 +57,26 @@
       row.appendChild(v);
       el.appendChild(row);
     }
+
+    const buy = document.createElement("button");
+    buy.className = "buy";
+    buy.textContent = "Buy minutes";
+    if (status.buyUrl) {
+      buy.addEventListener("click", function () {
+        invoke("open_buy_page").catch(function (err) {
+          setStatus("Could not open the account page: " + err, false);
+        });
+      });
+    } else {
+      buy.disabled = true;
+      buy.title = "Set account.site_url to buy minutes";
+    }
+    el.appendChild(buy);
+  }
+
+  function revealAccount() {
+    const section = document.getElementById("account-section");
+    if (section && section.scrollIntoView) section.scrollIntoView({ behavior: "smooth" });
   }
 
   async function loadAccount() {
@@ -199,6 +223,23 @@
           loadNotice();
           const section = document.getElementById("notice-section");
           if (section && section.scrollIntoView) section.scrollIntoView({ behavior: "smooth" });
+        }
+        // C3/C7: no minutes left (`plan` is `none` or `limit`). Show the
+        // balance and the Buy minutes button.
+        if (payload.code === "plan" || payload.code === "limit") {
+          setStatus(payload.message || "You are out of voice minutes.", false);
+          loadAccount();
+          revealAccount();
+        }
+      });
+
+      // C4 mid-session limit: a `status` frame with component `plan`.
+      event.listen("status", function (e) {
+        const payload = (e && e.payload) || {};
+        if (payload.component === "plan" && payload.state === "limit") {
+          setStatus(payload.message || "You are out of voice minutes.", false);
+          loadAccount();
+          revealAccount();
         }
       });
 

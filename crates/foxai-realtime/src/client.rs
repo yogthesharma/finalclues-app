@@ -119,12 +119,12 @@ pub enum FatalReason {
         /// Server message.
         message: String,
     },
-    /// The plan does not allow realtime (4403).
+    /// The account has no voice minutes left (C1 `plan` is `none`, 4403).
     Plan {
         /// Server message.
         message: String,
     },
-    /// The voice minute budget is exhausted (4403).
+    /// The prepaid voice-minute balance is exhausted (4403).
     Limit {
         /// Server message.
         message: String,

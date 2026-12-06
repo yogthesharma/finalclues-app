@@ -135,3 +135,31 @@ fn status_reports_not_running_and_not_logged_in() {
 
     assert!(!env.data_dir.join("foxai.pid").exists());
 }
+
+#[test]
+fn buy_without_a_site_url_explains_how_to_set_it() {
+    let env = TestEnv::new();
+    env.foxai()
+        .arg("buy")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No website URL is configured"))
+        .stdout(predicate::str::contains("account.site_url"));
+}
+
+#[test]
+fn config_site_url_round_trips() {
+    let env = TestEnv::new();
+    env.foxai()
+        .args(["config", "set", "account.site_url", "https://fox.example"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "account.site_url = https://fox.example",
+        ));
+    env.foxai()
+        .args(["config", "get", "account.site_url"])
+        .assert()
+        .success()
+        .stdout("https://fox.example\n");
+}
