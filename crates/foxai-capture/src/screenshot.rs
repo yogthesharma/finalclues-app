@@ -122,22 +122,31 @@ fn encode(image: RgbaImage, max_longest_side: u32) -> Result<Screenshot, Capture
 fn map_capture_error(error: xcap::XCapError) -> CaptureError {
     let detail = error.to_string();
     #[cfg(target_os = "macos")]
-    {
-        // With Screen Recording not granted, `CGWindowListCreateImage` returns
-        // null and xcap can only report a generic copy failure, so on macOS
-        // treat a failed capture as a permission problem.
-        let _ = &detail;
-        CaptureError::PermissionDenied { detail }
-    }
+    let screen_recording_allowed = screen_recording_allowed();
     #[cfg(not(target_os = "macos"))]
-    {
-        let lower = detail.to_ascii_lowercase();
-        if lower.contains("permission") || lower.contains("denied") || lower.contains("not granted")
-        {
-            CaptureError::PermissionDenied { detail }
-        } else {
-            CaptureError::Capture(detail)
-        }
+    let screen_recording_allowed = !looks_like_permission_error(&detail);
+    classify_capture_failure(detail, screen_recording_allowed)
+}
+
+/// True when macOS says Fox AI may record the screen. When it is false, a
+/// failed capture is a permission problem; when it is true, the failure is
+/// something else and must be reported as-is.
+#[cfg(target_os = "macos")]
+fn screen_recording_allowed() -> bool {
+    objc2_core_graphics::CGPreflightScreenCaptureAccess()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn looks_like_permission_error(detail: &str) -> bool {
+    let lower = detail.to_ascii_lowercase();
+    lower.contains("permission") || lower.contains("denied") || lower.contains("not granted")
+}
+
+fn classify_capture_failure(detail: String, screen_recording_allowed: bool) -> CaptureError {
+    if screen_recording_allowed {
+        CaptureError::Capture(detail)
+    } else {
+        CaptureError::PermissionDenied { detail }
     }
 }
 
@@ -172,6 +181,18 @@ mod tests {
         let shot = encode(solid(800, 600), 1920).expect("encode");
         assert_eq!(shot.width, 800);
         assert_eq!(shot.height, 600);
+    }
+
+    #[test]
+    fn capture_failures_are_permission_denied_only_without_access() {
+        assert!(matches!(
+            classify_capture_failure("permission denied".to_owned(), false),
+            CaptureError::PermissionDenied { .. }
+        ));
+        match classify_capture_failure("backend exploded".to_owned(), true) {
+            CaptureError::Capture(message) => assert_eq!(message, "backend exploded"),
+            other => panic!("expected the real error, got {other}"),
+        }
     }
 
     #[test]

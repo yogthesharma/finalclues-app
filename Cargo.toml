@@ -23,6 +23,10 @@ image = { version = "0.25.9", default-features = false, features = ["png"] }
 inquire = "0.9.5"
 keyring = "4.2.0"
 mouse_position = "0.1.4"
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGWindow",
+] }
 open = "5.4.5"
 predicates = "3.1.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }

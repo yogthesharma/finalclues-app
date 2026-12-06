@@ -10,6 +10,7 @@
 //! [`AudioError::Unsupported`] until a native capture path exists.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -186,6 +187,9 @@ pub struct AudioCapture {
     frames: Mutex<Option<mpsc::Receiver<AudioFrame>>>,
     errors: Mutex<Option<mpsc::Receiver<AudioError>>>,
     processes: Vec<Arc<Mutex<Box<dyn HelperProcess>>>>,
+    /// Set by [`AudioCapture::stop`]; supervisors then treat a helper exit as
+    /// deliberate and do not report it.
+    stopping: Arc<AtomicBool>,
 }
 
 impl AudioCapture {
@@ -227,6 +231,7 @@ impl AudioCapture {
         let (frames_tx, frames_rx) = mpsc::channel(64);
         let (errors_tx, errors_rx) = mpsc::channel(16);
         let mut processes = Vec::new();
+        let stopping = Arc::new(AtomicBool::new(false));
 
         if system {
             processes.push(Self::spawn_channel(
@@ -236,6 +241,7 @@ impl AudioCapture {
                 &spawner,
                 &frames_tx,
                 &errors_tx,
+                &stopping,
             )?);
         }
         if mic {
@@ -246,6 +252,7 @@ impl AudioCapture {
                 &spawner,
                 &frames_tx,
                 &errors_tx,
+                &stopping,
             )?);
         }
 
@@ -253,6 +260,7 @@ impl AudioCapture {
             frames: Mutex::new(Some(frames_rx)),
             errors: Mutex::new(Some(errors_rx)),
             processes,
+            stopping,
         })
     }
 
@@ -263,6 +271,7 @@ impl AudioCapture {
         spawner: &Arc<dyn ProcessSpawner>,
         frames_tx: &mpsc::Sender<AudioFrame>,
         errors_tx: &mpsc::Sender<AudioError>,
+        stopping: &Arc<AtomicBool>,
     ) -> Result<Arc<Mutex<Box<dyn HelperProcess>>>, AudioError> {
         let mut process = spawner.spawn(helper_path, args)?;
         let stdout = process
@@ -276,7 +285,8 @@ impl AudioCapture {
 
         let errors_tx = errors_tx.clone();
         let supervisor = process.clone();
-        tokio::spawn(supervise(channel, stderr, supervisor, errors_tx));
+        let stopping = Arc::clone(stopping);
+        tokio::spawn(supervise(channel, stderr, supervisor, errors_tx, stopping));
 
         Ok(process)
     }
@@ -307,7 +317,11 @@ impl AudioCapture {
     }
 
     /// Kill the helpers. Frames already buffered can still be received.
+    ///
+    /// A helper terminated this way is deliberate, so its exit is not reported
+    /// as [`AudioError::HelperExited`].
     pub fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
         for process in &self.processes {
             if let Ok(mut guard) = process.lock() {
                 guard.kill();
@@ -356,6 +370,7 @@ async fn supervise(
     stderr: Option<Box<dyn AsyncRead + Unpin + Send>>,
     process: Arc<Mutex<Box<dyn HelperProcess>>>,
     tx: mpsc::Sender<AudioError>,
+    stopping: Arc<AtomicBool>,
 ) {
     let detail = match stderr {
         Some(mut stderr) => {
@@ -368,6 +383,8 @@ async fn supervise(
 
     if let Some(code) = wait_for_exit(&process).await
         && code != 0
+        // A helper we killed ourselves is not a failure.
+        && !stopping.load(Ordering::SeqCst)
     {
         let error = if code == 2 {
             AudioError::PermissionDenied { channel, detail }
@@ -432,12 +449,16 @@ mod tests {
         stdout: Vec<u8>,
         stderr: Vec<u8>,
         exit_code: i32,
+        /// When false, `try_wait` stays `None` until the process is killed.
+        exit_on_wait: bool,
     }
 
     struct FakeProcess {
         stdout: Option<BytesReader>,
         stderr: Option<BytesReader>,
         exit_code: i32,
+        exit_on_wait: bool,
+        killed: bool,
         kills: Arc<AtomicUsize>,
     }
 
@@ -455,11 +476,16 @@ mod tests {
         }
 
         fn kill(&mut self) {
+            self.killed = true;
             self.kills.fetch_add(1, Ordering::SeqCst);
         }
 
         fn try_wait(&mut self) -> Option<i32> {
-            Some(self.exit_code)
+            if self.exit_on_wait || self.killed {
+                Some(self.exit_code)
+            } else {
+                None
+            }
         }
     }
 
@@ -499,6 +525,8 @@ mod tests {
                     position: 0,
                 }),
                 exit_code: script.exit_code,
+                exit_on_wait: script.exit_on_wait,
+                killed: false,
                 kills: self.kills.clone(),
             }))
         }
@@ -532,6 +560,7 @@ mod tests {
             stdout,
             stderr: String::new().into_bytes(),
             exit_code: 0,
+            exit_on_wait: true,
         }]));
 
         let capture = AudioCapture::start_with(
@@ -559,11 +588,13 @@ mod tests {
                 stdout: frame(0x11),
                 stderr: Vec::new(),
                 exit_code: 0,
+                exit_on_wait: true,
             },
             FakeScript {
                 stdout: std::mem::take(&mut mic),
                 stderr: Vec::new(),
                 exit_code: 0,
+                exit_on_wait: true,
             },
         ]));
 
@@ -591,6 +622,7 @@ mod tests {
             stdout: frame(0x55),
             stderr: Vec::new(),
             exit_code: 0,
+            exit_on_wait: true,
         }]));
         let capture =
             AudioCapture::start_dictation_with(PathBuf::from("/fake/helper"), spawner.clone())
@@ -608,6 +640,7 @@ mod tests {
             stdout: Vec::new(),
             stderr: b"tap could not be created: permission denied".to_vec(),
             exit_code: 2,
+            exit_on_wait: true,
         }]));
         let capture = AudioCapture::start_with(
             AudioOptions {
@@ -638,6 +671,7 @@ mod tests {
             stdout: Vec::new(),
             stderr: b"boom".to_vec(),
             exit_code: 7,
+            exit_on_wait: true,
         }]));
         let capture = AudioCapture::start_with(
             AudioOptions {
@@ -662,17 +696,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_deliberate_stop_does_not_report_a_helper_exit() {
+        // A helper killed by stop() exits with a non-zero status, but that is
+        // deliberate and must not surface as HelperExited.
+        let spawner = Arc::new(FakeSpawner::with(vec![FakeScript {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            exit_code: 137,
+            exit_on_wait: false,
+        }]));
+        let capture = AudioCapture::start_with(
+            AudioOptions {
+                capture_mic: false,
+                helper_path: PathBuf::from("/fake/helper"),
+            },
+            spawner,
+        )
+        .expect("start");
+        let mut errors = capture.errors();
+        capture.stop();
+        let outcome = timeout(Duration::from_millis(300), errors.recv()).await;
+        match outcome {
+            // The supervisor ends without reporting anything, closing the
+            // channel; or it is still polling. Either way, no error appears.
+            Ok(None) | Err(_) => {}
+            Ok(Some(error)) => panic!("stop() must not report an error: {error}"),
+        }
+    }
+
+    #[tokio::test]
     async fn stop_kills_every_helper() {
         let spawner = Arc::new(FakeSpawner::with(vec![
             FakeScript {
                 stdout: Vec::new(),
                 stderr: Vec::new(),
                 exit_code: 0,
+                exit_on_wait: true,
             },
             FakeScript {
                 stdout: Vec::new(),
                 stderr: Vec::new(),
                 exit_code: 0,
+                exit_on_wait: true,
             },
         ]));
         let capture = AudioCapture::start_with(

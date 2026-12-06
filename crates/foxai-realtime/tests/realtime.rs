@@ -717,17 +717,26 @@ async fn sticky_frames_are_resent_after_a_non_resumed_session() {
 }
 
 #[tokio::test]
-async fn auth_refresh_is_sent_before_a_short_expiry() {
+async fn clear_sticky_profile_and_workspace_are_not_resent() {
     let server = FakeServer::start().await;
     server.plan(vec![
         Step::Expect,
-        Step::Send(hello_ok("s_1", false, 100, now_secs() + 2)),
-        Step::Expect,
+        Step::Send(hello_ok("s_1", false, 100, now_secs() + 3600)),
     ]);
     let handle = RealtimeClient::connect(
         RealtimeConfig::new(server.url()),
-        auth_with_token("http://unused.invalid", "access_live"),
+        auth_with_token("http://unused.invalid", "access_1"),
     );
+    handle.set_sticky_config(Some(json!({"type": "config.update"})));
+    handle.set_sticky_profile(json!({
+        "type": "profile.set",
+        "id": "r1",
+        "kind": "resume"
+    }));
+    handle.set_sticky_workspace(Some(json!({"type": "workspace.sync", "full": true})));
+    handle.clear_sticky_profile("resume");
+    handle.clear_sticky_workspace();
+
     let mut events = handle.events();
     wait_event(
         &mut events,
@@ -737,12 +746,108 @@ async fn auth_refresh_is_sent_before_a_short_expiry() {
     .await;
 
     wait_for(
-        || !texts_of(&server.received(0), "auth.refresh").is_empty(),
+        || text_types(&server.received(0)).len() >= 2,
         Duration::from_secs(3),
     )
     .await;
+    // Only the config is left to re-send; the cleared profile and workspace
+    // must not appear.
+    assert_eq!(
+        text_types(&server.received(0)),
+        vec!["hello", "config.update"]
+    );
+}
+
+#[tokio::test]
+async fn profile_clear_and_workspace_clear_frames_update_sticky() {
+    let server = FakeServer::start().await;
+    server.plan(vec![
+        Step::Expect,
+        Step::Send(hello_ok("s_1", false, 100, now_secs() + 3600)),
+    ]);
+    let handle = RealtimeClient::connect(
+        RealtimeConfig::new(server.url()),
+        auth_with_token("http://unused.invalid", "access_1"),
+    );
+    handle.set_sticky_config(Some(json!({"type": "config.update"})));
+    handle.set_sticky_profile(json!({
+        "type": "profile.set",
+        "id": "r1",
+        "kind": "resume"
+    }));
+    handle.set_sticky_workspace(Some(json!({"type": "workspace.sync", "full": true})));
+    // Sent before connecting, so the sticky state must already be cleared when
+    // the new session re-sends its setup.
+    handle.send_json(json!({"type": "profile.clear", "id": "r1", "kind": "resume"}));
+    handle.send_json(json!({"type": "workspace.clear"}));
+
+    let mut events = handle.events();
+    wait_event(
+        &mut events,
+        |e| matches!(e, RealtimeEvent::Connected { .. }),
+        Duration::from_secs(3),
+    )
+    .await;
+
+    wait_for(
+        || text_types(&server.received(0)).len() >= 4,
+        Duration::from_secs(3),
+    )
+    .await;
+    let types = text_types(&server.received(0));
+    assert!(types.contains(&"config.update".to_owned()));
+    assert!(!types.contains(&"profile.set".to_owned()));
+    assert!(!types.contains(&"workspace.sync".to_owned()));
+    // The clear frames themselves are forwarded to the server.
+    assert!(types.contains(&"profile.clear".to_owned()));
+    assert!(types.contains(&"workspace.clear".to_owned()));
+}
+
+#[tokio::test]
+async fn auth_refresh_carries_a_fresh_token_before_a_short_expiry() {
+    // The proactive refresh must call the API, not reuse the cached token.
+    let api = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/token/refresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "access_fresh",
+            "expires_in": 3600,
+            "refresh_token": "frt_new"
+        })))
+        .mount(&api)
+        .await;
+
+    let store = Arc::new(MemoryTokenStore::with_token("frt_old"));
+    let auth = AuthManager::new(ApiClient::new(api.uri()), store.clone());
+    // The cached token is still valid, but the scheduled refresh must not use
+    // it: `access_live` must never appear in an `auth.refresh`.
+    auth.set_access_token("access_live", 3600);
+    let auth = Arc::new(auth);
+
+    let server = FakeServer::start().await;
+    server.plan(vec![
+        Step::Expect,
+        Step::Send(hello_ok("s_1", false, 100, now_secs())),
+        Step::Expect,
+    ]);
+    let handle = RealtimeClient::connect(RealtimeConfig::new(server.url()), auth);
+    let mut events = handle.events();
+    wait_event(
+        &mut events,
+        |e| matches!(e, RealtimeEvent::Connected { .. }),
+        Duration::from_secs(3),
+    )
+    .await;
+
+    // The refresh is deliberately floored at 5 s, so allow headroom.
+    wait_for(
+        || !texts_of(&server.received(0), "auth.refresh").is_empty(),
+        Duration::from_secs(10),
+    )
+    .await;
     let refresh = texts_of(&server.received(0), "auth.refresh");
-    assert_eq!(refresh[0]["token"], "access_live");
+    assert_eq!(refresh[0]["token"], "access_fresh");
+    assert_eq!(store.token().as_deref(), Some("frt_new"));
 }
 
 #[tokio::test]

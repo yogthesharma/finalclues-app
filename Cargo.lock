@@ -1120,6 +1120,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "mouse_position",
+ "objc2-core-graphics",
  "tempfile",
  "thiserror",
  "tokio",

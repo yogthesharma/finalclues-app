@@ -19,6 +19,10 @@ pub const FRAME_BYTES: usize = 1029;
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 /// Refresh the access token this long before it expires (C1/C3).
 pub const REFRESH_MARGIN: Duration = Duration::from_secs(5 * 60);
+/// Earliest an `auth.refresh` is scheduled, to avoid a reconnect stampede.
+const MIN_REFRESH_DELAY: Duration = Duration::from_secs(5);
+/// Latest an `auth.refresh` is scheduled; access tokens live one hour (C1).
+const MAX_REFRESH_DELAY: Duration = Duration::from_secs(3600);
 /// How long an audio frame is kept for replay after a disconnect.
 pub const RING_DURATION: Duration = Duration::from_secs(10);
 
@@ -173,7 +177,23 @@ impl RealtimeHandle {
     /// Queue a JSON frame to send. Frames sent while disconnected are dropped
     /// (except `voice.start` / `dictation.start`, which update the replay
     /// state), matching C3.
+    ///
+    /// `profile.clear` and `workspace.clear` also update the sticky state
+    /// synchronously, so cleared data is not re-sent after a new session.
     pub fn send_json(&self, frame: Value) {
+        match frame.get("type").and_then(Value::as_str) {
+            Some("profile.clear") => {
+                if let Ok(mut sticky) = self.sticky.lock() {
+                    sticky.clear_profile_from(&frame);
+                }
+            }
+            Some("workspace.clear") => {
+                if let Ok(mut sticky) = self.sticky.lock() {
+                    sticky.workspace = None;
+                }
+            }
+            _ => {}
+        }
         let _ = self.commands.send(Command::Json(frame));
     }
 
@@ -202,6 +222,22 @@ impl RealtimeHandle {
     pub fn set_sticky_workspace(&self, frame: Option<Value>) {
         if let Ok(mut sticky) = self.sticky.lock() {
             sticky.workspace = frame;
+        }
+    }
+
+    /// Forget every sticky `profile.set` frame of `kind` (`resume` or
+    /// `profile`), so it is not re-sent after a resume.
+    pub fn clear_sticky_profile(&self, kind: &str) {
+        if let Ok(mut sticky) = self.sticky.lock() {
+            sticky.clear_profile_kind(kind);
+        }
+    }
+
+    /// Forget the sticky `workspace.sync` frame, so it is not re-sent after a
+    /// resume.
+    pub fn clear_sticky_workspace(&self) {
+        if let Ok(mut sticky) = self.sticky.lock() {
+            sticky.workspace = None;
         }
     }
 
@@ -289,6 +325,46 @@ impl Sticky {
         } else {
             self.profiles.push(frame);
         }
+    }
+
+    /// Drop every sticky profile of `kind`.
+    fn clear_profile_kind(&mut self, kind: &str) {
+        self.profiles.retain(|profile| {
+            profile
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                != kind
+        });
+    }
+
+    /// Apply a `profile.clear` frame: remove the exact `id`/`kind`, or every
+    /// profile of `kind` when the frame has no `id`.
+    fn clear_profile_from(&mut self, frame: &Value) {
+        let kind = frame
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let id = frame.get("id").and_then(Value::as_str);
+        self.profiles.retain(|profile| {
+            let profile_kind = profile
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if profile_kind != kind {
+                return true;
+            }
+            match id {
+                Some(id) => {
+                    profile
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        != id
+                }
+                None => false,
+            }
+        });
     }
 }
 
@@ -549,12 +625,12 @@ impl Connection {
         }
 
         let mut last_activity = Instant::now();
-        let mut next_refresh = refresh_deadline(info.token_expires_at);
+        let mut next_refresh = schedule_from_now(refresh_delay(info.token_expires_at));
         let idle_timeout = self.config.idle_timeout;
 
         loop {
             let idle_deadline = last_activity + idle_timeout;
-            let refresh_deadline = to_tokio_instant(next_refresh);
+            let refresh_deadline = next_refresh;
             tokio::select! {
                 command = self.commands.recv() => {
                     match command {
@@ -612,17 +688,13 @@ impl Connection {
                 }
                 _ = tokio::time::sleep_until(refresh_deadline) => {
                     self.send_auth_refresh(&mut sink).await;
-                    next_refresh = far_future();
+                    next_refresh = far_future_instant();
                 }
             }
         }
     }
 
-    fn handle_message(
-        &mut self,
-        message: Message,
-        next_refresh: &mut SystemTime,
-    ) -> Option<Outcome> {
+    fn handle_message(&mut self, message: Message, next_refresh: &mut Instant) -> Option<Outcome> {
         match message {
             Message::Text(text) => {
                 let Ok(value) = serde_json::from_str::<Value>(text.as_str()) else {
@@ -637,7 +709,7 @@ impl Connection {
                     Some("auth.ok") => {
                         if let Some(expires) = value.get("token_expires_at").and_then(Value::as_i64)
                         {
-                            *next_refresh = refresh_deadline(expires);
+                            *next_refresh = schedule_from_now(refresh_delay(expires));
                         }
                     }
                     _ => {}
@@ -732,9 +804,16 @@ impl Connection {
     }
 
     async fn send_auth_refresh(&mut self, sink: &mut WsSink) {
-        if let Ok(token) = self.auth.access_token().await {
-            let frame = json!({"type": "auth.refresh", "token": token});
-            let _ = send_text_sink(sink, &frame).await;
+        // Force a real rotation instead of reusing a still-valid cached token:
+        // `auth.refresh` must carry a freshly issued access token (C3).
+        match self.auth.refresh_access_token().await {
+            Ok(token) => {
+                let frame = json!({"type": "auth.refresh", "token": token});
+                let _ = send_text_sink(sink, &frame).await;
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "could not refresh the access token for auth.refresh");
+            }
         }
     }
 
@@ -933,28 +1012,76 @@ fn close_outcome(code: Option<u16>, reason: String) -> Outcome {
     }
 }
 
-fn refresh_deadline(token_expires_at: i64) -> SystemTime {
+/// Seconds since the Unix epoch, saturating at 0 for clocks before 1970.
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs().min(i64::MAX as u64) as i64)
+        .unwrap_or(0)
+}
+
+/// How long to wait before sending `auth.refresh`, given the server's
+/// `token_expires_at` (Unix seconds).
+///
+/// The desired point is [`REFRESH_MARGIN`] before expiry, clamped to
+/// `[MIN_REFRESH_DELAY, MAX_REFRESH_DELAY]` so a bogus or far-future expiry
+/// cannot schedule a refresh days away or stampede immediately. All arithmetic
+/// saturates, so no input can panic.
+fn refresh_delay(token_expires_at: i64) -> Duration {
+    refresh_delay_at(token_expires_at, unix_now())
+}
+
+fn refresh_delay_at(token_expires_at: i64, now: i64) -> Duration {
     if token_expires_at <= 0 {
-        return far_future();
+        return MAX_REFRESH_DELAY;
     }
-    let expires = UNIX_EPOCH + Duration::from_secs(token_expires_at as u64);
-    expires.checked_sub(REFRESH_MARGIN).unwrap_or(UNIX_EPOCH)
+    let remaining = token_expires_at.saturating_sub(now);
+    let desired = remaining.saturating_sub(REFRESH_MARGIN.as_secs() as i64);
+    let clamped = desired.clamp(
+        MIN_REFRESH_DELAY.as_secs() as i64,
+        MAX_REFRESH_DELAY.as_secs() as i64,
+    );
+    Duration::from_secs(clamped as u64)
 }
 
-fn far_future() -> SystemTime {
-    SystemTime::now() + Duration::from_secs(365 * 24 * 60 * 60)
+fn schedule_from_now(delay: Duration) -> Instant {
+    Instant::now()
+        .checked_add(delay)
+        .unwrap_or_else(Instant::now)
 }
 
-fn to_tokio_instant(time: SystemTime) -> Instant {
-    match time.duration_since(SystemTime::now()) {
-        Ok(remaining) => Instant::now() + remaining,
-        Err(_) => Instant::now(),
-    }
+fn far_future_instant() -> Instant {
+    Instant::now()
+        .checked_add(Duration::from_secs(365 * 24 * 60 * 60))
+        .unwrap_or_else(Instant::now)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_delay_is_clamped_and_never_panics() {
+        let now = 1_700_000_000;
+        let margin = REFRESH_MARGIN.as_secs() as i64;
+        // Missing expiry: schedule at the cap, not immediately.
+        assert_eq!(refresh_delay_at(0, now), MAX_REFRESH_DELAY);
+        assert_eq!(refresh_delay_at(-1, now), MAX_REFRESH_DELAY);
+        // Already expired / within the margin: wait the minimum.
+        assert_eq!(refresh_delay_at(now, now), MIN_REFRESH_DELAY);
+        assert_eq!(refresh_delay_at(now + 10, now), MIN_REFRESH_DELAY);
+        // A normal token: refresh five minutes before expiry.
+        assert_eq!(
+            refresh_delay_at(now + margin + 100, now),
+            Duration::from_secs(100)
+        );
+        // Absurd values clamp instead of overflowing.
+        assert_eq!(refresh_delay_at(i64::MAX, now), MAX_REFRESH_DELAY);
+        assert_eq!(
+            refresh_delay_at(now + 10 * 24 * 60 * 60, now),
+            MAX_REFRESH_DELAY
+        );
+    }
 
     #[test]
     fn backoff_matches_the_c3_schedule() {
