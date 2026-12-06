@@ -39,11 +39,13 @@ pub struct AccountStatus {
     pub email: String,
     /// `credits` or `none` (C1/C7).
     pub plan: String,
+    /// Prepaid USD balance in integer cents; may be negative (C7).
+    pub balance_cents: i64,
     /// Voice minutes left; `-1` means unlimited.
     pub minutes: i64,
     /// True when the plan has unlimited minutes.
     pub unlimited: bool,
-    /// Website account page for buying minutes; empty when `account.site_url`
+    /// Website account page for adding credits; empty when `account.site_url`
     /// is not configured.
     pub buy_url: String,
 }
@@ -151,6 +153,7 @@ pub async fn account_status() -> Result<AccountStatus, String> {
             logged_in: false,
             email: config.account.email.clone(),
             plan: String::new(),
+            balance_cents: 0,
             minutes: 0,
             unlimited: false,
             buy_url,
@@ -161,13 +164,14 @@ pub async fn account_status() -> Result<AccountStatus, String> {
         logged_in: true,
         email: me.email,
         plan: me.plan,
+        balance_cents: me.balance_cents,
         minutes: me.mins_left,
         unlimited: me.mins_left < 0,
         buy_url,
     })
 }
 
-/// Open the website account page in the browser so the user can buy minutes.
+/// Open the website account page in the browser so the user can add credits.
 #[tauri::command]
 pub fn open_buy_page() -> Result<(), String> {
     let (_, config) = load_config()?;

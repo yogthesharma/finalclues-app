@@ -333,9 +333,9 @@ pub fn workspace_sync_frame(id: &str, delta: &WorkspaceDelta) -> Option<Value> {
     }))
 }
 
-/// The link shown when a plan or voice-minute limit blocks the session.
+/// The link shown when a plan or credits limit blocks the session.
 ///
-/// Buying minutes happens on the website account page; this is `None` when
+/// Adding credits happens on the website account page; this is `None` when
 /// `account.site_url` is not configured.
 pub fn account_url(site_url: &str) -> Option<String> {
     foxai_core::config::account_url(site_url)
@@ -387,12 +387,12 @@ pub fn fatal_action(reason: &FatalReason, site_url: &str) -> FatalAction {
             message: LOGIN_INSTRUCTION.to_owned(),
         },
         FatalReason::Plan { message } => FatalAction::Overlay {
-            message: format!("You have no voice minutes left. {message}"),
+            message: format!("You have no credits left. {message}"),
             link: account_url(site_url),
             stop: false,
         },
         FatalReason::Limit { message } => FatalAction::Overlay {
-            message: format!("You are out of voice minutes. {message}"),
+            message: format!("You are out of credits. {message}"),
             link: account_url(site_url),
             stop: false,
         },
@@ -770,7 +770,7 @@ mod tests {
                 stop,
             } => {
                 assert!(message.contains("no credits"));
-                assert!(message.contains("no voice minutes"));
+                assert!(message.contains("no credits left"));
                 assert_eq!(link.as_deref(), Some("https://fox.example/account/"));
                 assert!(!stop);
             }

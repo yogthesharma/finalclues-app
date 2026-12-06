@@ -61,7 +61,7 @@ Logs go to `<data>/logs/app.log` — the file `foxai logs` tails — via `tracin
 |---|---|---|
 | `overlay` | `llm-response.html` | The answer panel. Transparent, undecorated, always on top, skipped from the taskbar, shown on all workspaces, hidden from screen capture (`content_protected`), not focusable, and click-through by default (like the legacy overlay). Set `ui.click_through = false` to interact with it. Renderers: marked + Mermaid + math, fit-to-window. |
 | `diagram` | `diagram.html` | The diagram panel (same stealth flags as the overlay, but it takes the mouse wheel). Sourced from `DIAGRAM_FILE` or `<data>/diagram.md`; re-read every time it is shown. Toggled with the overlay by `toggle_overlay`. |
-| `settings` | `settings.html` | Edits `config.toml` (the same file as `foxai config`), shows account status and credits with a Buy minutes button, and shows the privacy/usage notice with an Accept button. The only focusable window. |
+| `settings` | `settings.html` | Edits `config.toml` (the same file as `foxai config`), shows account status and the USD balance with an Add credits button, and shows the privacy/usage notice with an Accept button. The only focusable window. |
 
 On macOS the app runs with the **Accessory** activation policy (no Dock icon).
 Transparent windows use Tauri's `macOSPrivateApi`.
@@ -124,7 +124,7 @@ The legacy renderer assets (`llm-response.*`, `diagram.*`, `dom-helpers.js`,
    - The configuration list matches `foxai config list`.
    - Editing a value and pressing **Save** writes `config.toml`; running
      `foxai config get <key>` in a terminal shows the new value.
-   - The Account section shows the signed-in email and credits, with a Buy minutes button that opens `<account.site_url>/account/`.
+   - The Account section shows the signed-in email and USD balance, with an Add credits button that opens `<account.site_url>/account/`.
    - The Notice section shows the current markdown and Accept records it.
 3. With the app running, edit `~/.config/foxai/config.toml` (or
    `FOXAI_CONFIG_DIR`) and confirm `ui.opacity` and `ui.click_through` apply
