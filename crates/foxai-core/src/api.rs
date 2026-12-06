@@ -201,6 +201,14 @@ pub struct MeResponse {
     /// Voice minutes left; `-1` means unlimited.
     #[serde(default)]
     pub mins_left: i64,
+    /// Prepaid USD balance in integer cents; may be negative after an overrun.
+    /// Defaults to 0 so older servers still parse.
+    #[serde(default)]
+    pub balance_cents: i64,
+    /// Price of one voice minute in integer cents. Defaults to 0 so older
+    /// servers still parse.
+    #[serde(default)]
+    pub cents_per_minute: i64,
     /// Notice version the user accepted; 0 means none.
     #[serde(default)]
     pub notice_version: i64,

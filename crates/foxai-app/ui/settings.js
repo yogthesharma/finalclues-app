@@ -23,10 +23,19 @@
   }
 
   // ── Account ──
+  // Integer US cents as dollars with two decimals; zero and negative print as
+  // $0.00 (the balance may go below zero after the last session's overrun).
+  function formatDollars(cents) {
+    if (!cents || cents <= 0) return "$0.00";
+    const rest = String(cents % 100).padStart(2, "0");
+    return "$" + Math.floor(cents / 100) + "." + rest;
+  }
+
   function creditsText(status) {
-    if (status.unlimited) return "Unlimited";
-    if (status.minutes === 0) return "No minutes left";
-    return status.minutes + " min left";
+    if (status.unlimited) return "unlimited";
+    const balance = formatDollars(status.balanceCents);
+    if (status.minutes === 0) return balance + " — top up from $5";
+    return balance + " (≈ " + status.minutes + " min)";
   }
 
   function renderAccount(status) {
@@ -43,7 +52,7 @@
     }
     const rows = [
       ["Email", status.email],
-      ["Credits", creditsText(status)],
+      ["Balance", creditsText(status)],
     ];
     for (const [label, value] of rows) {
       const row = document.createElement("div");
@@ -60,7 +69,7 @@
 
     const buy = document.createElement("button");
     buy.className = "buy";
-    buy.textContent = "Buy minutes";
+    buy.textContent = "Add credits";
     if (status.buyUrl) {
       buy.addEventListener("click", function () {
         invoke("open_buy_page").catch(function (err) {
@@ -69,7 +78,7 @@
       });
     } else {
       buy.disabled = true;
-      buy.title = "Set account.site_url to buy minutes";
+      buy.title = "Set account.site_url to add credits";
     }
     el.appendChild(buy);
   }
@@ -224,10 +233,10 @@
           const section = document.getElementById("notice-section");
           if (section && section.scrollIntoView) section.scrollIntoView({ behavior: "smooth" });
         }
-        // C3/C7: no minutes left (`plan` is `none` or `limit`). Show the
-        // balance and the Buy minutes button.
+        // C3/C7: out of credits (`plan` is `none` or `limit`). Show the dollar
+        // balance and the Add credits button.
         if (payload.code === "plan" || payload.code === "limit") {
-          setStatus(payload.message || "You are out of voice minutes.", false);
+          setStatus(payload.message || "You are out of credits — top up from $5.", false);
           loadAccount();
           revealAccount();
         }
@@ -237,7 +246,7 @@
       event.listen("status", function (e) {
         const payload = (e && e.payload) || {};
         if (payload.component === "plan" && payload.state === "limit") {
-          setStatus(payload.message || "You are out of voice minutes.", false);
+          setStatus(payload.message || "You are out of credits — top up from $5.", false);
           loadAccount();
           revealAccount();
         }

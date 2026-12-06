@@ -267,7 +267,10 @@ async fn perform_login(app: &mut App, no_browser: bool, check_notice: bool) -> R
         .ok()
         .and_then(|config| account_url(&config.account.site_url));
     match app.auth.me().await {
-        Ok(me) => println!("{}", credits_line(me.mins_left, site_url.as_deref())),
+        Ok(me) => println!(
+            "{}",
+            credits_line(me.balance_cents, me.mins_left, site_url.as_deref())
+        ),
         Err(err) => tracing::debug!(error = %err, "could not load the credit balance"),
     }
 
@@ -351,7 +354,11 @@ fn print_me(me: &MeResponse, site_url: &str) {
     println!("email:   {}", me.email);
     println!(
         "{}",
-        credits_line(me.mins_left, account_url(site_url).as_deref())
+        credits_line(
+            me.balance_cents,
+            me.mins_left,
+            account_url(site_url).as_deref()
+        )
     );
     println!("notice:  v{}", me.notice_version);
     if me.devices.is_empty() {
@@ -377,20 +384,33 @@ fn print_me(me: &MeResponse, site_url: &str) {
     }
 }
 
-/// The credits line shown by `foxai status`, `foxai whoami` and after login.
+/// The balance line shown by `foxai status`, `foxai whoami` and after login.
 ///
-/// `mins_left` is `-1` for unlimited and `0` when the balance is empty.
-fn credits_line(mins_left: i64, account_url: Option<&str>) -> String {
+/// `mins_left` is `-1` for unlimited and `0` when the balance buys no minutes.
+fn credits_line(balance_cents: i64, mins_left: i64, account_url: Option<&str>) -> String {
     if mins_left < 0 {
-        "Credits: Unlimited".to_owned()
+        "Balance: unlimited".to_owned()
     } else if mins_left == 0 {
+        let balance = format_dollars(balance_cents);
         match account_url {
-            Some(url) => format!("No minutes left — buy more: {url}"),
-            None => "No minutes left — run `foxai buy` to buy more.".to_owned(),
+            Some(url) => format!("Balance: {balance} — top up from $5: {url}"),
+            None => format!("Balance: {balance} — top up from $5 — run `foxai buy`."),
         }
     } else {
-        format!("Credits: {mins_left} min left")
+        format!(
+            "Balance: {} (≈ {mins_left} min)",
+            format_dollars(balance_cents)
+        )
     }
+}
+
+/// Format integer US cents as dollars with two decimals. Zero and negative
+/// balances print as `$0.00`.
+fn format_dollars(cents: i64) -> String {
+    if cents <= 0 {
+        return "$0.00".to_owned();
+    }
+    format!("${}.{:02}", cents / 100, cents % 100)
 }
 
 async fn logout() -> Result<()> {
@@ -414,7 +434,7 @@ fn buy() -> Result<()> {
         Some(url) => {
             open::that_detached(&url)
                 .with_context(|| format!("could not open {url} in the browser"))?;
-            println!("Opening {url} to buy minutes.");
+            println!("Opening {url} to add credits.");
         }
         None => {
             println!("No website URL is configured, so `foxai buy` has nowhere to go.");
@@ -444,6 +464,7 @@ async fn status() -> Result<()> {
             Ok(me) => println!(
                 "{}",
                 credits_line(
+                    me.balance_cents,
                     me.mins_left,
                     account_url(&config.account.site_url).as_deref()
                 )
@@ -540,19 +561,31 @@ fn default_editor(path: &Path) -> Result<std::process::ExitStatus> {
 
 #[cfg(test)]
 mod tests {
-    use super::credits_line;
+    use super::{credits_line, format_dollars};
 
     #[test]
-    fn credits_line_covers_positive_unlimited_and_empty() {
+    fn credits_line_covers_balance_unlimited_and_empty() {
         assert_eq!(
-            credits_line(47, Some("https://fox.example/account/")),
-            "Credits: 47 min left"
+            credits_line(420, 52, Some("https://fox.example/account/")),
+            "Balance: $4.20 (≈ 52 min)"
         );
-        assert_eq!(credits_line(-1, None), "Credits: Unlimited");
+        assert_eq!(credits_line(0, -1, None), "Balance: unlimited");
         assert_eq!(
-            credits_line(0, Some("https://fox.example/account/")),
-            "No minutes left — buy more: https://fox.example/account/"
+            credits_line(0, 0, Some("https://fox.example/account/")),
+            "Balance: $0.00 — top up from $5: https://fox.example/account/"
         );
-        assert!(credits_line(0, None).starts_with("No minutes left"));
+        assert!(credits_line(0, 0, None).starts_with("Balance: $0.00 — top up from $5"));
+        assert!(credits_line(0, 0, None).contains("`foxai buy`"));
+        // A negative balance prints as $0.00, not "-$0.05".
+        assert!(credits_line(-5, 0, None).contains("Balance: $0.00"));
+    }
+
+    #[test]
+    fn format_dollars_rounds_down_to_cents() {
+        assert_eq!(format_dollars(420), "$4.20");
+        assert_eq!(format_dollars(500), "$5.00");
+        assert_eq!(format_dollars(5), "$0.05");
+        assert_eq!(format_dollars(0), "$0.00");
+        assert_eq!(format_dollars(-37), "$0.00");
     }
 }

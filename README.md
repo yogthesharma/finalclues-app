@@ -36,8 +36,8 @@ The same three checks run on macOS and Windows in
 | `foxai setup` | Show the current privacy notice, ask for acceptance, sign in if needed, then ask for microphone, language and project folder. Declining the notice exits non-zero and no login request is made. |
 | `foxai login [--no-browser]` | OAuth 2.0 device flow (C2). Prints the code and verification URL, opens the browser unless `--no-browser`, stores the refresh token in the keychain and saves the device id and email in the config. |
 | `foxai logout` | Revoke this device (network errors are ignored) and delete the keychain entry. |
-| `foxai whoami` | `GET /api/me`, showing email, credits left and devices. |
-| `foxai buy` | Open `<account.site_url>/account/` in the browser to buy minutes. |
+| `foxai whoami` | `GET /api/me`, showing email, balance and devices. |
+| `foxai buy` | Open `<account.site_url>/account/` in the browser to add credits. |
 | `foxai config get <key>` | Print one value. |
 | `foxai config set <key> <value>` | Validate and set one value. |
 | `foxai config list` | Print every known value plus unknown keys preserved from the file. |
@@ -45,7 +45,7 @@ The same three checks run on macOS and Windows in
 | `foxai config path` | Print the configuration file path. |
 | `foxai start` | Launch the GUI detached, with output in `app.log` and a pidfile. Refuses to start twice. |
 | `foxai stop` | Terminate the GUI (`SIGTERM` / `taskkill`) and remove the pidfile. |
-| `foxai status` | Whether the app is running, the signed-in email and the credits left (or `not logged in`), and the config path. |
+| `foxai status` | Whether the app is running, the signed-in email and the balance (or `not logged in`), and the config path. |
 | `foxai logs [-f] [-n N]` | Show the last `N` (default 50) lines of the app log; `-f` follows it. |
 | `foxai settings` | Same launcher as `start` with `--settings`. |
 | `foxai update [--check]` | Check `<account.download_url>/releases/latest.json` for a newer version. `--check` only reports it; otherwise the tarball is downloaded, checksum-verified and installed over `foxai` and `~/Applications/FoxAI.app`. |
