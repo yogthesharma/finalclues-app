@@ -8,12 +8,12 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use thiserror::Error;
-use tokio::time::sleep;
 
 use crate::api::{
     AcceptNoticeResponse, ApiClient, ApiError, DeviceCodeRequest, DeviceCodeResponse,
-    DevicePollOutcome, DeviceTokenResponse, MeResponse,
+    DeviceTokenResponse, MeResponse,
 };
+use crate::device_flow::{self, CancelToken, DeviceFlowProgress};
 use crate::token_store::{TokenStore, TokenStoreError};
 
 /// Refresh the access token when less than this much lifetime remains (C1).
@@ -53,6 +53,9 @@ pub enum AuthError {
     /// The device code expired before the user approved it.
     #[error("the login code expired; run `foxai login` again")]
     CodeExpired,
+    /// The user cancelled the pending login.
+    #[error("login cancelled")]
+    Cancelled,
     /// The token store failed.
     #[error("token storage failed: {0}")]
     TokenStore(#[from] TokenStoreError),
@@ -185,35 +188,24 @@ impl AuthManager {
         code: &DeviceCodeResponse,
         timing: PollTiming,
     ) -> Result<DeviceTokenResponse, AuthError> {
-        let mut interval = timing
-            .initial_interval
-            .unwrap_or_else(|| Duration::from_secs(code.interval.max(1)));
-        let deadline = Instant::now() + Duration::from_secs(code.expires_in);
+        self.wait_for_device_login_cancellable(code, timing, &CancelToken::new(), |_| {})
+            .await
+    }
 
-        loop {
-            let now = Instant::now();
-            if now >= deadline {
-                return Err(AuthError::CodeExpired);
-            }
-            sleep(interval.min(deadline.saturating_duration_since(now))).await;
-            if Instant::now() >= deadline {
-                return Err(AuthError::CodeExpired);
-            }
-
-            match self.api.poll_device_token(&code.device_code).await? {
-                DevicePollOutcome::Success(response) => {
-                    self.store.set_refresh_token(&response.refresh_token)?;
-                    self.set_access_token(&response.access_token, response.expires_in);
-                    return Ok(response);
-                }
-                DevicePollOutcome::Pending => {}
-                DevicePollOutcome::SlowDown => {
-                    interval = interval.saturating_add(timing.slow_down_increment);
-                }
-                DevicePollOutcome::AccessDenied => return Err(AuthError::LoginDenied),
-                DevicePollOutcome::ExpiredToken => return Err(AuthError::CodeExpired),
-            }
-        }
+    /// Like [`Self::wait_for_device_login`], but stoppable through `cancel` and
+    /// reporting `authorization_pending` / `slow_down` progress to the caller
+    /// (the settings window uses this to drive its Cancel button and status).
+    pub async fn wait_for_device_login_cancellable(
+        &self,
+        code: &DeviceCodeResponse,
+        timing: PollTiming,
+        cancel: &CancelToken,
+        progress: impl FnMut(DeviceFlowProgress) + Send,
+    ) -> Result<DeviceTokenResponse, AuthError> {
+        let response = device_flow::run(&self.api, code, timing, cancel, progress).await?;
+        self.store.set_refresh_token(&response.refresh_token)?;
+        self.set_access_token(&response.access_token, response.expires_in);
+        Ok(response)
     }
 
     /// Run an authenticated fox-api call, refreshing the access token once and
@@ -267,6 +259,14 @@ impl AuthManager {
             tracing::warn!(error = %err, "could not revoke the device; logging out locally");
         }
 
+        self.clear_tokens()
+    }
+
+    /// Delete the stored refresh token and forget the cached access token
+    /// without calling fox-api. Used when fox-realtime reports that the device
+    /// was revoked (C3 `4401` "This device was signed out.", C8 §4) and after a
+    /// logout has already revoked the device.
+    pub fn clear_tokens(&self) -> Result<(), AuthError> {
         self.store.delete_refresh_token()?;
         self.clear_access_token();
         Ok(())

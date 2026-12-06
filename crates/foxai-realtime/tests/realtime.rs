@@ -9,7 +9,10 @@ use foxai_capture::{AudioFrame, CHANNEL_MIC, CHANNEL_SYSTEM};
 use foxai_core::api::ApiClient;
 use foxai_core::auth::AuthManager;
 use foxai_core::token_store::MemoryTokenStore;
-use foxai_realtime::{BackoffSchedule, FatalReason, RealtimeClient, RealtimeConfig, RealtimeEvent};
+use foxai_realtime::{
+    BackoffSchedule, FatalReason, RealtimeClient, RealtimeConfig, RealtimeEvent,
+    SIGNED_OUT_CLOSE_REASON,
+};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -33,6 +36,8 @@ enum Step {
     Send(Value),
     /// Close the connection with a code.
     Close(u16),
+    /// Close the connection with a code and a reason.
+    CloseWith(u16, String),
     /// Drop the connection abruptly (a network failure).
     Drop,
 }
@@ -167,6 +172,15 @@ async fn serve_connection(inner: Arc<Inner>, stream: TcpStream) {
                     .close(Some(CloseFrame {
                         code: CloseCode::from(code),
                         reason: "".into(),
+                    }))
+                    .await;
+                return;
+            }
+            Step::CloseWith(code, reason) => {
+                let _ = ws
+                    .close(Some(CloseFrame {
+                        code: CloseCode::from(code),
+                        reason: reason.into(),
                     }))
                     .await;
                 return;
@@ -481,6 +495,59 @@ async fn close_4401_refreshes_the_token_once_then_reconnects() {
     assert_eq!(store.token().as_deref(), Some("frt_new"));
     let second = texts_of(&server.received(1), "hello");
     assert_eq!(second[0]["token"], "access_new");
+}
+
+#[tokio::test]
+async fn close_4401_signed_out_is_fatal_and_does_not_refresh() {
+    // A refresh endpoint that would succeed if the client (wrongly) refreshed.
+    let api = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/token/refresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "access_new",
+            "expires_in": 3600,
+            "refresh_token": "frt_new"
+        })))
+        .mount(&api)
+        .await;
+
+    let store = Arc::new(MemoryTokenStore::with_token("frt_old"));
+    let auth = AuthManager::new(ApiClient::new(api.uri()), store.clone());
+    auth.set_access_token("access_old", 3600);
+
+    let server = FakeServer::start().await;
+    server.plan(vec![
+        Step::Expect,
+        Step::Send(hello_ok("s_1", false, 100, now_secs() + 3600)),
+        Step::CloseWith(4401, SIGNED_OUT_CLOSE_REASON.to_owned()),
+    ]);
+    let handle = RealtimeClient::connect(RealtimeConfig::new(server.url()), Arc::new(auth));
+    let mut events = handle.events();
+
+    let event = wait_event(
+        &mut events,
+        |e| matches!(e, RealtimeEvent::Fatal(_)),
+        Duration::from_secs(3),
+    )
+    .await;
+    assert!(matches!(event, RealtimeEvent::Fatal(FatalReason::Revoked)));
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        server.connection_count(),
+        1,
+        "no reconnect after a revoked 4401"
+    );
+    let refreshes = api
+        .received_requests()
+        .await
+        .expect("requests")
+        .into_iter()
+        .filter(|request| request.url.path() == "/api/token/refresh")
+        .count();
+    assert_eq!(refreshes, 0, "a revoked device must not be refreshed (C3)");
+    // Deleting the token is the app's job (C8 §6); the client only reports it.
+    assert_eq!(store.token().as_deref(), Some("frt_old"));
 }
 
 #[tokio::test]

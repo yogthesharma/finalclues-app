@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use foxai_capture::{AudioCapture, AudioOptions, WorkspaceScanner, capture_screenshot};
 use foxai_core::auth::AuthManager;
-use foxai_core::config::Config;
+use foxai_core::config::{Config, ConfigFile};
 use foxai_realtime::{RealtimeClient, RealtimeConfig, RealtimeEvent, RealtimeHandle};
 use serde_json::Value;
 use tauri::AppHandle;
@@ -369,21 +369,73 @@ impl Session {
         self.notice(message);
     }
 
-    /// The login instruction plus opening the settings window (once per login
-    /// prompt; afterwards only the event is refreshed).
-    pub fn prompt_login(&self) {
+    /// Show the overlay's "Sign in to start" banner with a button that opens
+    /// the settings window on the Account section (C8 §6). The settings window
+    /// is focused the first time so the user has a working Sign in button even
+    /// when the overlay is click-through.
+    pub fn prompt_signed_out(&self) {
         if !self.prompted_login.swap(true, Ordering::AcqRel) {
             windows::show_settings(&self.app);
+            self.emitter.emit(
+                WindowTarget::Settings,
+                "reveal-section",
+                serde_json::json!({ "section": "account" }),
+            );
         }
+        windows::show_overlay(&self.app);
         self.emitter.emit(
-            WindowTarget::Settings,
-            "fatal",
-            serde_json::json!({
-                "kind": "login",
-                "section": "login",
-                "message": mapping::LOGIN_INSTRUCTION,
-            }),
+            WindowTarget::Overlay,
+            "overlay-notice",
+            mapping::signed_out_notice(),
         );
+        self.emitter
+            .emit(WindowTarget::Settings, "signed-out", serde_json::json!({}));
+    }
+
+    /// Clear the local account after a sign-out, whether the user pressed Sign
+    /// out (which already revoked the device) or fox-realtime closed the
+    /// connection with the revoked-device `4401` (C3, C8 §4). The tokens are
+    /// deleted without calling revoke, the cached account fields are cleared,
+    /// the session stops, and the signed-out state is shown.
+    pub fn on_signed_out(&self) {
+        if let Err(error) = self.auth.clear_tokens() {
+            tracing::warn!(error = %error, "could not delete the stored refresh token");
+        }
+        self.clear_account_config();
+        self.close_connection();
+        self.prompt_signed_out();
+    }
+
+    /// Clear `account.device_id` / `account.email` in memory and in
+    /// `config.toml`, exactly like `foxai logout`.
+    fn clear_account_config(&self) {
+        {
+            let mut config = self.config.lock().expect("config mutex is not poisoned");
+            config.account.device_id.clear();
+            config.account.email.clear();
+        }
+        let result = ConfigFile::load(&self.config_path).and_then(|mut file| {
+            file.set_string("account.device_id", "")?;
+            file.set_string("account.email", "")?;
+            file.save()
+        });
+        if let Err(error) = result {
+            tracing::warn!(error = %error, "could not clear the account from the config");
+        }
+    }
+
+    /// Stop the live realtime connection, if any. Its supervisor then sees the
+    /// account is signed out and shows the sign-in prompt instead of
+    /// reconnecting.
+    fn close_connection(&self) {
+        if let Some(handle) = self
+            .realtime
+            .lock()
+            .expect("realtime mutex is not poisoned")
+            .take()
+        {
+            handle.close();
+        }
     }
 
     /// Apply a configuration change: keep the socket's session setup in step.
@@ -773,7 +825,7 @@ impl Session {
             FatalAction::OpenSettings { section, message } => {
                 let section = match section {
                     SettingsSection::Notice => "notice",
-                    SettingsSection::Login => "login",
+                    SettingsSection::Account => "account",
                 };
                 self.emitter.emit(
                     WindowTarget::Settings,
@@ -781,6 +833,12 @@ impl Session {
                     serde_json::json!({ "kind": section, "section": section, "message": message }),
                 );
                 windows::show_settings(&self.app);
+                Outcome::Reconnect
+            }
+            FatalAction::SignedOut => {
+                // C8 §4/§6: the device was revoked elsewhere. There is nothing
+                // to refresh; clear it locally and stay signed out.
+                self.on_signed_out();
                 Outcome::Reconnect
             }
             FatalAction::Overlay {
@@ -804,8 +862,9 @@ impl Session {
     }
 }
 
-/// Login supervision: connect when logged in, prompt otherwise, retrying every
-/// 10 seconds until the app exits.
+/// Login supervision: connect when logged in, show the signed-out prompt
+/// otherwise, retrying every 10 seconds until the app exits. A permanent stop
+/// (`4409`, `4426`, protocol errors) ends the loop.
 pub async fn supervise(session: Arc<Session>) {
     loop {
         if session.auth.is_logged_in() {
@@ -814,7 +873,7 @@ pub async fn supervise(session: Arc<Session>) {
                 break;
             }
         } else {
-            session.prompt_login();
+            session.prompt_signed_out();
         }
         tokio::time::sleep(Duration::from_secs(10)).await;
     }

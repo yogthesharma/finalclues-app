@@ -576,6 +576,19 @@
                 link.textContent = String(data.link);
                 banner.appendChild(link);
             }
+            // C8 §6: the signed-out banner carries a Sign in button that opens
+            // the settings window on the Account section.
+            if (data && data.button) {
+                const buttonData = data.button;
+                const button = document.createElement('button');
+                button.textContent = String(buttonData.label || 'Open settings');
+                button.addEventListener('click', function () {
+                    if (typeof window.electronAPI.openAccountSettings === 'function') {
+                        window.electronAPI.openAccountSettings();
+                    }
+                });
+                banner.appendChild(button);
+            }
             banner.classList.remove('hidden');
         }
 

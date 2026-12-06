@@ -164,3 +164,21 @@ async fn no_stored_token_reports_not_logged_in() {
     let error = auth.access_token().await.expect_err("must fail");
     assert!(matches!(error, AuthError::NotLoggedIn));
 }
+
+#[test]
+fn clear_tokens_deletes_the_refresh_token_without_revoking() {
+    // No mock server is mounted: a revoke request would fail or hang, so this
+    // also proves `clear_tokens` makes no network call (C8 §6).
+    let store = Arc::new(MemoryTokenStore::with_token("frt_still"));
+    let auth = AuthManager::new(ApiClient::new("http://unused.invalid"), store.clone());
+    auth.set_access_token("access_cached", 3600);
+
+    auth.clear_tokens().expect("clear");
+
+    assert_eq!(store.token(), None, "the refresh token must be deleted");
+    assert_eq!(
+        auth.cached_access_token(),
+        None,
+        "the cached token is forgotten"
+    );
+}

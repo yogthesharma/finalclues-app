@@ -59,6 +59,10 @@
     closeWindow: function () {
       return invoke("close_window");
     },
+    // The signed-out overlay banner opens the settings Account section (C8 §6).
+    openAccountSettings: function () {
+      return invoke("open_settings_account");
+    },
     expandLlmWindow: function (contentMetrics) {
       return invoke("resize_llm_window_for_content", {
         contentMetrics: contentMetrics || {},

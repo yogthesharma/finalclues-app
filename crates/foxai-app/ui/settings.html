@@ -81,6 +81,27 @@
     }
     button.buy:hover { background: rgba(249,115,22,0.3); }
     button.buy:disabled { opacity: 0.5; cursor: default; }
+    button.signin, button.signout, button.cancel {
+      border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 12px;
+    }
+    button.signin {
+      background: rgba(249,115,22,0.18); color: var(--text);
+      border: 1px solid rgba(249,115,22,0.5);
+    }
+    button.signin:hover { background: rgba(249,115,22,0.3); }
+    button.signout, button.cancel {
+      background: rgba(255,255,255,0.06); color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.signout:hover { background: rgba(239,68,68,0.22); }
+    button.cancel:hover { background: rgba(255,255,255,0.12); }
+    .account-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .account-actions button { margin-top: 0; }
+    #account .muted { color: var(--muted); font-size: 11px; }
+    .user-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 20px; letter-spacing: 0.14em; margin: 8px 0 2px;
+    }
     .entry { margin-bottom: 10px; }
     .entry:last-child { margin-bottom: 0; }
     #account .value { font-weight: 600; }

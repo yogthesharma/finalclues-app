@@ -38,3 +38,42 @@ pub fn client_string() -> String {
 pub fn user_agent() -> String {
     format!("{} ({})", client_string(), platform())
 }
+
+/// A human-readable device name for the C2 device-code request: the machine
+/// hostname when the platform exposes one, otherwise a generic name. `foxai
+/// login` and the settings window both use it so the website's approval page
+/// shows the same device either way.
+pub fn device_name() -> String {
+    for variable in ["COMPUTERNAME", "HOSTNAME"] {
+        if let Ok(value) = std::env::var(variable) {
+            let value = value.trim();
+            if !value.is_empty() {
+                return value.to_owned();
+            }
+        }
+    }
+
+    if let Ok(output) = std::process::Command::new("hostname").output() {
+        let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if !value.is_empty() {
+            return value;
+        }
+    }
+
+    format!("Fox AI on {}", platform())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_name_is_never_empty() {
+        assert!(!device_name().trim().is_empty());
+    }
+
+    #[test]
+    fn client_string_has_the_contract_shape() {
+        assert_eq!(client_string(), format!("fox-app/{}", version()));
+    }
+}

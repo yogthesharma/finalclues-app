@@ -6,7 +6,7 @@ The Fox AI desktop application: a Tauri v2 GUI with three windows, built with
 
 The `foxai` CLI launches this binary (`foxai start` opens the overlay,
 `foxai settings` opens the settings window). The interfaces with fox-api and
-fox-realtime are fixed by `contracts/` (C1–C7); server frames follow
+fox-realtime are fixed by `contracts/` (C1–C8); server frames follow
 `contracts/C3-realtime.md` and `contracts/protocol-types.json`.
 
 ## Running
@@ -22,8 +22,8 @@ cargo run -p foxai-app -- --replay crates/foxai-app/tests/fixtures/sample-sessio
 # Open only the settings window:
 cargo run -p foxai-app -- --settings
 
-# Normal launch. Connects to fox-realtime; if you are not logged in it opens
-# the settings window with "Run `foxai login` in your terminal" and keeps
+# Normal launch. Connects to fox-realtime; if you are not signed in it shows
+# "Sign in to start" (overlay banner + the settings Account section) and keeps
 # checking every 10 s.
 cargo run -p foxai-app
 ```
@@ -61,7 +61,7 @@ Logs go to `<data>/logs/app.log` — the file `foxai logs` tails — via `tracin
 |---|---|---|
 | `overlay` | `llm-response.html` | The answer panel. Transparent, undecorated, always on top, skipped from the taskbar, shown on all workspaces, hidden from screen capture (`content_protected`), not focusable, and click-through by default (like the legacy overlay). Set `ui.click_through = false` to interact with it. Renderers: marked + Mermaid + math, fit-to-window. |
 | `diagram` | `diagram.html` | The diagram panel (same stealth flags as the overlay, but it takes the mouse wheel). Sourced from `DIAGRAM_FILE` or `<data>/diagram.md`; re-read every time it is shown. Toggled with the overlay by `toggle_overlay`. |
-| `settings` | `settings.html` | Edits `config.toml` (the same file as `foxai config`), shows account status and the USD balance with an Add credits button, and shows the privacy/usage notice with an Accept button. The only focusable window. |
+| `settings` | `settings.html` | Edits `config.toml` (the same file as `foxai config`), has an Account section (device-flow sign-in with the user code and Cancel, email, USD balance, Sign out, Add credits; C8 §6), and shows the privacy/usage notice with an Accept button. The only focusable window. |
 
 On macOS the app runs with the **Accessory** activation policy (no Dock icon).
 Transparent windows use Tauri's `macOSPrivateApi`.
@@ -95,7 +95,9 @@ Transparent windows use Tauri's `macOSPrivateApi`.
   the production `TauriEmitter`, and creates the menu-bar tray icon
   (Show/Hide, Start/Stop listening, Settings, Account page, Quit).
 - `src/commands.rs` — settings commands backed by `foxai_core::config`,
-  `foxai_core::auth` and `foxai_core::api`.
+  `foxai_core::auth`, `foxai_core::device_flow`, `foxai_core::balance` and
+  `foxai_core::api`; the device login polls in a background task and emits
+  `signin-code` / `signin-status` / `signin-result` to the settings window.
 - `src/watcher.rs` — `notify` watcher: saving `config.toml` reloads and applies
   opacity, click-through and shortcuts live.
 - `src/logging.rs` — `tracing` to `app.log` via `foxai_core::paths`.
@@ -124,7 +126,8 @@ The legacy renderer assets (`llm-response.*`, `diagram.*`, `dom-helpers.js`,
    - The configuration list matches `foxai config list`.
    - Editing a value and pressing **Save** writes `config.toml`; running
      `foxai config get <key>` in a terminal shows the new value.
-   - The Account section shows the signed-in email and USD balance, with an Add credits button that opens `<account.site_url>/account/`.
+   - The Account section shows the signed-in email and USD balance, with an Add credits button that opens `<account.site_url>/account/` and a Sign out button.
+   - Signed out, the Account section has a **Sign in** button that shows the device code, opens the browser and polls until approved (Cancel stops it).
    - The Notice section shows the current markdown and Accept records it.
 3. With the app running, edit `~/.config/foxai/config.toml` (or
    `FOXAI_CONFIG_DIR`) and confirm `ui.opacity` and `ui.click_through` apply
