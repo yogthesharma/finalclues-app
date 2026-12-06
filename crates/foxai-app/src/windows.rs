@@ -1,0 +1,283 @@
+//! The Tauri windows (`overlay`, `diagram`, `settings`), their stealth flags,
+//! and the production [`WindowEmitter`] that delivers router events to them.
+//!
+//! Placement and sizing come from [`crate::layout`], a straight port of the
+//! legacy Electron panel layout.
+
+use std::sync::Arc;
+
+use foxai_core::config::Config;
+use serde_json::{Value, json};
+use tauri::{
+    AppHandle, Emitter as _, Manager as _, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
+
+use crate::layout;
+use crate::router::{WindowEmitter, WindowTarget};
+
+/// Label of the answer overlay window (from `llm-response.html`).
+pub const OVERLAY: &str = "overlay";
+/// Label of the diagram window (from `diagram.html`).
+pub const DIAGRAM: &str = "diagram";
+/// Label of the settings window (from `settings.html`).
+pub const SETTINGS: &str = "settings";
+
+fn webview_url(path: &str) -> WebviewUrl {
+    WebviewUrl::App(path.into())
+}
+
+/// The work area of the display under the cursor (falling back to the primary
+/// display), converted to logical pixels.
+pub fn active_work_area(app: &AppHandle) -> layout::Rect {
+    let monitor = app
+        .cursor_position()
+        .ok()
+        .and_then(|cursor| app.monitor_from_point(cursor.x, cursor.y).ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+
+    match monitor {
+        Some(monitor) => {
+            let scale = monitor.scale_factor();
+            let area = monitor.work_area();
+            layout::Rect::new(
+                area.position.x as f64 / scale,
+                area.position.y as f64 / scale,
+                area.size.width as f64 / scale,
+                area.size.height as f64 / scale,
+            )
+        }
+        None => layout::Rect::empty(),
+    }
+}
+
+/// The context panel bounds, shared by the overlay and diagram windows.
+fn context_bounds(app: &AppHandle) -> layout::Rect {
+    layout::round_bounds(layout::compute_panel_layout(active_work_area(app)).context)
+}
+
+/// Create the windows. With `settings_only` (from `--settings`) only the
+/// settings window is created, and it is shown immediately.
+pub fn create_all(app: &AppHandle, config: &Config, settings_only: bool) -> tauri::Result<()> {
+    if settings_only {
+        create_settings(app, true)?;
+        return Ok(());
+    }
+    create_overlay(app, config)?;
+    create_diagram(app)?;
+    create_settings(app, false)?;
+    Ok(())
+}
+
+/// Create the answer overlay.
+pub fn create_overlay(app: &AppHandle, config: &Config) -> tauri::Result<WebviewWindow> {
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        return Ok(window);
+    }
+    let bounds = context_bounds(app);
+    let opacity = config.ui.opacity.clamp(0.1, 1.0);
+    let window = WebviewWindowBuilder::new(app, OVERLAY, webview_url("llm-response.html"))
+        .title("AI Response")
+        .inner_size(bounds.width, bounds.height)
+        .position(bounds.x, bounds.y)
+        .transparent(true)
+        .decorations(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .content_protected(true)
+        .focusable(false)
+        .resizable(false)
+        .shadow(false)
+        .visible(false)
+        // The renderer installs its listener after the page loads, so apply
+        // the configured alpha once loading finishes.
+        .on_page_load(move |window, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                let _ = window.emit("panel-opacity", json!({ "alpha": opacity }));
+            }
+        })
+        .build()?;
+    window.set_ignore_cursor_events(config.ui.click_through)?;
+    Ok(window)
+}
+
+/// Create the diagram overlay.
+pub fn create_diagram(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    if let Some(window) = app.get_webview_window(DIAGRAM) {
+        return Ok(window);
+    }
+    let bounds = context_bounds(app);
+    let window = WebviewWindowBuilder::new(app, DIAGRAM, webview_url("diagram.html"))
+        .title("Diagram")
+        .inner_size(bounds.width, bounds.height)
+        .position(bounds.x, bounds.y)
+        .transparent(true)
+        .decorations(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .content_protected(true)
+        .focusable(false)
+        .resizable(false)
+        .shadow(false)
+        .visible(false)
+        .build()?;
+    // The diagram panel takes the mouse wheel (it is non-focusable, so
+    // scrolling it never moves keyboard focus off the user's app).
+    window.set_ignore_cursor_events(false)?;
+    Ok(window)
+}
+
+/// Create the settings window. Settings is the only window the user types into,
+/// so it stays focusable.
+pub fn create_settings(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
+    if let Some(window) = app.get_webview_window(SETTINGS) {
+        return Ok(window);
+    }
+    let area = active_work_area(app);
+    let (x, y) = layout::settings_position(area, 400.0);
+    let window = WebviewWindowBuilder::new(app, SETTINGS, webview_url("settings.html"))
+        .title("Fox AI Settings")
+        .inner_size(400.0, 380.0)
+        .position(x, y)
+        .transparent(true)
+        .decorations(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .visible(visible)
+        .build()?;
+    Ok(window)
+}
+
+/// Show the overlay without stealing focus.
+pub fn show_overlay(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        let _ = window.show();
+    }
+}
+
+/// Show and focus the settings window.
+pub fn show_settings(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(SETTINGS) {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Show the diagram overlay without stealing focus.
+pub fn show_diagram(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(DIAGRAM) {
+        let _ = window.show();
+    }
+}
+
+/// Hide the diagram overlay.
+pub fn hide_diagram(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(DIAGRAM) {
+        let _ = window.hide();
+    }
+}
+
+/// Toggle the overlay and diagram together (the `toggle_overlay` shortcut).
+pub fn toggle_overlay_and_diagram(app: &AppHandle) {
+    let overlay_visible = app
+        .get_webview_window(OVERLAY)
+        .and_then(|window| window.is_visible().ok())
+        .unwrap_or(false);
+    if overlay_visible {
+        if let Some(window) = app.get_webview_window(OVERLAY) {
+            let _ = window.hide();
+        }
+        hide_diagram(app);
+    } else {
+        show_overlay(app);
+        show_diagram(app);
+    }
+}
+
+/// Apply the live configuration: overlay alpha, click-through and shortcuts.
+pub fn apply_config(app: &AppHandle, config: &Config) {
+    apply_opacity(app, config.ui.opacity);
+    apply_click_through(app, config.ui.click_through);
+    crate::shortcuts::register(app, config);
+}
+
+/// Send the overlay background alpha to the renderer (CSS `--panel-alpha`).
+pub fn apply_opacity(app: &AppHandle, opacity: f64) {
+    let alpha = opacity.clamp(0.1, 1.0);
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        let _ = window.emit("panel-opacity", json!({ "alpha": alpha }));
+    }
+}
+
+/// Apply the click-through setting to the overlay (the diagram stays interactive).
+pub fn apply_click_through(app: &AppHandle, click_through: bool) {
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        let _ = window.set_ignore_cursor_events(click_through);
+    }
+}
+
+/// The production emitter: delivers router events to the Tauri windows.
+pub struct TauriEmitter {
+    app: AppHandle,
+}
+
+impl TauriEmitter {
+    /// Wrap an app handle.
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+
+    /// Wrap an app handle in an `Arc` for the frame sink.
+    pub fn shared(app: AppHandle) -> Arc<Self> {
+        Arc::new(Self::new(app))
+    }
+
+    fn label(target: WindowTarget) -> Option<&'static str> {
+        match target {
+            WindowTarget::Overlay => Some(OVERLAY),
+            WindowTarget::Diagram => Some(DIAGRAM),
+            WindowTarget::Settings => Some(SETTINGS),
+            WindowTarget::All => None,
+        }
+    }
+}
+
+impl WindowEmitter for TauriEmitter {
+    fn emit(&self, target: WindowTarget, event: &str, payload: Value) {
+        match Self::label(target) {
+            Some(label) => {
+                let _ = self
+                    .app
+                    .emit_to(tauri::EventTarget::webview_window(label), event, payload);
+            }
+            None => {
+                let _ = self.app.emit(event, payload);
+            }
+        }
+    }
+
+    fn reveal(&self, target: WindowTarget) {
+        if let Some(label) = Self::label(target)
+            && let Some(window) = self.app.get_webview_window(label)
+        {
+            let _ = window.show();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emitter_targets_distinct_labels() {
+        assert_eq!(TauriEmitter::label(WindowTarget::Overlay), Some(OVERLAY));
+        assert_eq!(TauriEmitter::label(WindowTarget::Diagram), Some(DIAGRAM));
+        assert_eq!(TauriEmitter::label(WindowTarget::Settings), Some(SETTINGS));
+        assert_eq!(TauriEmitter::label(WindowTarget::All), None);
+    }
+}

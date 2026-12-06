@@ -1,0 +1,36 @@
+[package]
+name = "foxai-app"
+description = "The Fox AI desktop application (Tauri v2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "foxai_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "foxai-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+foxai-core = { path = "../foxai-core" }
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri.workspace = true
+tauri-plugin-global-shortcut.workspace = true
+tauri-plugin-single-instance.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

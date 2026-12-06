@@ -1,0 +1,276 @@
+//! Feeding server frames into the app.
+//!
+//! [`Backend`] is the sink the realtime client calls for every server frame.
+//! [`AppSink`] is the production implementation: it parses the frame and sends
+//! it through the [`FrameRouter`](crate::router::FrameRouter).
+//! [`DevReplayBackend`] reads a JSON-lines file of recorded frames and feeds
+//! them through the same path with their original timing, so the windows can be
+//! exercised before the real WebSocket client exists.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::frames::ServerFrame;
+use crate::router::{FrameRouter, WindowEmitter};
+
+/// A destination for parsed server frames.
+///
+/// The realtime client (a later job) parses each server frame and calls
+/// [`send`](Backend::send) on the app; tests and the replay backend use the
+/// same interface.
+pub trait Backend: Send + Sync {
+    /// Deliver one server frame to the app.
+    fn send(&self, frame: Value);
+}
+
+/// The production backend: parse a frame and route it to the windows.
+pub struct AppSink {
+    router: Mutex<FrameRouter>,
+    emitter: Arc<dyn WindowEmitter>,
+}
+
+impl AppSink {
+    /// Create a sink that routes frames through a fresh router.
+    pub fn new(emitter: Arc<dyn WindowEmitter>) -> Self {
+        Self {
+            router: Mutex::new(FrameRouter::new()),
+            emitter,
+        }
+    }
+}
+
+impl Backend for AppSink {
+    fn send(&self, frame: Value) {
+        let parsed = ServerFrame::from_value(frame);
+        self.router
+            .lock()
+            .expect("frame router mutex is not poisoned")
+            .route(&parsed, self.emitter.as_ref());
+    }
+}
+
+/// Errors from reading or parsing a replay file.
+#[derive(Debug, thiserror::Error)]
+pub enum ReplayError {
+    /// The file could not be read.
+    #[error("failed to read {path}: {source}")]
+    Read {
+        /// Path that failed.
+        path: PathBuf,
+        /// Underlying I/O error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// A line was not valid JSON.
+    #[error("invalid JSON on line {line}: {message}")]
+    Parse {
+        /// 1-based line number.
+        line: usize,
+        /// JSON parser message.
+        message: String,
+    },
+    /// A line was valid JSON but not an object.
+    #[error("line {line} is not a JSON object")]
+    NotObject {
+        /// 1-based line number.
+        line: usize,
+    },
+}
+
+/// One recorded frame and the optional time offset it should be replayed at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReplayEntry {
+    /// The server frame, without the `t_ms` timing field.
+    pub frame: Value,
+    /// Milliseconds from the start of the session, when the fixture provides it.
+    pub t_ms: Option<f64>,
+}
+
+/// Parse a JSON-lines replay file. Blank lines and `#` comments are ignored.
+pub fn parse_replay(text: &str) -> Result<Vec<ReplayEntry>, ReplayError> {
+    let mut entries = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let line = index + 1;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut value: Value = serde_json::from_str(trimmed).map_err(|err| ReplayError::Parse {
+            line,
+            message: err.to_string(),
+        })?;
+        let Some(object) = value.as_object_mut() else {
+            return Err(ReplayError::NotObject { line });
+        };
+        let t_ms = object.remove("t_ms").and_then(|value| value.as_f64());
+        entries.push(ReplayEntry { frame: value, t_ms });
+    }
+    Ok(entries)
+}
+
+/// Compute the delay before each entry relative to the previous one.
+pub fn replay_delays(entries: &[ReplayEntry]) -> Vec<Duration> {
+    let mut previous = 0.0f64;
+    entries
+        .iter()
+        .map(|entry| match entry.t_ms {
+            Some(t) => {
+                let delta = (t - previous).max(0.0);
+                previous = t;
+                Duration::from_millis(delta.round() as u64)
+            }
+            None => Duration::ZERO,
+        })
+        .collect()
+}
+
+/// Replays recorded frames from a JSON-lines file through a [`Backend`].
+pub struct DevReplayBackend {
+    target: Arc<dyn Backend>,
+}
+
+impl DevReplayBackend {
+    /// Create a replay source that feeds `target`.
+    pub fn new(target: Arc<dyn Backend>) -> Self {
+        Self { target }
+    }
+
+    /// Read `path` and feed every frame, sleeping for the recorded delays.
+    /// Returns the number of frames replayed.
+    pub fn replay_path(&self, path: &Path) -> Result<usize, ReplayError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ReplayError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        self.replay_text(&text)
+    }
+
+    /// Feed the frames in `text`, sleeping for the recorded delays.
+    pub fn replay_text(&self, text: &str) -> Result<usize, ReplayError> {
+        let entries = parse_replay(text)?;
+        let delays = replay_delays(&entries);
+        let mut replayed = 0;
+        for (entry, delay) in entries.into_iter().zip(delays) {
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
+            self.target.send(entry.frame);
+            replayed += 1;
+        }
+        Ok(replayed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::router::WindowTarget;
+    use serde_json::json;
+
+    #[derive(Default)]
+    struct BackendRecorder {
+        frames: Mutex<Vec<Value>>,
+    }
+
+    impl Backend for BackendRecorder {
+        fn send(&self, frame: Value) {
+            self.frames.lock().unwrap().push(frame);
+        }
+    }
+
+    #[derive(Default)]
+    struct FlagEmitter {
+        events: Mutex<Vec<String>>,
+    }
+
+    impl WindowEmitter for FlagEmitter {
+        fn emit(&self, _target: WindowTarget, event: &str, _payload: Value) {
+            self.events.lock().unwrap().push(event.to_owned());
+        }
+    }
+
+    #[test]
+    fn parse_replay_handles_timing_comments_and_blank_lines() {
+        let text = r##"
+            # a comment
+            {"t_ms": 0, "type": "transcript.segment", "turn_id": "t1", "text": "hi"}
+
+            {"t_ms": 1200, "type": "window.done", "window": "primary", "turn_id": "t1", "markdown": "# A"}
+            {"type": "error", "code": "c", "message": "m"}
+        "##;
+        let entries = parse_replay(text).expect("parses");
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].t_ms, Some(0.0));
+        assert_eq!(entries[1].t_ms, Some(1200.0));
+        assert_eq!(entries[2].t_ms, None);
+        // `t_ms` is stripped from the frame value.
+        assert!(entries[0].frame.get("t_ms").is_none());
+        assert_eq!(entries[1].frame["markdown"], "# A");
+    }
+
+    #[test]
+    fn parse_replay_reports_line_errors() {
+        let err = parse_replay("{not json}").expect_err("fails");
+        assert!(matches!(err, ReplayError::Parse { line: 1, .. }));
+        let err = parse_replay("[1,2,3]").expect_err("fails");
+        assert!(matches!(err, ReplayError::NotObject { line: 1 }));
+    }
+
+    #[test]
+    fn replay_delays_are_relative_to_previous_entry() {
+        let entries = vec![
+            ReplayEntry {
+                frame: json!({}),
+                t_ms: Some(0.0),
+            },
+            ReplayEntry {
+                frame: json!({}),
+                t_ms: Some(500.0),
+            },
+            ReplayEntry {
+                frame: json!({}),
+                t_ms: Some(200.0), // out of order: clamps to zero
+            },
+            ReplayEntry {
+                frame: json!({}),
+                t_ms: None,
+            },
+        ];
+        let delays = replay_delays(&entries);
+        assert_eq!(delays[0], Duration::ZERO);
+        assert_eq!(delays[1], Duration::from_millis(500));
+        assert_eq!(delays[2], Duration::ZERO);
+        assert_eq!(delays[3], Duration::ZERO);
+    }
+
+    #[test]
+    fn dev_replay_feeds_every_frame_in_order() {
+        let recorder = Arc::new(BackendRecorder::default());
+        let replay = DevReplayBackend::new(recorder.clone());
+        let count = replay
+            .replay_text("{\"type\":\"a\"}\n{\"t_ms\":5,\"type\":\"b\"}\n")
+            .expect("replays");
+        assert_eq!(count, 2);
+        let frames = recorder.frames.lock().unwrap().clone();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0]["type"], "a");
+        assert_eq!(frames[1]["type"], "b");
+    }
+
+    #[test]
+    fn app_sink_routes_through_the_router() {
+        let emitter = Arc::new(FlagEmitter::default());
+        let sink = AppSink::new(emitter.clone());
+        sink.send(
+            json!({"type": "window.done", "window": "primary", "turn_id": "t1",
+                         "markdown": "# A"}),
+        );
+        sink.send(json!({"type": "transcript.segment", "turn_id": "t1", "text": "hi"}));
+        let events = emitter.events.lock().unwrap().clone();
+        assert!(events.contains(&"display-llm-response".to_owned()));
+        assert!(events.contains(&"transcription-received".to_owned()));
+    }
+}
