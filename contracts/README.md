@@ -1,0 +1,30 @@
+# Fox AI contracts (v1)
+
+Interfaces between the four Fox AI projects. Every project keeps an identical
+copy of this folder in `contracts/`. A change is made here first, the version
+in the changed file is bumped, and the copy is updated in every project that
+uses it in the same release.
+
+| File | Between | Used by |
+|---|---|---|
+| [C1-token.md](C1-token.md) | fox-api issues, fox-realtime and fox-app consume | all |
+| [C2-device-login.md](C2-device-login.md) | fox-app ↔ fox-api | fox-app, fox-api |
+| [C3-realtime.md](C3-realtime.md) | fox-app ↔ fox-realtime | fox-app, fox-realtime |
+| [C4-usage.md](C4-usage.md) | fox-realtime → fox-api | fox-realtime, fox-api |
+| [C5-notice.md](C5-notice.md) | fox-site, fox-api, fox-app, fox-realtime | all |
+
+Hostnames use `<domain>` until the domain is chosen. Every service reads its
+own base URLs from configuration, never from code.
+
+| Name | Value |
+|---|---|
+| fox-api base | `https://api.<domain>` |
+| fox-realtime | `wss://rt.<domain>/ws` |
+| fox-site | `https://<domain>` |
+| Downloads | `https://dl.<domain>` (R2) |
+
+General rules
+- All HTTP bodies are JSON, UTF-8, `snake_case` keys. Times are RFC 3339 UTC
+  strings in JSON and Unix seconds in JWT claims.
+- Errors from fox-api: HTTP status plus `{"error": "<code>", "message": "<text>"}`.
+- No secret (provider key, refresh token, signing key) is ever logged.

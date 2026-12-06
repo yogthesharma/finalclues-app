@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Diagram</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --panel-bg: rgba(15, 17, 21, 0.35);
+      --panel-border: rgba(255, 255, 255, 0.09);
+      --text: #e8eaed;
+      --muted: #9aa0a6;
+      --accent: #8ab4f8;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: transparent;
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      -webkit-app-region: no-drag;
+    }
+
+    #panel {
+      height: 100vh;
+      width: 100vw;
+      display: flex;
+      flex-direction: column;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      box-shadow: none;
+      overflow: hidden;
+    }
+
+    #header {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 9px 16px;
+      border-bottom: 1px solid var(--panel-border);
+      background: rgba(255, 255, 255, 0.03);
+      user-select: none;
+    }
+
+    #file-name {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 45%;
+    }
+
+    #hints {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #scroll {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: auto;
+      padding: 0;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+      scrollbar-gutter: stable;
+    }
+
+    #scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+    #scroll::-webkit-scrollbar-track { background: transparent; }
+    #scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.22);
+      border-radius: 8px;
+    }
+    #scroll::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.34); }
+    #scroll::-webkit-scrollbar-corner { background: transparent; }
+
+    #content {
+      padding: 18px 20px 28px;
+      min-width: 100%;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    #content h1,
+    #content h2,
+    #content h3,
+    #content h4 {
+      margin: 1.2em 0 0.55em;
+      line-height: 1.25;
+      font-weight: 650;
+      color: #f3f4f6;
+    }
+    #content h1 { font-size: 1.55em; }
+    #content h2 { font-size: 1.3em; }
+    #content h3 { font-size: 1.12em; }
+    #content h4 { font-size: 1em; }
+    #content > :first-child { margin-top: 0; }
+
+    #content p { margin: 0.55em 0; }
+    #content ul,
+    #content ol { margin: 0.55em 0; padding-left: 1.5em; }
+    #content li { margin: 0.22em 0; }
+
+    #content a { color: var(--accent); text-decoration: none; }
+    #content a:hover { text-decoration: underline; }
+
+    #content code {
+      font-family: "SFMono-Regular", Menlo, Consolas, "Courier New", monospace;
+      font-size: 0.9em;
+      background: rgba(0, 0, 0, 0.38);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 4px;
+      padding: 0.12em 0.35em;
+    }
+
+    #content pre {
+      margin: 0.9em 0;
+      padding: 12px 14px;
+      overflow-x: auto;
+      background: rgba(0, 0, 0, 0.4);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+    }
+    #content pre code {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      white-space: pre;
+    }
+
+    #content blockquote {
+      margin: 0.9em 0;
+      padding: 0.1em 0 0.1em 1em;
+      border-left: 3px solid rgba(138, 180, 248, 0.55);
+      color: #c7cbd1;
+    }
+
+    #content table {
+      border-collapse: collapse;
+      margin: 0.9em 0;
+      font-size: 0.95em;
+    }
+    #content th,
+    #content td {
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 6px 10px;
+      text-align: left;
+    }
+    #content th { background: rgba(255, 255, 255, 0.05); }
+
+    #content hr {
+      border: 0;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      margin: 1.4em 0;
+    }
+
+    .diagram-block {
+      margin: 1.1em 0;
+      text-align: center;
+      overflow: visible;
+    }
+    .diagram-block svg {
+      display: block;
+      margin: 0 auto;
+      max-width: none !important;
+    }
+
+    .diagram-error {
+      margin: 1em 0;
+      padding: 12px 14px;
+      border: 1px solid rgba(242, 139, 130, 0.45);
+      border-radius: 8px;
+      background: rgba(242, 139, 130, 0.08);
+      text-align: left;
+    }
+    .diagram-error-title {
+      margin: 0 0 8px;
+      font-weight: 650;
+      color: #f28b82;
+      font-size: 13px;
+    }
+    .diagram-error-message {
+      margin: 0 0 10px;
+      font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: #f6aea8;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .diagram-error pre {
+      margin: 0;
+      max-height: 320px;
+      overflow: auto;
+      text-align: left;
+    }
+
+    .empty-note {
+      margin: 1em 0;
+      padding: 12px 14px;
+      border: 1px dashed rgba(255, 255, 255, 0.18);
+      border-radius: 8px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div id="panel">
+    <div id="header">
+      <span id="file-name">diagram.md</span>
+      <span id="hints">⌘⇧D hide · ⌘⇧= / ⌘⇧- zoom · ⌘⇧0 fit · ⌘⇧↑↓←→ scroll · ⌘⇧[ / ⌘⇧] see-through</span>
+    </div>
+    <div id="scroll">
+      <div id="content"></div>
+    </div>
+  </div>
+
+  <script src="node_modules/marked/marked.min.js"></script>
+  <script src="node_modules/mermaid/dist/mermaid.min.js"></script>
+  <script src="./src/renderer/diagram/diagram.js"></script>
+</body>
+</html>
