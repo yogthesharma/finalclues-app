@@ -1,40 +1,57 @@
-# C8 — Sign-in, device approval and revocation (v1)
+# C8 — Sign-in, device approval and revocation (v2)
 
-All user-facing sign-in screens live on **fox-site** (Next.js). fox-api keeps
-only JSON endpoints plus the OAuth redirect hops, which a browser cannot avoid.
-Browser calls follow C6 (session cookie, `credentials: "include"`, CSRF token
-from `GET /api/web/csrf` in `X-CSRFToken` on every POST, C6 error shape).
+v2 (2026-12-06): sign-in moves to **django-allauth headless** (allauth's own
+JSON API for single-page frontends). The hand-written `/api/web/auth/email/*`
+and `/providers` endpoints are removed. §3–§6 are unchanged.
 
-Sign-in methods: **email code**, **Google**, **GitHub**. No passwords. A
-provider button is shown only when `GET /api/web/auth/providers` lists it.
+All user-facing sign-in screens live on **fox-site**. fox-api serves allauth
+headless with the **browser** client only, under
+`<API>/_allauth/browser/v1/` (spec: allauth headless OpenAPI, served at
+`<API>/_allauth/openapi.html` when `HEADLESS_SERVE_SPECIFICATION` is on in dev).
+Browser calls follow C6: session cookie, `credentials: "include"`, CSRF token
+from `GET /api/web/csrf` sent as `X-CSRFToken` on every non-GET request.
+Headless responses use allauth's own shape (`{"status", "data", "meta",
+"errors": [{"code","param","message"}]}`), not the C6 error shape.
 
-## 1. Email code (JSON, under `/api/web/auth`)
+Sign-in methods: **email code**, **Google**, **GitHub**. No passwords anywhere.
 
-| Method | Path | Body | Response |
-|---|---|---|---|
-| GET | `/providers` | — | `{"email": true, "google": bool, "github": bool}` (cacheable 5 min) |
-| POST | `/email/start` | `{"email"}` | `{"ok": true, "expires_in": 600}`; `400 invalid_email`; `400 disposable_email`; `429 rate_limited` |
-| POST | `/email/verify` | `{"email", "code"}` | `{"ok": true, "new_account": bool}` + session cookie set; `400 invalid_code` (body has `attempts_left`); `400 expired_code`; `403 account_disabled` |
-| POST | `/logout` | — | `{"ok": true}` (this browser) |
-| POST | `/logout-everywhere` | — | `{"ok": true}`: ends every web session of the user **and** revokes every device (§4) |
+## 1. Email code (allauth headless)
 
-- Codes: 6 digits, 10 min, 5 wrong tries then the code is void; rate limit per
-  IP+email as today. Email is sent by the background worker.
-- **Disposable email domains** are refused at `/email/start` (bundled
-  blocklist, updatable without a deploy via `DISPOSABLE_DOMAINS_EXTRA`).
-  Google/GitHub sign-ins are never blocked.
-- The first successful verify creates the account (C7 signup grant).
-- `POST /api/web/auth/email/start` must not reveal whether an account exists.
+| Purpose | Request | Result |
+|---|---|---|
+| Config | `GET config` | `data.account.login_by_code_enabled`, `data.socialaccount.providers[]` (only configured providers; the site shows a button only for these) |
+| Session | `GET auth/session` | `200` signed in (`data.user`), `401` not signed in (pending `flows`) |
+| Sign in: ask code | `POST auth/code/request` `{"email"}` | `401` with pending flow `login_by_code`. Never reveals whether the account exists: for an unknown email allauth mails an "unknown account" message linking to `<SITE_URL>/signin/?mode=signup` |
+| Sign in: confirm | `POST auth/code/confirm` `{"code"}` | `200` signed in; `400` wrong/expired code |
+| Create account | `POST auth/signup` `{"email"}` | `401` with pending flow `verify_email` (code mailed) |
+| Create account: confirm | `POST auth/email/verify` `{"key": "<code>"}` | `200` signed in (C7 signup grant) |
+| Sign out (this browser) | `DELETE auth/session` | `401` (signed out) |
+
+- Codes: allauth's code login / email verification by code; 6 digits,
+  10 min (`ACCOUNT_LOGIN_BY_CODE_TIMEOUT`, `ACCOUNT_EMAIL_VERIFICATION_BY_CODE_TIMEOUT`),
+  5 tries. Rate limits: `ACCOUNT_RATE_LIMITS`.
+- **Disposable email domains** are refused at signup (adapter `clean_email`,
+  bundled blocklist + `DISPOSABLE_DOMAINS_EXTRA`) with error code
+  `disposable_email`. Google/GitHub sign-ins are never blocked.
+- The C7 signup grant is given from allauth's `user_signed_up` signal
+  (email signup and first social sign-in alike), still idempotent on
+  `email:<sha256>`.
+- Mail is sent by the background worker (django-q). Backend: Resend API via
+  django-anymail when `RESEND_API_KEY` is set; else SMTP from `EMAIL_HOST*`
+  env (e.g. Gmail app password); else console (dev).
+- `POST /api/web/auth/logout-everywhere` stays (custom): ends every web session
+  of the user **and** revokes every device (§4).
 
 ## 2. Google / GitHub
 
-The site renders a form that POSTs (with the CSRF token as `csrfmiddlewaretoken`)
-to `https://api.<domain>/accounts/<provider>/login/?next=<SITE_URL>/<path>`.
-fox-api (django-allauth) redirects to the provider and back, signs the user
-in, and redirects to `next` (same trusted-origin rule as C6). The provider's
-verified email is the account email; an existing email-code account with the
-same email is joined, not duplicated. Errors redirect to
-`<SITE_URL>/signin/?error=<code>` (`cancelled`, `failed`, `no_email`).
+The site renders a plain HTML form that POSTs to
+`<API>/_allauth/browser/v1/auth/provider/redirect` with fields `provider`
+(`google`|`github`), `callback_url` (`<SITE_URL>/<path>`, absolute),
+`process=login`, `csrfmiddlewaretoken`. allauth redirects to the provider and
+back to `callback_url`; on error it appends `?error=<code>` and the site shows
+it. The provider's verified email is the account email; an existing account
+with the same email is joined, not duplicated (`SOCIALACCOUNT_EMAIL_AUTHENTICATION`).
+`callback_url` must be on `SITE_URL` (checked by the adapter).
 
 ## 3. Device approval (`foxai login`, C2 §2)
 
