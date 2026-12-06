@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -61,6 +61,8 @@ pub struct Session {
     voice_listening: AtomicBool,
     connected: AtomicBool,
     prompted_login: AtomicBool,
+    /// Counter for client-frame request ids (`workspace.clear`, …).
+    request_seq: AtomicU64,
 }
 
 impl Session {
@@ -90,7 +92,14 @@ impl Session {
             voice_listening: AtomicBool::new(false),
             connected: AtomicBool::new(false),
             prompted_login: AtomicBool::new(false),
+            request_seq: AtomicU64::new(0),
         }
+    }
+
+    /// A unique request id for the client frames that carry one (C3).
+    fn next_request_id(&self, prefix: &str) -> String {
+        let seq = self.request_seq.fetch_add(1, Ordering::Relaxed);
+        mapping::request_id(prefix, seq)
     }
 
     /// The auth manager (used by the settings window commands).
@@ -200,7 +209,10 @@ impl Session {
                 .cloned();
             if path.trim().is_empty() {
                 if previous.is_some() {
-                    self.send_json(mapping::profile_clear_frame(kind));
+                    self.send_json(mapping::profile_clear_frame(
+                        previous.as_deref().unwrap_or_default(),
+                        kind,
+                    ));
                     self.last_profiles
                         .lock()
                         .expect("last profiles mutex is not poisoned")
@@ -219,7 +231,10 @@ impl Session {
                 Err(skip) => {
                     tracing::warn!(kind, path, reason = ?skip, "skipping profile attachment");
                     if previous.is_some() {
-                        self.send_json(mapping::profile_clear_frame(kind));
+                        self.send_json(mapping::profile_clear_frame(
+                            previous.as_deref().unwrap_or_default(),
+                            kind,
+                        ));
                         self.last_profiles
                             .lock()
                             .expect("last profiles mutex is not poisoned")
@@ -248,7 +263,8 @@ impl Session {
 
         if dir.is_empty() {
             if state.scanner.is_some() || !state.dir.is_empty() {
-                self.send_json(mapping::workspace_clear_frame());
+                let id = self.next_request_id("workspace-clear");
+                self.send_json(mapping::workspace_clear_frame(&id));
                 state.scanner = None;
                 state.dir.clear();
             }
@@ -459,6 +475,9 @@ impl Session {
 
     /// Handle a server `screen.capture` request (automatic screenshot).
     pub fn handle_screen_capture(self: &Arc<Self>, frame: &ScreenCapture) {
+        // `frame.answer_only` is deliberately ignored: the backend ignores it by
+        // design (contracts/C3-realtime.md and the legacy backend-bridge treat a
+        // screenshot as an ordinary new turn).
         if !self.config().voice.auto_screenshot {
             tracing::info!("automatic screenshot ignored: voice.auto_screenshot is off");
             return;
@@ -542,23 +561,27 @@ impl Session {
             match event {
                 RealtimeEvent::Connected { resumed, .. } => {
                     self.set_connected(true);
-                    if !resumed {
+                    let config = self.config();
+                    let voice_start = self.voice_listening.load(Ordering::Acquire);
+                    if let Some(plan) = resend_setup(resumed, &config, voice_start) {
                         // A fresh server session has no state: re-send the
-                        // session setup (C3 "Resume after a dropped connection").
-                        let config = self.config();
-                        self.last_config_update
+                        // session setup (C3 "Resume after a dropped
+                        // connection").
+                        *self
+                            .last_config_update
                             .lock()
-                            .expect("last config update mutex is not poisoned")
-                            .take();
-                        self.send_config_update(mapping::config_update_frame(&config));
+                            .expect("last config update mutex is not poisoned") =
+                            plan.frames.first().cloned();
                         self.last_profiles
                             .lock()
                             .expect("last profiles mutex is not poisoned")
                             .clear();
+                        for frame in plan.frames {
+                            self.send_json(frame);
+                        }
                         self.sync_profiles();
-                        self.request_workspace_full();
-                        if self.voice_listening.load(Ordering::Acquire) {
-                            self.send_json(mapping::voice_start_frame());
+                        if plan.workspace_full {
+                            self.request_workspace_full();
                         }
                     }
                 }
@@ -649,4 +672,64 @@ pub fn spawn_workspace_loop(session: Arc<Session>) {
             }
         }
     });
+}
+
+/// The sticky session setup a new server session must re-send (C3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ResendSetup {
+    /// Frames sent immediately, in order (`config.update`, then `voice.start`
+    /// when listening). Profiles are appended by the session separately.
+    pub frames: Vec<Value>,
+    /// True when the workspace must be re-sent in full on the next scan.
+    pub workspace_full: bool,
+}
+
+/// Plan what a connection re-sends. A resumed session kept its server-side
+/// state, so nothing is re-sent; a new (non-resumed) session gets the current
+/// configuration, a fresh `voice.start` when listening, and a full workspace
+/// sync. Extracted so the resend decision is unit tested without a live socket.
+pub(crate) fn resend_setup(
+    resumed: bool,
+    config: &Config,
+    voice_start: bool,
+) -> Option<ResendSetup> {
+    if resumed {
+        return None;
+    }
+    let mut frames = vec![mapping::config_update_frame(config)];
+    if voice_start {
+        frames.push(mapping::voice_start_frame());
+    }
+    Some(ResendSetup {
+        frames,
+        workspace_full: true,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_resumed_session_resends_the_sticky_setup() {
+        let config = Config::default();
+
+        let listening = resend_setup(false, &config, true).expect("setup is re-sent");
+        assert_eq!(listening.frames[0]["type"], "config.update");
+        assert_eq!(listening.frames[0]["capture_mic"], config.voice.capture_mic);
+        assert_eq!(listening.frames[1]["type"], "voice.start");
+        assert!(listening.workspace_full);
+
+        // Not listening: config only, but the workspace is still re-sent.
+        let quiet = resend_setup(false, &config, false).expect("setup is re-sent");
+        assert_eq!(quiet.frames.len(), 1);
+        assert_eq!(quiet.frames[0]["type"], "config.update");
+        assert!(quiet.workspace_full);
+    }
+
+    #[test]
+    fn resumed_session_resends_nothing() {
+        let config = Config::default();
+        assert!(resend_setup(true, &config, true).is_none());
+    }
 }

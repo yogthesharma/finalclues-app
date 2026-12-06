@@ -51,7 +51,10 @@ pub fn config_update_frame(config: &Config) -> Value {
 }
 
 /// The MIME type for a résumé/profile file, by extension (C3).
-pub fn mime_from_extension(path: &Path) -> &'static str {
+///
+/// `.json` is a valid profile attachment but not a résumé, so it only maps to
+/// `application/json` for `kind == "profile"`.
+pub fn mime_from_extension(path: &Path, kind: &str) -> &'static str {
     let extension = path
         .extension()
         .and_then(|value| value.to_str())
@@ -61,7 +64,7 @@ pub fn mime_from_extension(path: &Path) -> &'static str {
         "pdf" => "application/pdf",
         "md" => "text/markdown",
         "txt" => "text/plain",
-        "json" => "application/json",
+        "json" if kind == "profile" => "application/json",
         _ => "application/octet-stream",
     }
 }
@@ -81,7 +84,7 @@ pub fn profile_set_frame(kind: &str, path: &Path, bytes: &[u8]) -> Option<Value>
         "id": id,
         "kind": kind,
         "filename": filename,
-        "mime_type": mime_from_extension(path),
+        "mime_type": mime_from_extension(path, kind),
         "data_b64": BASE64.encode(bytes),
     }))
 }
@@ -185,13 +188,43 @@ pub fn dictation_stop_frame() -> Value {
 }
 
 /// `workspace.clear`: turn project mode's folder off.
-pub fn workspace_clear_frame() -> Value {
-    json!({ "type": "workspace.clear" })
+///
+/// `id` is the request id the server echoes in its `ack` (C3 lists an `id` on
+/// every `workspace.*` and `profile.*` client frame).
+pub fn workspace_clear_frame(id: &str) -> Value {
+    json!({ "type": "workspace.clear", "id": id })
 }
 
 /// `profile.clear`: remove a résumé (`resume`) or profile attachment.
-pub fn profile_clear_frame(kind: &str) -> Value {
-    json!({ "type": "profile.clear", "kind": kind })
+///
+/// `id` identifies the profile being cleared (the same value
+/// [`profile_set_frame`] used), so a single attachment can be removed.
+pub fn profile_clear_frame(id: &str, kind: &str) -> Value {
+    json!({ "type": "profile.clear", "id": id, "kind": kind })
+}
+
+/// Milliseconds since the Unix epoch (0 before 1970 or on clock errors).
+pub fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis().min(u128::from(u64::MAX)) as u64)
+        .unwrap_or(0)
+}
+
+/// A unique client-frame request id: `<prefix>-<millis>-<seq>`.
+pub fn request_id_at(prefix: &str, seq: u64, millis: u64) -> String {
+    format!("{prefix}-{millis}-{seq}")
+}
+
+/// A unique client-frame request id using the current time.
+pub fn request_id(prefix: &str, seq: u64) -> String {
+    request_id_at(prefix, seq, now_millis())
+}
+
+/// The faint line shown for the candidate's own dictated words, before the
+/// backend's answer frames arrive (legacy `formatDictationTranscript`).
+pub fn format_dictation_transcript(text: &str) -> String {
+    format!("You: {text}")
 }
 
 /// Programming languages the `cycle_language` shortcut steps through (the same
@@ -444,15 +477,29 @@ mod tests {
 
     #[test]
     fn mime_types_come_from_the_extension() {
-        assert_eq!(mime_from_extension(Path::new("a.PDF")), "application/pdf");
-        assert_eq!(mime_from_extension(Path::new("notes.md")), "text/markdown");
-        assert_eq!(mime_from_extension(Path::new("a.txt")), "text/plain");
         assert_eq!(
-            mime_from_extension(Path::new("me.json")),
+            mime_from_extension(Path::new("a.PDF"), "resume"),
+            "application/pdf"
+        );
+        assert_eq!(
+            mime_from_extension(Path::new("notes.md"), "resume"),
+            "text/markdown"
+        );
+        assert_eq!(
+            mime_from_extension(Path::new("a.txt"), "profile"),
+            "text/plain"
+        );
+        // `.json` is a profile attachment, not a résumé.
+        assert_eq!(
+            mime_from_extension(Path::new("me.json"), "profile"),
             "application/json"
         );
         assert_eq!(
-            mime_from_extension(Path::new("weird.bin")),
+            mime_from_extension(Path::new("me.json"), "resume"),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            mime_from_extension(Path::new("weird.bin"), "profile"),
             "application/octet-stream"
         );
     }
@@ -522,9 +569,42 @@ mod tests {
         assert_eq!(voice_stop_frame()["type"], "voice.stop");
         assert_eq!(dictation_start_frame()["type"], "dictation.start");
         assert_eq!(dictation_stop_frame()["type"], "dictation.stop");
-        assert_eq!(workspace_clear_frame()["type"], "workspace.clear");
-        assert_eq!(profile_clear_frame("resume")["kind"], "resume");
         assert_eq!(error_capture_frame(b"png")["type"], "error.capture");
+    }
+
+    #[test]
+    fn clear_frames_carry_an_id() {
+        // C3 lists an `id` on every workspace.* and profile.* client frame.
+        let workspace = workspace_clear_frame("req-1");
+        assert_eq!(workspace["type"], "workspace.clear");
+        assert_eq!(workspace["id"], "req-1");
+
+        let profile = profile_clear_frame("resume-abc", "resume");
+        assert_eq!(profile["type"], "profile.clear");
+        assert_eq!(profile["id"], "resume-abc");
+        assert_eq!(profile["kind"], "resume");
+    }
+
+    #[test]
+    fn request_ids_are_unique_and_readable() {
+        assert_eq!(
+            request_id_at("workspace-clear", 0, 1700000000000),
+            "workspace-clear-1700000000000-0"
+        );
+        assert_eq!(request_id_at("dict", 7, 42), "dict-42-7");
+        assert_ne!(request_id_at("dict", 1, 42), request_id_at("dict", 2, 42));
+        // The live helper still produces a prefixed, seq-suffixed id.
+        let id = request_id("dict", 3);
+        assert!(id.starts_with("dict-"), "{id}");
+        assert!(id.ends_with("-3"), "{id}");
+    }
+
+    #[test]
+    fn dictation_transcript_is_prefixed_with_you() {
+        assert_eq!(
+            format_dictation_transcript("hello there"),
+            "You: hello there"
+        );
     }
 
     #[test]
