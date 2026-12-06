@@ -1,4 +1,4 @@
-# C1 — Access and refresh tokens (v1)
+# C1 — Access and refresh tokens (v2)
 
 ## Access token
 
@@ -12,8 +12,8 @@ Header: `{"alg": "ES256", "typ": "JWT", "kid": "<key id>"}`
 | `aud` | string | `fox-realtime` |
 | `sub` | string | user id (UUID) |
 | `dev` | string | device id (UUID), the device this token was issued to |
-| `plan` | string | `trial`, `pro`, `none` (expired/cancelled) |
-| `mins_left` | int | voice minutes left in the current period at issue time; `-1` = unlimited |
+| `plan` | string | `credits` (minutes left > 0 or unlimited), `none` (no minutes left) — see C7 |
+| `mins_left` | int | prepaid voice minutes left at issue time (never negative); `-1` = unlimited (staff grant) |
 | `ver` | int | privacy and usage notice version the user accepted, `0` = none (C5) |
 | `iat` | int | issued at, Unix seconds |
 | `exp` | int | `iat + 3600` |

@@ -1,4 +1,4 @@
-# C4 — Usage reports, fox-realtime → fox-api (v1)
+# C4 — Usage reports, fox-realtime → fox-api (v2)
 
 ## Endpoint
 
@@ -28,8 +28,8 @@ compares it in constant time. The endpoint accepts nothing else.
 ```
 
 - `voice_seconds`: wall time between `voice.start` and `voice.stop` (summed);
-  this is what plan minutes are counted in (rounded up to whole minutes per
-  session).
+  this is what credit minutes are counted in (rounded up to whole minutes per
+  session, C7).
 - `stt_seconds`: audio seconds actually sent to the speech-to-text provider.
 - `llm`: one entry per model used.
 
@@ -43,13 +43,14 @@ compares it in constant time. The endpoint accepts nothing else.
   24 h, keeping pending reports in memory and in a local file on the machine
   so a restart does not lose them.
 - `4xx` other than `429`: log and drop.
-- fox-api records a `UsageRecord`, adds `voice_seconds` to the user's current
-  billing period, and the next access token carries the new `mins_left` (C1).
+- fox-api records a `UsageRecord`, deducts the session's minutes from the
+  user's credit balance (C7), and the next access token carries the new
+  `mins_left` (C1).
 
 ## Mid-session limit
 
 fox-realtime counts voice minutes during a session starting from the token's
 `mins_left`. When it reaches `0` it sends
-`{"type": "status", "component": "plan", "state": "limit", "message": "Monthly minutes used up"}`,
+`{"type": "status", "component": "plan", "state": "limit", "message": "Out of credits. Buy more minutes at <SITE_URL>/account/"}`,
 stops voice, and refuses `voice.start` with `job.error` code `limit`. Typed
 chat and screenshots are not limited in v1. `-1` means unlimited.

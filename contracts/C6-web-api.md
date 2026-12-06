@@ -1,4 +1,4 @@
-# C6 — Website dashboard ↔ fox-api browser API (v1)
+# C6 — Website dashboard ↔ fox-api browser API (v2)
 
 The fox-site `/account` dashboard is a static Next.js page that runs in the
 browser on `https://<domain>` and calls fox-api on `https://api.<domain>` with
@@ -36,8 +36,10 @@ else goes to `SITE_URL/account/`.
 | GET | `/me` | session | see below |
 | GET | `/devices` | session | `{"devices": [Device]}` |
 | POST | `/devices/{id}/revoke` | session | `{"ok": true}`; `404 not_found` for another user's device |
-| POST | `/billing/checkout` | session | `{"checkout_url": "…"}`; `503 not_configured` |
-| POST | `/billing/portal` | session | `{"portal_url": "…"}`; `503 not_configured`; `404 no_customer` before a first purchase |
+| GET | `/packs` | none | `{"packs": [Pack]}` (C7), cacheable 5 min |
+| POST | `/billing/checkout` | session | body `{"pack": "<id>"}` → `{"checkout_url": "…"}`; `400 unknown_pack`; `503 not_configured` |
+| GET | `/purchases` | session | `{"purchases": [Purchase]}`, newest first, last 50 |
+| GET | `/usage` | session | `{"sessions": [UsageSession]}`, newest first, last 50 |
 | POST | `/notice/accept` | session | body `{"version": N}` → `{"version": N, "accepted_at": "…"}`; `400 wrong_version` |
 | POST | `/logout` | session | `{"ok": true}` |
 
@@ -45,20 +47,24 @@ else goes to `SITE_URL/account/`.
 ```json
 {
   "email": "user@example.com",
-  "plan": "trial",
-  "trial_ends_at": "2026-12-13T00:00:00Z",
-  "renews_at": null,
-  "mins_used": 42,
-  "mins_left": 78,
-  "period_start": "2026-12-06T00:00:00Z",
-  "period_end": "2026-12-13T00:00:00Z",
+  "plan": "credits",
+  "mins_left": 47,
+  "mins_used_total": 23,
+  "packs": [{"id": "hour", "name": "1 hour", "minutes": 60, "price_display": "₹399"}],
   "notice_version": 1,
   "current_notice_version": 1,
   "billing_configured": true
 }
 ```
-- `plan`: `trial` | `pro` | `none` (same rule as the C1 `plan` claim).
-- `mins_left`: same number as the C1 `mins_left` claim; `-1` = unlimited.
+- `plan`, `mins_left`: same rule as C1 (C7). `-1` = unlimited.
+- After checkout, Dodo returns the user to `<SITE_URL>/account/?purchase=ok`;
+  the dashboard refetches `/me` (the webhook may land a few seconds later).
+
+`Pack`: `{"id", "name", "minutes", "price_display"}`.
+
+`Purchase`: `{"id", "pack", "minutes", "price_display", "status": "pending|paid|refunded|failed", "created_at"}`.
+
+`UsageSession`: `{"session_id", "started_at", "ended_at", "minutes"}`.
 
 `Device`:
 ```json

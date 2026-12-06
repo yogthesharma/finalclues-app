@@ -56,7 +56,7 @@ current notice (C5) the page shows it first.
   "expires_in": 3600,
   "refresh_token": "frt_…",
   "device_id": "6f1c…",
-  "user": {"id": "…", "email": "user@example.com", "plan": "trial"}
+  "user": {"id": "…", "email": "user@example.com", "plan": "credits"}
 }
 ```
 
