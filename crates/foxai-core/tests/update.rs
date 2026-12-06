@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
+use std::path::Path;
 
 use foxai_core::update::{
     self, InstallPaths, LatestManifest, PlatformArtifact, ReqwestHttp, UpdateError,
@@ -61,7 +62,40 @@ fn manifest_json(version: &str, platform: &str, url: &str, sha256: &str) -> Stri
     )
 }
 
-fn sample_paths(root: &std::path::Path) -> (InstallPaths, std::path::PathBuf) {
+/// Mount `latest.json` and the tarball on `server` and fetch the manifest.
+async fn serve_release(
+    server: &MockServer,
+    version: &str,
+    platform: &str,
+    tarball: &[u8],
+    sha256: &str,
+) -> LatestManifest {
+    let artifact_path = format!("/releases/{version}/foxai-{version}-{platform}.tar.gz");
+    let artifact_url = format!("{}{artifact_path}", server.uri());
+
+    Mock::given(method("GET"))
+        .and(path("/releases/latest.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(manifest_json(
+            version,
+            platform,
+            &artifact_url,
+            sha256,
+        )))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(artifact_path))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(tarball.to_vec()))
+        .mount(server)
+        .await;
+
+    let http = ReqwestHttp::new();
+    update::fetch_manifest(&http, &server.uri())
+        .await
+        .expect("manifest")
+}
+
+fn sample_paths(root: &Path) -> (InstallPaths, std::path::PathBuf) {
     let binary = root.join("bin").join("foxai");
     fs::create_dir_all(binary.parent().expect("bin dir")).expect("create bin");
     fs::write(&binary, b"old-binary").expect("old binary");
@@ -77,6 +111,22 @@ fn sample_paths(root: &std::path::Path) -> (InstallPaths, std::path::PathBuf) {
         },
         app,
     )
+}
+
+fn assert_unchanged(paths: &InstallPaths, app: &Path) {
+    assert_eq!(fs::read(&paths.binary).expect("read binary"), b"old-binary");
+    assert_eq!(
+        fs::read_to_string(app.join("Contents/Info.plist")).expect("read plist"),
+        "old-plist"
+    );
+}
+
+fn assert_installed(paths: &InstallPaths, app: &Path) {
+    assert_eq!(fs::read(&paths.binary).expect("read binary"), b"new-binary");
+    assert_eq!(
+        fs::read_to_string(app.join("Contents/Info.plist")).expect("read plist"),
+        "new-plist"
+    );
 }
 
 #[test]
@@ -139,48 +189,57 @@ async fn missing_platform_entry_is_reported() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn newer_version_installs_binary_and_app() {
+async fn prepare_verifies_before_apply_touches_the_install() {
     let server = MockServer::start().await;
     let platform = foxai_core::platform::platform();
     let tarball = build_tarball(b"new-binary", "new-plist");
-    let sha = sha256_hex(&tarball);
-    let artifact_path = format!("/releases/9.9.9/foxai-9.9.9-{platform}.tar.gz");
-    let artifact_url = format!("{}{artifact_path}", server.uri());
-
-    Mock::given(method("GET"))
-        .and(path("/releases/latest.json"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(manifest_json(
-            "9.9.9",
-            platform,
-            &artifact_url,
-            &sha,
-        )))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(artifact_path))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(tarball.clone()))
-        .mount(&server)
-        .await;
+    let manifest = serve_release(&server, "9.9.9", platform, &tarball, &sha256_hex(&tarball)).await;
 
     let work = tempdir().expect("workdir");
     let install_dir = tempdir().expect("install");
     let (paths, app) = sample_paths(install_dir.path());
 
     let http = ReqwestHttp::new();
-    let manifest = update::fetch_manifest(&http, &server.uri())
+    let prepared = update::prepare(&http, &manifest, platform, work.path())
         .await
-        .expect("manifest");
-    let installed = update::install(&http, &manifest, platform, work.path(), &paths)
-        .await
-        .expect("install");
+        .expect("prepare");
+
+    assert_eq!(
+        *prepared.version(),
+        Version::parse("9.9.9").expect("version")
+    );
+    assert_unchanged(&paths, &app);
+
+    prepared.apply(&paths).expect("apply");
+    assert_installed(&paths, &app);
+    prepared.cleanup();
+    assert!(!work.path().exists(), "cleanup removes the work directory");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn newer_version_installs_binary_and_app() {
+    let server = MockServer::start().await;
+    let platform = foxai_core::platform::platform();
+    let tarball = build_tarball(b"new-binary", "new-plist");
+    let manifest = serve_release(&server, "9.9.9", platform, &tarball, &sha256_hex(&tarball)).await;
+
+    let work = tempdir().expect("workdir");
+    let install_dir = tempdir().expect("install");
+    let (paths, app) = sample_paths(install_dir.path());
+
+    let installed = update::install(
+        &ReqwestHttp::new(),
+        &manifest,
+        platform,
+        work.path(),
+        &paths,
+    )
+    .await
+    .expect("install");
 
     assert_eq!(installed, Version::parse("9.9.9").expect("version"));
-    assert_eq!(fs::read(&paths.binary).expect("read binary"), b"new-binary");
-    assert_eq!(
-        fs::read_to_string(app.join("Contents/Info.plist")).expect("read plist"),
-        "new-plist"
-    );
+    assert_installed(&paths, &app);
 
     // No staging or backup directories are left behind.
     let parent = paths.app.parent().expect("Applications dir");
@@ -203,41 +262,22 @@ async fn bad_checksum_aborts_without_changing_files() {
     let server = MockServer::start().await;
     let platform = foxai_core::platform::platform();
     let tarball = build_tarball(b"new-binary", "new-plist");
-    let artifact_path = format!("/releases/9.9.9/foxai-9.9.9-{platform}.tar.gz");
-    let artifact_url = format!("{}{artifact_path}", server.uri());
-
-    Mock::given(method("GET"))
-        .and(path("/releases/latest.json"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(manifest_json(
-            "9.9.9",
-            platform,
-            &artifact_url,
-            &"0".repeat(64),
-        )))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(artifact_path))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(tarball.clone()))
-        .mount(&server)
-        .await;
+    let manifest = serve_release(&server, "9.9.9", platform, &tarball, &"0".repeat(64)).await;
 
     let work = tempdir().expect("workdir");
     let install_dir = tempdir().expect("install");
     let (paths, app) = sample_paths(install_dir.path());
 
-    let http = ReqwestHttp::new();
-    let manifest = update::fetch_manifest(&http, &server.uri())
-        .await
-        .expect("manifest");
-    let error = update::install(&http, &manifest, platform, work.path(), &paths)
-        .await
-        .expect_err("must fail");
+    let error = update::install(
+        &ReqwestHttp::new(),
+        &manifest,
+        platform,
+        work.path(),
+        &paths,
+    )
+    .await
+    .expect_err("must fail");
 
     assert!(matches!(error, UpdateError::ChecksumMismatch { .. }));
-    assert_eq!(fs::read(&paths.binary).expect("read binary"), b"old-binary");
-    assert_eq!(
-        fs::read_to_string(app.join("Contents/Info.plist")).expect("read plist"),
-        "old-plist"
-    );
+    assert_unchanged(&paths, &app);
 }

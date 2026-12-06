@@ -52,11 +52,13 @@ The same three checks run on macOS and Windows in
 
 The client string sent to the backend is `fox-app/<version>`.
 
-`foxai start` looks for the GUI binary at `$FOXAI_APP_BIN`, or else at
-`foxai-app` (`foxai-app.exe` on Windows) next to the `foxai` binary. If it does
-not exist the command prints a "GUI not installed yet" message and exits
-non-zero. GUI output goes to `<data dir>/logs/app.log`; the pidfile is
-`<data dir>/foxai.pid`.
+`foxai start` looks for the GUI in this order: `$FOXAI_APP_BIN`; the executable
+inside `~/Applications/FoxAI.app` (the bundle installed by the release tarball,
+whose binary in `Contents/MacOS` is started directly so `foxai stop` and
+`foxai status` keep working); then `foxai-app` (`foxai-app.exe` on Windows)
+next to the `foxai` binary for development builds. If none exists the command
+prints a "GUI not installed yet" message and exits non-zero. GUI output goes to
+`<data dir>/logs/app.log`; the pidfile is `<data dir>/foxai.pid`.
 
 ## Configuration
 

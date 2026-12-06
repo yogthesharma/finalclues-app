@@ -82,6 +82,9 @@ native_dir="native/macos-audio-tap"
 helper_dir="$native_dir/.build"
 mkdir -p "$helper_dir"
 helper="$helper_dir/foxai-audio-tap-$arch"
+# The helper uses the macOS 14.2 Core Audio process-tap API, so both arches
+# target macOS 14.2; a lower deployment target does not compile. Cross-building
+# to x86_64 from an arm64 host works because Xcode ships the x86_64 SDK slice.
 swiftc -O -swift-version 5 -target "$swift_arch-apple-macos14.2" \
   "$native_dir/main.swift" -o "$helper" \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$native_dir/Info.plist"

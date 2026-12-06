@@ -5,52 +5,81 @@ on:
     tags:
       - "v*"
 
+# Serialize releases for the repository so two overlapping tag pushes cannot
+# race on releases/latest.json.
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
 jobs:
   build:
     name: macos-${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
+    # macos-13 was retired. Build both arches on macos-14: arm64 natively and
+    # x64 by adding the x86_64-apple-darwin target and passing --target to
+    # package-macos.sh.
+    runs-on: macos-14
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
-            arch: arm64
-          - runner: macos-13
-            arch: x64
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
+    env:
+      HAS_SIGNING_CERT: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Compute version
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Check the tag matches the crate versions
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          tauri_version="$(python3 -c "import json; print(json.load(open('crates/foxai-app/tauri.conf.json'))['version'])")"
+          echo "tag=$tag_version Cargo.toml=$cargo_version tauri.conf.json=$tauri_version"
+          if [ "$tag_version" != "$cargo_version" ] || [ "$tag_version" != "$tauri_version" ]; then
+            echo "error: tag v$tag_version does not match Cargo.toml ($cargo_version) and crates/foxai-app/tauri.conf.json ($tauri_version)" >&2
+            exit 1
+          fi
+          echo "VERSION=$tag_version" >> "$GITHUB_ENV"
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
 
       - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.arch }}
 
       - name: Cache tauri-cli
         id: tauri-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cargo/bin/cargo-tauri
-          key: tauri-cli-${{ runner.os }}-v1
+          key: tauri-cli-${{ runner.os }}-${{ matrix.arch }}-v1
 
       - name: Install tauri-cli
         if: steps.tauri-cache.outputs.cache-hit != 'true'
         run: cargo install tauri-cli --locked
 
       - name: Import code-signing certificate
-        if: env.MACOS_CERT_P12_BASE64 != ''
+        if: env.HAS_SIGNING_CERT == 'true'
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
-          echo "$MACOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          echo "$MACOS_CERT_P12_BASE64" | base64 -D > "$RUNNER_TEMP/cert.p12"
           security create-keychain -p actions "$RUNNER_TEMP/build.keychain"
+          security list-keychains -d user -s \
+            "$RUNNER_TEMP/build.keychain" \
+            $(security list-keychains -d user | tr -d '"')
           security default-keychain -s "$RUNNER_TEMP/build.keychain"
           security unlock-keychain -p actions "$RUNNER_TEMP/build.keychain"
           security import "$RUNNER_TEMP/cert.p12" \
@@ -68,13 +97,17 @@ jobs:
         run: scripts/package-macos.sh "$VERSION" "${{ matrix.arch }}"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: foxai-macos-${{ matrix.arch }}
           path: |
             dist/foxai-*.tar.gz
             dist/foxai-*.tar.gz.sha256
           if-no-files-found: error
+
+      - name: Delete the temporary keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/build.keychain" || true
 
   publish:
     name: Publish
@@ -83,13 +116,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Compute version
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           merge-multiple: true

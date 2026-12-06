@@ -1653,6 +1653,7 @@ dependencies = [
  "anyhow",
  "assert_cmd",
  "clap",
+ "dirs",
  "foxai-core",
  "inquire",
  "open",

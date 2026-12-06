@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+dirs.workspace = true
 foxai-core = { path = "../foxai-core" }
 inquire.workspace = true
 open.workspace = true

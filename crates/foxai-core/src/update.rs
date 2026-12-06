@@ -198,19 +198,48 @@ pub fn available_update(
     Ok((latest > *current).then_some(latest))
 }
 
-/// Download, verify and install the artifact for `platform`.
-///
-/// Nothing under [`InstallPaths`] is touched until the download has passed its
-/// checksum check. The `foxai` binary is replaced atomically (staged next to
-/// the target, then renamed); the app bundle is moved aside to a backup and
-/// restored if the replacement fails.
-pub async fn install<H: HttpClient>(
+/// A downloaded, checksum-verified update that is ready to be applied.
+#[derive(Debug)]
+pub struct PreparedUpdate {
+    version: Version,
+    new_binary: PathBuf,
+    new_app: PathBuf,
+    work_dir: PathBuf,
+}
+
+impl PreparedUpdate {
+    /// The version that will be installed.
+    pub fn version(&self) -> &Version {
+        &self.version
+    }
+
+    /// Replace the installed `foxai` binary and `FoxAI.app` bundle.
+    ///
+    /// Nothing under [`InstallPaths`] is touched before this call, so the
+    /// caller can download and verify the update first and only then stop the
+    /// running app. The `foxai` binary is replaced atomically (staged next to
+    /// the target, then renamed); the app bundle is moved aside to a backup and
+    /// restored if the replacement fails.
+    pub fn apply(&self, paths: &InstallPaths) -> Result<(), UpdateError> {
+        replace_binary(&self.new_binary, &paths.binary)?;
+        replace_app(&self.new_app, &paths.app)?;
+        Ok(())
+    }
+
+    /// Remove the temporary download and extraction directory.
+    pub fn cleanup(&self) {
+        let _ = fs::remove_dir_all(&self.work_dir);
+    }
+}
+
+/// Download and verify the artifact for `platform` without touching the
+/// installed files.
+pub async fn prepare<H: HttpClient>(
     http: &H,
     manifest: &LatestManifest,
     platform: &str,
     work_dir: &Path,
-    paths: &InstallPaths,
-) -> Result<Version, UpdateError> {
+) -> Result<PreparedUpdate, UpdateError> {
     let version = parse_version(&manifest.version)?;
     let artifact =
         manifest
@@ -243,9 +272,31 @@ pub async fn install<H: HttpClient>(
         return Err(UpdateError::MissingEntry("FoxAI.app".to_owned()));
     }
 
-    replace_binary(&new_binary, &paths.binary)?;
-    replace_app(&new_app, &paths.app)?;
+    Ok(PreparedUpdate {
+        version,
+        new_binary,
+        new_app,
+        work_dir: work_dir.to_path_buf(),
+    })
+}
 
+/// Download, verify and install the artifact for `platform`.
+///
+/// Convenience wrapper around [`prepare`] and [`PreparedUpdate::apply`]. The
+/// CLI uses the two steps separately so it can stop and restart the running app
+/// around the file replacement.
+pub async fn install<H: HttpClient>(
+    http: &H,
+    manifest: &LatestManifest,
+    platform: &str,
+    work_dir: &Path,
+    paths: &InstallPaths,
+) -> Result<Version, UpdateError> {
+    let prepared = prepare(http, manifest, platform, work_dir).await?;
+    let version = prepared.version.clone();
+    let result = prepared.apply(paths);
+    prepared.cleanup();
+    result?;
     Ok(version)
 }
 

@@ -18,9 +18,15 @@ git push origin v0.2.0
 
 `.github/workflows/release.yml` then:
 
-1. **build** — on `macos-14` (arm64) and `macos-13` (x64):
-   - installs Rust stable and `tauri-cli` (cached between runs);
-   - imports a self-signed code-signing certificate when the secrets are set;
+1. **build** — on `macos-14` for both architectures (arm64 natively, x64
+   cross-built by adding the `x86_64-apple-darwin` Rust target and passing
+   `--target`):
+   - fails early when the tag version (`v1.2.3` → `1.2.3`) does not match the
+     version in `Cargo.toml` and `crates/foxai-app/tauri.conf.json`;
+   - installs Rust stable and `tauri-cli` (cached per architecture between
+     runs);
+   - imports a self-signed code-signing certificate into a temporary keychain
+     when the secrets are set, and deletes it in an `always()` cleanup step;
    - runs `scripts/package-macos.sh <version> <arch>`;
    - uploads the tarball and its `.sha256` as a workflow artifact.
 2. **publish** — on `ubuntu-latest`:
@@ -33,6 +39,11 @@ git push origin v0.2.0
 The website's `install.sh` and `foxai update` both read
 `<DOWNLOAD_BASE_URL>/releases/latest.json`.
 
+The workflow serializes releases with a repository-wide `concurrency` group so
+two tag pushes cannot race on `releases/latest.json`. Every third-party action
+is pinned to a full commit SHA (with the human-readable version in a comment),
+because the publish job holds signing and R2 credentials.
+
 ## Scripts
 
 Both scripts are `bash` with `set -euo pipefail` and are `shellcheck`-clean.
@@ -44,7 +55,9 @@ Both scripts are `bash` with `set -euo pipefail` and are `shellcheck`-clean.
 - builds `foxai` for `aarch64-apple-darwin` / `x86_64-apple-darwin`;
 - builds `FoxAI.app` with `cargo tauri build --bundles app --target <triple>`;
 - builds the Swift audio helper for the target architecture and copies it to
-  `FoxAI.app/Contents/MacOS/foxai-audio-tap`;
+  `FoxAI.app/Contents/MacOS/foxai-audio-tap`. Both arches target macOS 14.2
+  because the helper uses the 14.2 Core Audio process-tap API, which does not
+  compile with a lower deployment target;
 - signs `FoxAI.app` and `foxai` with `MACOS_SIGN_IDENTITY` when it is set,
   otherwise ad-hoc signs (`--sign -`) and warns that macOS will reset
   Screen Recording and Microphone permissions on every update;
@@ -120,8 +133,10 @@ certificate before a public release.
 6. Store the export password as `MACOS_CERT_PASSWORD` and the certificate's
    common name as `MACOS_SIGN_IDENTITY`.
 
-The workflow imports the certificate into a temporary keychain and deletes the
-temporary `.p12` afterwards.
+The workflow imports the certificate into a temporary keychain, adds it to the
+user keychain search list so `codesign` can find the identity, deletes the
+temporary `.p12`, and removes the temporary keychain in an `always()` cleanup
+step.
 
 ## R2 layout
 
@@ -139,8 +154,9 @@ base URL is stable.
 ## Client update
 
 `foxai update` (see the README) fetches `<account.download_url>/releases/latest.json`,
-compares it with the running version using semver, verifies the tarball's
-SHA-256 and replaces the `foxai` binary and `~/Applications/FoxAI.app`.
+compares it with the running version using semver, downloads and verifies the
+tarball's SHA-256, then stops the app, replaces the `foxai` binary and
+`~/Applications/FoxAI.app`, and restarts the app if it had been running.
 `foxai update --check` only reports whether a newer version exists.
 
 Set `account.download_url` to the same value as `DOWNLOAD_BASE_URL` before

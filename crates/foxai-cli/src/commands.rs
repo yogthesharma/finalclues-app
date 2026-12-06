@@ -72,21 +72,34 @@ async fn update_command(check_only: bool) -> Result<()> {
             return Ok(());
         }
 
-        println!("Updating Fox AI from {current} to {latest}...");
-        if gui::running_pid()?.is_some() {
-            println!("Stopping the running app before updating...");
+        // Download and verify before touching anything, so a failed download or
+        // checksum leaves the installed files untouched.
+        println!("Downloading Fox AI {latest}...");
+        let work_dir = env::temp_dir().join(format!("foxai-update-{}", std::process::id()));
+        let prepared = update::prepare(&http, &manifest, platform::platform(), &work_dir)
+            .await
+            .context("could not download the update")?;
+
+        let paths = InstallPaths::discover().context("could not locate the installed files")?;
+
+        // Stop the app only right before replacing files, and restart it after.
+        let was_running = gui::running_pid()?.is_some();
+        if was_running {
+            println!("Stopping the running app...");
             gui::stop()?;
         }
 
-        let paths = InstallPaths::discover().context("could not locate the installed files")?;
-        let work_dir = env::temp_dir().join(format!("foxai-update-{}", std::process::id()));
-        let result =
-            update::install(&http, &manifest, platform::platform(), &work_dir, &paths).await;
-        let _ = fs::remove_dir_all(&work_dir);
-        let installed = result.context("could not install the update")?;
+        let applied = prepared.apply(&paths);
+        if was_running {
+            match gui::launch(false) {
+                Ok(()) => {}
+                Err(err) => eprintln!("warning: could not restart Fox AI: {err:#}"),
+            }
+        }
+        prepared.cleanup();
+        applied.context("could not install the update")?;
 
-        println!("Updated Fox AI from {current} to {installed}.");
-        println!("Restart it with `foxai start`.");
+        println!("Updated Fox AI from {current} to {}.", prepared.version());
         Ok(())
     }
 }

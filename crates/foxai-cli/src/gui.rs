@@ -1,8 +1,17 @@
 //! Launching, stopping and inspecting the Fox AI GUI process.
 //!
-//! The GUI binary is `foxai-app`, shipped next to the `foxai` binary. Until
-//! that binary exists (a later job), the CLI prints a clear message instead of
-//! failing obscurely.
+//! The GUI is located in this order:
+//!
+//! 1. `$FOXAI_APP_BIN`, an explicit path for tests and development;
+//! 2. the executable inside `~/Applications/FoxAI.app`, the bundle installed by
+//!    the release tarball. The binary in `Contents/MacOS` is started directly
+//!    (not through `open`) so the CLI keeps the child pid and `foxai stop` and
+//!    `foxai status` keep working;
+//! 3. `foxai-app` (`foxai-app.exe` on Windows) next to the `foxai` binary, used
+//!    by development builds.
+//!
+//! When none exists the CLI prints a clear message instead of failing
+//! obscurely.
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
@@ -14,19 +23,93 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use foxai_core::paths;
 
-/// Name of the GUI binary next to the CLI.
-fn app_binary() -> PathBuf {
-    if let Some(path) = env::var_os("FOXAI_APP_BIN").filter(|path| !path.is_empty()) {
-        return PathBuf::from(path);
+/// Candidate paths for the GUI executable, most specific first.
+fn app_binary_candidates(
+    env_override: Option<PathBuf>,
+    home: Option<&Path>,
+    current_exe: Option<&Path>,
+) -> Vec<PathBuf> {
+    if let Some(path) = env_override {
+        return vec![path];
     }
 
-    let mut path = env::current_exe().unwrap_or_else(|_| PathBuf::from("foxai"));
-    path.set_file_name(if cfg!(windows) {
-        "foxai-app.exe"
-    } else {
-        "foxai-app"
-    });
-    path
+    let mut candidates = Vec::new();
+    if let Some(home) = home
+        && let Some(executable) = bundle_executable(&home.join("Applications").join("FoxAI.app"))
+    {
+        candidates.push(executable);
+    }
+    if let Some(current_exe) = current_exe {
+        let mut sibling = current_exe.to_path_buf();
+        sibling.set_file_name(if cfg!(windows) {
+            "foxai-app.exe"
+        } else {
+            "foxai-app"
+        });
+        candidates.push(sibling);
+    }
+    candidates
+}
+
+/// First existing candidate, falling back to the first candidate so `launch`
+/// can report the path it looked for.
+fn resolve_app_binary(
+    env_override: Option<PathBuf>,
+    home: Option<&Path>,
+    current_exe: Option<&Path>,
+) -> Option<PathBuf> {
+    let candidates = app_binary_candidates(env_override, home, current_exe);
+    if let Some(existing) = candidates.iter().find(|path| path.is_file()) {
+        return Some(existing.clone());
+    }
+    candidates.into_iter().next()
+}
+
+/// The GUI executable, or the path `launch` should report when it is missing.
+fn app_binary() -> PathBuf {
+    let env_override = env::var_os("FOXAI_APP_BIN")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let home = dirs::home_dir();
+    let current_exe = env::current_exe().ok();
+
+    resolve_app_binary(env_override, home.as_deref(), current_exe.as_deref()).unwrap_or_else(|| {
+        let mut path = env::current_exe().unwrap_or_else(|_| PathBuf::from("foxai"));
+        path.set_file_name(if cfg!(windows) {
+            "foxai-app.exe"
+        } else {
+            "foxai-app"
+        });
+        path
+    })
+}
+
+/// The main executable inside a `FoxAI.app` bundle.
+fn bundle_executable(app: &Path) -> Option<PathBuf> {
+    let macos = app.join("Contents").join("MacOS");
+    if let Some(name) = plist_bundle_executable(&app.join("Contents").join("Info.plist")) {
+        let candidate = macos.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    for name in ["foxai-app", "Fox AI"] {
+        let candidate = macos.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Read `CFBundleExecutable` from an XML `Info.plist` without a plist crate.
+/// Returns `None` for a missing or binary plist.
+fn plist_bundle_executable(plist: &Path) -> Option<String> {
+    let text = fs::read_to_string(plist).ok()?;
+    let after_key = text.split("<key>CFBundleExecutable</key>").nth(1)?;
+    let after_open = after_key.split("<string>").nth(1)?;
+    let value = after_open.split("</string>").next()?.trim();
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
 fn read_pid_file() -> Result<Option<u32>> {
@@ -269,4 +352,103 @@ pub async fn show_logs(follow: bool, lines: usize) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>ai.foxai.app</string>
+	<key>CFBundleExecutable</key>
+	<string>Fox AI</string>
+</dict>
+</plist>
+"#;
+
+    fn write(path: &Path, contents: &str) {
+        fs::create_dir_all(path.parent().expect("parent directory")).expect("create parent");
+        fs::write(path, contents).expect("write file");
+    }
+
+    #[test]
+    fn lookup_prefers_env_then_bundle_then_sibling() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let home = dir.path().join("home");
+        let bundle = home.join("Applications").join("FoxAI.app");
+        write(&bundle.join("Contents").join("Info.plist"), PLIST);
+        let bundle_executable = bundle.join("Contents").join("MacOS").join("Fox AI");
+        write(&bundle_executable, "app");
+
+        let cli = dir.path().join("bin").join("foxai");
+        write(&cli, "cli");
+        let sibling = dir.path().join("bin").join("foxai-app");
+        write(&sibling, "dev");
+
+        let env_binary = dir.path().join("custom");
+        write(&env_binary, "env");
+        assert_eq!(
+            resolve_app_binary(
+                Some(env_binary.clone()),
+                Some(home.as_path()),
+                Some(cli.as_path())
+            ),
+            Some(env_binary),
+            "FOXAI_APP_BIN wins"
+        );
+
+        assert_eq!(
+            resolve_app_binary(None, Some(home.as_path()), Some(cli.as_path())),
+            Some(bundle_executable),
+            "the installed bundle wins over a sibling foxai-app"
+        );
+
+        let other_home = dir.path().join("other-home");
+        fs::create_dir_all(&other_home).expect("create other home");
+        assert_eq!(
+            resolve_app_binary(None, Some(other_home.as_path()), Some(cli.as_path())),
+            Some(sibling),
+            "without a bundle the sibling foxai-app is used"
+        );
+    }
+
+    #[test]
+    fn env_override_is_returned_even_when_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("does-not-exist");
+        assert_eq!(
+            resolve_app_binary(Some(missing.clone()), None, None),
+            Some(missing)
+        );
+    }
+
+    #[test]
+    fn bundle_without_plist_falls_back_to_known_names() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bundle = dir.path().join("FoxAI.app");
+        let executable = bundle.join("Contents").join("MacOS").join("foxai-app");
+        write(&executable, "app");
+        assert_eq!(bundle_executable(&bundle), Some(executable));
+    }
+
+    #[test]
+    fn bundle_without_executable_is_skipped_for_the_sibling() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let home = dir.path().join("home");
+        fs::create_dir_all(home.join("Applications").join("FoxAI.app").join("Contents"))
+            .expect("empty bundle");
+
+        let cli = dir.path().join("bin").join("foxai");
+        write(&cli, "cli");
+        let sibling = dir.path().join("bin").join("foxai-app");
+        write(&sibling, "dev");
+
+        assert_eq!(
+            resolve_app_binary(None, Some(home.as_path()), Some(cli.as_path())),
+            Some(sibling)
+        );
+    }
 }
