@@ -43,14 +43,14 @@ compares it in constant time. The endpoint accepts nothing else.
   24 h, keeping pending reports in memory and in a local file on the machine
   so a restart does not lose them.
 - `4xx` other than `429`: log and drop.
-- fox-api records a `UsageRecord`, deducts the session's minutes from the
-  user's credit balance (C7), and the next access token carries the new
+- fox-api records a `UsageRecord`, deducts the session's cost from the
+  user's USD balance (C7), and the next access token carries the new
   `mins_left` (C1).
 
 ## Mid-session limit
 
 fox-realtime counts voice minutes during a session starting from the token's
 `mins_left`. When it reaches `0` it sends
-`{"type": "status", "component": "plan", "state": "limit", "message": "Out of credits. Buy more minutes at <SITE_URL>/account/"}`,
+`{"type": "status", "component": "plan", "state": "limit", "message": "Out of credits. Top up at <SITE_URL>/account/"}`,
 stops voice, and refuses `voice.start` with `job.error` code `limit`. Typed
 chat and screenshots are not limited in v1. `-1` means unlimited.

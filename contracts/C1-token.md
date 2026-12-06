@@ -1,4 +1,4 @@
-# C1 — Access and refresh tokens (v2)
+# C1 — Access and refresh tokens (v3)
 
 ## Access token
 
@@ -13,7 +13,7 @@ Header: `{"alg": "ES256", "typ": "JWT", "kid": "<key id>"}`
 | `sub` | string | user id (UUID) |
 | `dev` | string | device id (UUID), the device this token was issued to |
 | `plan` | string | `credits` (minutes left > 0 or unlimited), `none` (no minutes left) — see C7 |
-| `mins_left` | int | prepaid voice minutes left at issue time (never negative); `-1` = unlimited (staff grant) |
+| `mins_left` | int | voice minutes the prepaid USD balance buys at issue time (C7, never negative); `-1` = unlimited (staff grant) |
 | `ver` | int | privacy and usage notice version the user accepted, `0` = none (C5) |
 | `iat` | int | issued at, Unix seconds |
 | `exp` | int | `iat + 3600` |

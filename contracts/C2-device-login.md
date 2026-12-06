@@ -69,7 +69,7 @@ All need `Authorization: Bearer <access token>`.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/me` | `{"id","email","plan","mins_left","notice_version","devices":[…]}` |
+| `GET /api/me` | `{"id","email","plan","mins_left","balance_cents","cents_per_minute","notice_version","devices":[…]}` |
 | `POST /api/device/revoke` `{"device_id": "…"}` | revokes that device's refresh tokens; own device = logout |
 
 `foxai logout` calls revoke for its own device, then deletes the keychain entry.

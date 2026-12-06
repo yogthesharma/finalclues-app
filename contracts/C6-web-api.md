@@ -1,4 +1,4 @@
-# C6 — Website dashboard ↔ fox-api browser API (v2)
+# C6 — Website dashboard ↔ fox-api browser API (v3)
 
 The fox-site `/account` dashboard is a static Next.js page that runs in the
 browser on `https://<domain>` and calls fox-api on `https://api.<domain>` with
@@ -36,9 +36,9 @@ else goes to `SITE_URL/account/`.
 | GET | `/me` | session | see below |
 | GET | `/devices` | session | `{"devices": [Device]}` |
 | POST | `/devices/{id}/revoke` | session | `{"ok": true}`; `404 not_found` for another user's device |
-| GET | `/packs` | none | `{"packs": [Pack]}` (C7), cacheable 5 min |
-| POST | `/billing/checkout` | session | body `{"pack": "<id>"}` → `{"checkout_url": "…"}`; `400 unknown_pack`; `503 not_configured` |
-| GET | `/purchases` | session | `{"purchases": [Purchase]}`, newest first, last 50 |
+| GET | `/pricing` | none | C7 pricing object, cacheable 5 min |
+| POST | `/billing/checkout` | session | body `{"amount_cents": 1000}` → `{"checkout_url": "…"}`; `400 amount_too_low` / `400 amount_too_high`; `503 not_configured` |
+| GET | `/purchases` | session | `{"purchases": [TopUp]}`, newest first, last 50 |
 | GET | `/usage` | session | `{"sessions": [UsageSession]}`, newest first, last 50 |
 | POST | `/notice/accept` | session | body `{"version": N}` → `{"version": N, "accepted_at": "…"}`; `400 wrong_version` |
 | POST | `/logout` | session | `{"ok": true}` |
@@ -48,23 +48,26 @@ else goes to `SITE_URL/account/`.
 {
   "email": "user@example.com",
   "plan": "credits",
-  "mins_left": 47,
-  "mins_used_total": 23,
-  "packs": [{"id": "hour", "name": "1 hour", "minutes": 60, "price_display": "₹399"}],
+  "balance_cents": 420,
+  "mins_left": 52,
+  "spent_cents_total": 130,
+  "mins_used_total": 17,
+  "pricing": {"currency": "USD", "cents_per_minute": 8, "min_topup_cents": 500,
+              "max_topup_cents": 50000, "presets_cents": [500, 1000, 2500, 5000],
+              "signup_free_cents": 50},
   "notice_version": 1,
   "current_notice_version": 1,
   "billing_configured": true
 }
 ```
-- `plan`, `mins_left`: same rule as C1 (C7). `-1` = unlimited.
+- `balance_cents` may be negative after an overrun; `mins_left`, `plan`: C7.
+  Unlimited accounts have `mins_left: -1`.
 - After checkout, Dodo returns the user to `<SITE_URL>/account/?purchase=ok`;
   the dashboard refetches `/me` (the webhook may land a few seconds later).
 
-`Pack`: `{"id", "name", "minutes", "price_display"}`.
+`TopUp`: `{"id", "amount_cents", "status": "pending|paid|refunded|failed", "created_at"}`.
 
-`Purchase`: `{"id", "pack", "minutes", "price_display", "status": "pending|paid|refunded|failed", "created_at"}`.
-
-`UsageSession`: `{"session_id", "started_at", "ended_at", "minutes"}`.
+`UsageSession`: `{"session_id", "started_at", "ended_at", "minutes", "cost_cents"}`.
 
 `Device`:
 ```json

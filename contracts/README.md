@@ -13,7 +13,7 @@ uses it in the same release.
 | [C4-usage.md](C4-usage.md) | fox-realtime → fox-api | fox-realtime, fox-api |
 | [C5-notice.md](C5-notice.md) | fox-site, fox-api, fox-app, fox-realtime | all |
 | [C6-web-api.md](C6-web-api.md) | fox-site dashboard ↔ fox-api (browser session) | fox-site, fox-api |
-| [C7-credits.md](C7-credits.md) | pricing: prepaid credit packs, balance rules | all |
+| [C7-credits.md](C7-credits.md) | pricing: prepaid USD balance, top-ups from $5, per-minute usage | all |
 
 Hostnames use `<domain>` until the domain is chosen. Every service reads its
 own base URLs from configuration, never from code.
