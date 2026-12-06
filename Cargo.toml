@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/foxai-core", "crates/foxai-cli"]
+members = [
+    "crates/foxai-core",
+    "crates/foxai-cli",
+    "crates/foxai-capture",
+    "crates/foxai-realtime",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,8 +18,11 @@ anyhow = "1.0.105"
 assert_cmd = "2.2.2"
 clap = { version = "4.6.10", features = ["derive"] }
 dirs = "7.0.0"
+futures-util = "0.3.34"
+image = { version = "0.25.9", default-features = false, features = ["png"] }
 inquire = "0.9.5"
 keyring = "4.2.0"
+mouse_position = "0.1.4"
 open = "5.4.5"
 predicates = "3.1.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
@@ -27,9 +35,16 @@ tokio = { version = "1.54.1", features = [
     "fs",
     "io-util",
     "macros",
+    "process",
     "rt-multi-thread",
     "signal",
+    "sync",
     "time",
+] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
+    "connect",
+    "handshake",
+    "rustls-tls-native-roots",
 ] }
 toml = "1.2.3"
 toml_edit = "0.25.21"
@@ -37,3 +52,4 @@ tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 wiremock = "0.6.5"
+xcap = "0.9.11"

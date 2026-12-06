@@ -1,0 +1,184 @@
+//! Screen capture with the `xcap` crate.
+//!
+//! Captures the monitor under the mouse cursor (falling back to the primary
+//! monitor), downscales it so the longest side is at most
+//! [`ScreenshotOptions::max_longest_side`], and PNG-encodes the result.
+
+use std::io::Cursor;
+
+use image::{DynamicImage, ImageFormat, RgbaImage, imageops::FilterType};
+use mouse_position::mouse_position::Mouse;
+use thiserror::Error;
+use xcap::Monitor;
+
+/// Default longest side for a captured screenshot.
+pub const MAX_LONGEST_SIDE: u32 = 1920;
+
+/// Options for [`capture_screenshot`].
+#[derive(Debug, Clone, Copy)]
+pub struct ScreenshotOptions {
+    /// Longest side of the encoded PNG, in pixels. Aspect ratio is kept.
+    pub max_longest_side: u32,
+}
+
+impl Default for ScreenshotOptions {
+    fn default() -> Self {
+        Self {
+            max_longest_side: MAX_LONGEST_SIDE,
+        }
+    }
+}
+
+/// A PNG-encoded screenshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screenshot {
+    /// Encoded PNG bytes.
+    pub png: Vec<u8>,
+    /// Width of the encoded image.
+    pub width: u32,
+    /// Height of the encoded image.
+    pub height: u32,
+}
+
+/// Errors from screen capture.
+#[derive(Debug, Error)]
+pub enum CaptureError {
+    /// No monitor could be found.
+    #[error("no monitor is available to capture")]
+    NoMonitor,
+    /// Screen capture failed for a reason other than permissions.
+    #[error("could not capture the screen: {0}")]
+    Capture(String),
+    /// macOS denied Screen Recording permission.
+    #[error(
+        "screen recording permission was denied: {detail}. \
+         Grant Fox AI access in System Settings > Privacy & Security > Screen Recording, \
+         then restart."
+    )]
+    PermissionDenied {
+        /// Diagnostics from the capture backend.
+        detail: String,
+    },
+    /// The captured image could not be encoded as PNG.
+    #[error("could not encode the screenshot as PNG: {0}")]
+    Encode(String),
+}
+
+/// Capture the monitor under the mouse cursor, fall back to the primary
+/// monitor, downscale and PNG-encode it.
+pub fn capture_screenshot(options: ScreenshotOptions) -> Result<Screenshot, CaptureError> {
+    let monitor = select_monitor()?;
+    let image = monitor.capture_image().map_err(map_capture_error)?;
+    encode(image, options.max_longest_side)
+}
+
+/// The monitor under the mouse cursor, or the primary monitor.
+fn select_monitor() -> Result<Monitor, CaptureError> {
+    if let Mouse::Position { x, y } = Mouse::get_mouse_position()
+        && let Ok(monitor) = Monitor::from_point(x, y)
+    {
+        return Ok(monitor);
+    }
+    primary_monitor()
+}
+
+fn primary_monitor() -> Result<Monitor, CaptureError> {
+    let monitors = Monitor::all().map_err(|_| CaptureError::NoMonitor)?;
+    let mut fallback = None;
+    for monitor in monitors {
+        if monitor.is_primary().unwrap_or(false) {
+            return Ok(monitor);
+        }
+        if fallback.is_none() {
+            fallback = Some(monitor);
+        }
+    }
+    fallback.ok_or(CaptureError::NoMonitor)
+}
+
+/// Downscale so the longest side is at most `max_longest_side` and encode.
+fn encode(image: RgbaImage, max_longest_side: u32) -> Result<Screenshot, CaptureError> {
+    let max_longest_side = max_longest_side.max(1);
+    let (width, height) = (image.width(), image.height());
+    let dynamic = DynamicImage::ImageRgba8(image);
+    let dynamic = if width.max(height) > max_longest_side {
+        let scale = f64::from(max_longest_side) / f64::from(width.max(height));
+        let new_width = ((f64::from(width) * scale).round() as u32).max(1);
+        let new_height = ((f64::from(height) * scale).round() as u32).max(1);
+        dynamic.resize_exact(new_width, new_height, FilterType::Lanczos3)
+    } else {
+        dynamic
+    };
+
+    let width = dynamic.width();
+    let height = dynamic.height();
+    let mut png = Vec::new();
+    dynamic
+        .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+        .map_err(|err| CaptureError::Encode(err.to_string()))?;
+    Ok(Screenshot { png, width, height })
+}
+
+fn map_capture_error(error: xcap::XCapError) -> CaptureError {
+    let detail = error.to_string();
+    #[cfg(target_os = "macos")]
+    {
+        // With Screen Recording not granted, `CGWindowListCreateImage` returns
+        // null and xcap can only report a generic copy failure, so on macOS
+        // treat a failed capture as a permission problem.
+        let _ = &detail;
+        CaptureError::PermissionDenied { detail }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let lower = detail.to_ascii_lowercase();
+        if lower.contains("permission") || lower.contains("denied") || lower.contains("not granted")
+        {
+            CaptureError::PermissionDenied { detail }
+        } else {
+            CaptureError::Capture(detail)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use image::Rgba;
+
+    use super::*;
+
+    fn solid(width: u32, height: u32) -> RgbaImage {
+        RgbaImage::from_pixel(width, height, Rgba([10, 20, 30, 255]))
+    }
+
+    #[test]
+    fn large_images_are_downscaled_keeping_aspect() {
+        let shot = encode(solid(3840, 2160), 1920).expect("encode");
+        assert_eq!(shot.width, 1920);
+        assert_eq!(shot.height, 1080);
+        assert_eq!(&shot.png[..8], b"\x89PNG\r\n\x1a\n");
+        assert!(!shot.png.is_empty());
+    }
+
+    #[test]
+    fn portrait_images_limit_the_height() {
+        let shot = encode(solid(2160, 3840), 1920).expect("encode");
+        assert_eq!(shot.height, 1920);
+        assert_eq!(shot.width, 1080);
+    }
+
+    #[test]
+    fn small_images_are_kept_as_is() {
+        let shot = encode(solid(800, 600), 1920).expect("encode");
+        assert_eq!(shot.width, 800);
+        assert_eq!(shot.height, 600);
+    }
+
+    #[test]
+    fn zero_max_edge_still_produces_a_valid_image() {
+        let shot = encode(solid(100, 50), 0).expect("encode");
+        assert_eq!(shot.width, 1);
+        assert_eq!(shot.height, 1);
+        assert!(!shot.png.is_empty());
+    }
+}

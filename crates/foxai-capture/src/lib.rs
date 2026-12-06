@@ -1,0 +1,22 @@
+//! Audio and screen capture plus the workspace scanner for Fox AI.
+//!
+//! - [`audio`] runs the macOS `macos-audio-tap` sidecar and produces 32 ms
+//!   PCM frames for system audio and the microphone.
+//! - [`screenshot`] captures the monitor under the mouse and PNG-encodes it.
+//! - [`workspace`] implements the `workspace.sync` scanning rules from C3.
+
+pub mod audio;
+pub mod screenshot;
+pub mod workspace;
+
+pub use audio::{
+    AudioCapture, AudioError, AudioFrame, AudioOptions, CHANNEL_MIC, CHANNEL_SYSTEM,
+    PCM_FRAME_BYTES, ProcessSpawner, SAMPLES_PER_FRAME, SystemSpawner,
+};
+pub use screenshot::{
+    CaptureError, MAX_LONGEST_SIDE, Screenshot, ScreenshotOptions, capture_screenshot,
+};
+pub use workspace::{
+    MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, SKIP_DIRS, SOURCE_EXTENSIONS, SOURCE_NAMES,
+    ScanError, WorkspaceDelta, WorkspaceFile, WorkspaceScanner,
+};
