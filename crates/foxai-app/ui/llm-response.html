@@ -393,6 +393,27 @@
         .hidden { display: none !important; }
         .visible { display: block !important; }
 
+        /* Connection indicator (small dot in the header). */
+        #connection-indicator {
+            width: 8px; height: 8px; border-radius: 50%;
+            display: inline-block; margin-right: 8px;
+            background: #6b7280; /* unknown */
+            transition: background 0.2s ease;
+        }
+        #connection-indicator.conn-connected { background: #4caf50; }
+        #connection-indicator.conn-disconnected { background: #f28b82; }
+
+        /* Short banner for connection/fatal/capture messages. */
+        #overlay-banner {
+            position: absolute; top: 36px; left: 8px; right: 8px; z-index: 60;
+            background: rgba(15, 17, 21, 0.92);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            border-radius: 8px; padding: 8px 10px;
+            color: #e8eaed; font-size: 12px; line-height: 1.45;
+            -webkit-app-region: no-drag;
+        }
+        #overlay-banner a { color: #f97316; word-break: break-all; }
+
         /* Draggable header bar */
         .window-header {
             position: absolute;
@@ -494,9 +515,13 @@
         <div class="window-header">
             <div class="window-title">AI Response</div>
             <div class="window-controls">
+                <span id="connection-indicator" class="conn-disconnected" title="Disconnected"></span>
                 <button id="close-window-btn" class="window-btn window-btn-close" title="Close">×</button>
             </div>
         </div>
+
+        <!-- Connection / fatal / capture messages -->
+        <div id="overlay-banner" class="hidden"></div>
 
         <!-- Loading State -->
         <div id="loading" class="loading">

@@ -6,11 +6,12 @@
 //! abstracted behind [`WindowEmitter`] so the routing decisions are unit tested
 //! without a windowing system.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Value, json};
 
 use crate::frames::ServerFrame;
+use crate::mapping;
 
 /// A window (or all windows) an event can be delivered to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -42,6 +43,9 @@ pub struct FrameRouter {
     voice_active: bool,
     voice_answer_started: Option<String>,
     window_turn_views: HashMap<String, String>,
+    /// Insertion order of `window_turn_views`, oldest first, so eviction
+    /// removes the real oldest entry (a `HashMap` has no order).
+    turn_order: VecDeque<String>,
     last_stream_turn_id: Option<String>,
     dictation_seq: u64,
     dictation_pending_text: Option<String>,
@@ -59,6 +63,11 @@ impl FrameRouter {
     pub fn route(&mut self, frame: &ServerFrame, emitter: &dyn WindowEmitter) {
         match frame {
             ServerFrame::VoiceStatus(frame) => self.voice_status(frame, emitter),
+            ServerFrame::ScreenCapture(_) => {
+                // Automatic screenshots are captured and answered by the
+                // session, which has the capture backend; the window router has
+                // nothing to render for the request itself.
+            }
             ServerFrame::DictationStatus(frame) => self.dictation_status(frame, emitter),
             ServerFrame::TranscriptSegment(frame) => {
                 emitter.emit(
@@ -74,7 +83,7 @@ impl FrameRouter {
                     json!({ "turn_id": frame.turn_id, "text": frame.text }),
                 );
             }
-            ServerFrame::TranscriptTurnEnd(frame) => self.turn_end(frame),
+            ServerFrame::TranscriptTurnEnd(frame) => self.turn_end(frame, emitter),
             ServerFrame::ChatAnswerDelta(frame) => self.answer_delta(frame, emitter),
             ServerFrame::ChatAnswerDone(frame) => self.answer_done(frame, emitter),
             ServerFrame::ChatAnswerError(frame) => self.answer_error(frame, emitter),
@@ -196,26 +205,43 @@ impl FrameRouter {
         }
         if frame.state == "done" && !frame.text.is_empty() {
             // Show the candidate's own words before the chat.answer frames for
-            // the injected turn arrive.
+            // the injected turn arrive. The synthetic id is unique per
+            // dictation (timestamp + sequence); the real turn id replaces it on
+            // transcript.turn_end.
             self.dictation_pending_text = Some(frame.text.clone());
             self.dictation_seq = self.dictation_seq.max(1);
-            let turn_id = format!("dict-{}", self.dictation_seq);
+            let turn_id = mapping::request_id("dict", self.dictation_seq);
             emitter.emit(
                 WindowTarget::Overlay,
                 "transcript-partial",
-                json!({ "turn_id": turn_id, "text": frame.text }),
+                json!({
+                    "turn_id": turn_id,
+                    "text": mapping::format_dictation_transcript(&frame.text),
+                }),
             );
         }
     }
 
-    fn turn_end(&mut self, frame: &crate::frames::TranscriptTurnEnd) {
+    fn turn_end(&mut self, frame: &crate::frames::TranscriptTurnEnd, emitter: &dyn WindowEmitter) {
         if frame.merged && self.voice_answer_started.as_deref() == Some(frame.turn_id.as_str()) {
             self.voice_answer_started = None;
         }
         if let Some(pending) = self.dictation_pending_text.clone()
             && frame.text == pending
         {
+            // A dictation turn arrives right after dictation.status "done".
+            // Re-key the "You:" line onto the backend's real turn id so it
+            // stays attached to the answer that follows (legacy
+            // backend-bridge.js).
             self.dictation_pending_text = None;
+            emitter.emit(
+                WindowTarget::Overlay,
+                "transcript-partial",
+                json!({
+                    "turn_id": frame.turn_id,
+                    "text": mapping::format_dictation_transcript(&frame.text),
+                }),
+            );
         }
     }
 
@@ -280,16 +306,35 @@ impl FrameRouter {
         if frame.window != "primary" {
             return;
         }
+        if !self.window_turn_views.contains_key(&frame.turn_id) {
+            self.turn_order.push_back(frame.turn_id.clone());
+        }
         self.window_turn_views
             .insert(frame.turn_id.clone(), frame.view.clone());
-        if self.window_turn_views.len() > MAX_TURN_VIEWS
-            && let Some(oldest) = self.window_turn_views.keys().next().cloned()
-        {
-            self.window_turn_views.remove(&oldest);
-        }
+        self.evict_excess(&frame.turn_id);
         if frame.view == "project" {
             emitter.emit(WindowTarget::Overlay, "show-loading", json!({}));
             emitter.reveal(WindowTarget::Overlay);
+        }
+    }
+
+    /// Drop the oldest turn views over [`MAX_TURN_VIEWS`], never the turn that
+    /// is currently being shown.
+    fn evict_excess(&mut self, in_flight: &str) {
+        while self.window_turn_views.len() > MAX_TURN_VIEWS {
+            let Some(position) = self.turn_order.iter().position(|id| id != in_flight) else {
+                break;
+            };
+            if let Some(oldest) = self.turn_order.remove(position) {
+                self.window_turn_views.remove(&oldest);
+            }
+        }
+    }
+
+    fn remove_turn_view(&mut self, turn_id: &str) {
+        self.window_turn_views.remove(turn_id);
+        if let Some(position) = self.turn_order.iter().position(|id| id == turn_id) {
+            self.turn_order.remove(position);
         }
     }
 
@@ -331,7 +376,7 @@ impl FrameRouter {
         if frame.window != "primary" {
             return;
         }
-        self.window_turn_views.remove(&frame.turn_id);
+        self.remove_turn_view(&frame.turn_id);
         self.last_stream_turn_id = None;
         emitter.emit(
             WindowTarget::Overlay,
@@ -349,7 +394,7 @@ impl FrameRouter {
         if frame.window != "primary" {
             return;
         }
-        self.window_turn_views.remove(&frame.turn_id);
+        self.remove_turn_view(&frame.turn_id);
         if frame.code == "nothing_to_undo" || frame.code == "not_a_project" {
             return;
         }
@@ -666,5 +711,97 @@ mod tests {
             emitter.events_named("transcript-partial")[0].0,
             WindowTarget::Overlay
         );
+    }
+
+    #[test]
+    fn dictation_done_rekeys_onto_the_real_turn_id() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+        route(
+            json!({"type": "dictation.status", "state": "recording"}),
+            &mut router,
+            &emitter,
+        );
+        route(
+            json!({"type": "dictation.status", "state": "done", "text": "hello there"}),
+            &mut router,
+            &emitter,
+        );
+
+        let partials = emitter.events_named("transcript-partial");
+        assert_eq!(partials.len(), 1);
+        let synthetic = partials[0].2["turn_id"].as_str().unwrap().to_owned();
+        assert!(synthetic.starts_with("dict-"), "{synthetic}");
+        assert_eq!(partials[0].2["text"], "You: hello there");
+
+        // transcript.turn_end with the same text moves the line onto the real
+        // backend turn id.
+        route(
+            json!({"type": "transcript.turn_end", "turn_id": "turn-9", "text": "hello there",
+                   "reason": "silence", "ignored": false, "merged": false, "recited": false}),
+            &mut router,
+            &emitter,
+        );
+        let partials = emitter.events_named("transcript-partial");
+        assert_eq!(partials.len(), 2);
+        assert_eq!(partials[1].0, WindowTarget::Overlay);
+        assert_eq!(partials[1].2["turn_id"], "turn-9");
+        assert_eq!(partials[1].2["text"], "You: hello there");
+        assert_ne!(synthetic, "turn-9");
+    }
+
+    #[test]
+    fn dictation_synthetic_ids_are_unique() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+        for text in ["one", "two"] {
+            route(
+                json!({"type": "dictation.status", "state": "recording"}),
+                &mut router,
+                &emitter,
+            );
+            route(
+                json!({"type": "dictation.status", "state": "done", "text": text}),
+                &mut router,
+                &emitter,
+            );
+        }
+        let partials = emitter.events_named("transcript-partial");
+        assert_eq!(partials.len(), 2);
+        assert_ne!(partials[0].2["turn_id"], partials[1].2["turn_id"]);
+    }
+
+    #[test]
+    fn turn_views_evict_the_actual_oldest_and_keep_the_in_flight() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+        for index in 0..=MAX_TURN_VIEWS {
+            route(
+                json!({"type": "window.start", "window": "primary",
+                       "turn_id": format!("t{index}"), "view": "answer"}),
+                &mut router,
+                &emitter,
+            );
+        }
+        let newest = format!("t{MAX_TURN_VIEWS}");
+        assert_eq!(router.window_turn_views.len(), MAX_TURN_VIEWS);
+        assert!(
+            !router.window_turn_views.contains_key("t0"),
+            "the actual oldest turn is evicted"
+        );
+        assert!(router.window_turn_views.contains_key("t1"), "t1 is kept");
+        assert!(
+            router.window_turn_views.contains_key(&newest),
+            "the in-flight turn is never evicted"
+        );
+
+        // Completing a turn drops it from the insertion order too.
+        route(
+            json!({"type": "window.done", "window": "primary", "turn_id": "t5", "markdown": "x"}),
+            &mut router,
+            &emitter,
+        );
+        assert!(!router.window_turn_views.contains_key("t5"));
+        assert_eq!(router.turn_order.len(), router.window_turn_views.len());
     }
 }

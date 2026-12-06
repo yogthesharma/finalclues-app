@@ -201,6 +201,30 @@
           if (section && section.scrollIntoView) section.scrollIntoView({ behavior: "smooth" });
         }
       });
+
+      // Focused again (the user may have logged in from a terminal).
+      event.listen("refresh-account", function () {
+        loadAccount();
+      });
+
+      // Connection indicator status line.
+      event.listen("connection-status", function (e) {
+        const payload = (e && e.payload) || {};
+        const connected = payload.state === "connected";
+        setStatus("Connection: " + (connected ? "connected" : "disconnected"), connected);
+      });
+
+      // A fatal realtime reason: show the message and open the right section.
+      event.listen("fatal", function (e) {
+        const payload = (e && e.payload) || {};
+        if (payload.message) setStatus(payload.message, false);
+        if (payload.section === "notice") {
+          loadNotice();
+          const section = document.getElementById("notice-section");
+          if (section && section.scrollIntoView) section.scrollIntoView({ behavior: "smooth" });
+        }
+        if (payload.section === "login") loadAccount();
+      });
     }
   }
 

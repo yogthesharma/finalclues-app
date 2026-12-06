@@ -269,6 +269,100 @@ pub fn apply_click_through(app: &AppHandle, click_through: bool) {
     }
 }
 
+/// Scroll the answer overlay by `(dy, dx)` pixels (the `scroll_*` shortcuts).
+pub fn scroll_overlay(app: &AppHandle, dy: f64, dx: f64) {
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        let _ = window.emit("llm-scroll", json!({ "dy": dy, "dx": dx }));
+    }
+}
+
+/// Id of the menu-bar tray icon.
+pub const TRAY_ID: &str = "foxai-tray";
+/// Id of the tray's Start/Stop listening item.
+pub const TRAY_VOICE_ID: &str = "voice";
+
+/// Create the menu-bar tray icon (the app has no Dock icon).
+pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    if app.tray_by_id(TRAY_ID).is_some() {
+        return Ok(());
+    }
+    let menu = build_tray_menu(app, false)?;
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
+    tauri::tray::TrayIconBuilder::with_id(TRAY_ID)
+        .icon_templated(icon)
+        .tooltip("Fox AI")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| handle_tray_menu(app, event.id.as_ref()))
+        .build(app)?;
+    Ok(())
+}
+
+fn build_tray_menu(
+    app: &AppHandle,
+    listening: bool,
+) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{IsMenuItem, Menu, MenuItem};
+    let show = MenuItem::with_id(app, "show_hide", "Show/Hide overlay", true, None::<&str>)?;
+    let voice = MenuItem::with_id(
+        app,
+        TRAY_VOICE_ID,
+        if listening {
+            "Stop listening"
+        } else {
+            "Start listening"
+        },
+        true,
+        None::<&str>,
+    )?;
+    let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+    let account = MenuItem::with_id(app, "account", "Account page", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![&show, &voice, &settings, &account, &quit];
+    Menu::with_items(app, &items)
+}
+
+/// Update the tray's listening label after a voice toggle.
+pub fn set_tray_listening(app: &AppHandle, listening: bool) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    match build_tray_menu(app, listening) {
+        Ok(menu) => {
+            if let Err(error) = tray.set_menu(Some(menu)) {
+                tracing::warn!(error = %error, "could not update the tray menu");
+            }
+        }
+        Err(error) => tracing::warn!(error = %error, "could not rebuild the tray menu"),
+    }
+}
+
+fn handle_tray_menu(app: &AppHandle, id: &str) {
+    match id {
+        "show_hide" => toggle_overlay_and_diagram(app),
+        "voice" => {
+            if let Some(session) = app.try_state::<Arc<crate::session::Session>>() {
+                session.toggle_voice();
+            }
+        }
+        "settings" => show_settings(app),
+        "account" => open_account(app),
+        "quit" => app.exit(0),
+        _ => {}
+    }
+}
+
+fn open_account(app: &AppHandle) {
+    let base = match app.try_state::<Arc<crate::session::Session>>() {
+        Some(session) => session.config().account.api_base_url,
+        None => foxai_core::config::Config::default().account.api_base_url,
+    };
+    let url = crate::mapping::account_url(&base);
+    if let Err(error) = open::that(&url) {
+        tracing::warn!(error = %error, url, "could not open the account page");
+    }
+}
+
 /// The production emitter: delivers router events to the Tauri windows.
 pub struct TauriEmitter {
     app: AppHandle,

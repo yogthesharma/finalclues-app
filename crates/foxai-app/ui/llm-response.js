@@ -185,6 +185,21 @@
                     });
                 }
 
+                // Connection status (small header dot) and fatal/capture
+                // banners, from the Rust session.
+                if (typeof window.electronAPI.receive === 'function') {
+                    window.electronAPI.receive('connection-status', (_event, data) => {
+                        const indicator = document.getElementById('connection-indicator');
+                        if (!indicator) return;
+                        const connected = !!(data && data.state === 'connected');
+                        indicator.className = connected ? 'conn-connected' : 'conn-disconnected';
+                        indicator.title = connected ? 'Connected' : 'Disconnected';
+                    });
+                    window.electronAPI.receive('overlay-notice', (_event, data) => {
+                        showOverlayNotice(data);
+                    });
+                }
+
                 console.log('[LLM-RESPONSE] IPC listeners set up successfully');
             } else {
                 console.error('[LLM-RESPONSE] electronAPI not available!');
@@ -542,6 +557,28 @@
             });
         }
 
+        // Short banner for connection/fatal/capture messages. An empty message
+        // hides it again.
+        function showOverlayNotice(data) {
+            const banner = document.getElementById('overlay-banner');
+            if (!banner) return;
+            const message = data && data.message ? String(data.message) : '';
+            banner.innerHTML = '';
+            if (!message) {
+                banner.classList.add('hidden');
+                return;
+            }
+            banner.appendChild(document.createTextNode(message));
+            if (data && data.link) {
+                banner.appendChild(document.createElement('br'));
+                const link = document.createElement('a');
+                link.href = String(data.link);
+                link.textContent = String(data.link);
+                banner.appendChild(link);
+            }
+            banner.classList.remove('hidden');
+        }
+
         // Scrollable areas of the answer window (split layout panels or full view).
         function visibleScrollers() {
             return Array.from(document.querySelectorAll('.panel-content, .full-content-inner'))
@@ -562,7 +599,13 @@
                 }
                 const scrollers = visibleScrollers();
                 if (!target || !scrollers.includes(target)) target = scrollers[0] || null;
-                if (target) target.scrollBy({ top: Number(msg.dy) || 0, behavior: 'auto' });
+                if (target) {
+                    target.scrollBy({
+                        top: Number(msg.dy) || 0,
+                        left: Number(msg.dx) || 0,
+                        behavior: 'auto'
+                    });
+                }
             });
         }
 

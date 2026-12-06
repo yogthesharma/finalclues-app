@@ -25,26 +25,114 @@ pub const DEFAULT_REALTIME_URL: &str = "wss://rt.<domain>/ws";
 /// `foxai update`. Set `account.download_url` to the real download host.
 pub const DEFAULT_DOWNLOAD_URL: &str = "https://dl.example.com";
 
-/// The values in `[shortcuts]`: action, default accelerator, description.
+/// The values in `[shortcuts]`: full key path, default accelerator, description.
+///
+/// The action names are the same as the legacy Electron `main/shortcuts.js`
+/// table (ported to Tauri handling in `foxai-app`). The paths are stored in
+/// full so [`key_spec`] can resolve them without a per-action match.
 pub const SHORTCUTS: &[(&str, &str, &str)] = &[
-    ("screenshot", "CmdOrCtrl+Shift+S", "Take a screenshot"),
     (
-        "toggle_overlay",
+        "shortcuts.screenshot",
+        "CmdOrCtrl+Shift+S",
+        "Take a screenshot",
+    ),
+    (
+        "shortcuts.screenshot_continue",
+        "CmdOrCtrl+Shift+X",
+        "Take a screenshot and continue the current thread",
+    ),
+    (
+        "shortcuts.error_capture",
+        "CmdOrCtrl+Shift+E",
+        "Capture an error from the screen or clipboard",
+    ),
+    (
+        "shortcuts.cycle_language",
+        "CmdOrCtrl+Shift+L",
+        "Switch to the next programming language",
+    ),
+    (
+        "shortcuts.toggle_visibility",
+        "CmdOrCtrl+Shift+V",
+        "Show or hide the answer overlay",
+    ),
+    (
+        "shortcuts.toggle_overlay",
         "CmdOrCtrl+Shift+Space",
         "Show or hide the answer overlay",
     ),
     (
-        "error_capture",
-        "CmdOrCtrl+Shift+E",
-        "Capture an error from the screen",
+        "shortcuts.clear_session",
+        "CmdOrCtrl+Shift+\\",
+        "Clear the current session memory",
     ),
-    ("dictation", "Alt+M", "Start and stop dictation"),
     (
-        "click_through",
+        "shortcuts.settings",
+        "CmdOrCtrl+,",
+        "Open the settings window",
+    ),
+    (
+        "shortcuts.toggle_voice",
+        "Alt+R",
+        "Start or stop listening to the other side",
+    ),
+    ("shortcuts.dictation", "Alt+M", "Start and stop dictation"),
+    (
+        "shortcuts.project_next",
+        "Alt+.",
+        "Show the next project file",
+    ),
+    (
+        "shortcuts.project_prev",
+        "Alt+,",
+        "Show the previous project file",
+    ),
+    (
+        "shortcuts.project_parent",
+        "Alt+/",
+        "Show the parent of the current project file",
+    ),
+    (
+        "shortcuts.project_toggle_mode",
+        "Alt+F",
+        "Toggle between the project and single-file views",
+    ),
+    (
+        "shortcuts.undo",
+        "CmdOrCtrl+Shift+Z",
+        "Undo the last answer in the primary window",
+    ),
+    (
+        "shortcuts.scroll_up",
+        "CmdOrCtrl+Up",
+        "Scroll the answer overlay up",
+    ),
+    (
+        "shortcuts.scroll_down",
+        "CmdOrCtrl+Down",
+        "Scroll the answer overlay down",
+    ),
+    (
+        "shortcuts.scroll_left",
+        "CmdOrCtrl+Left",
+        "Scroll the answer overlay left",
+    ),
+    (
+        "shortcuts.scroll_right",
+        "CmdOrCtrl+Right",
+        "Scroll the answer overlay right",
+    ),
+    (
+        "shortcuts.click_through",
         "CmdOrCtrl+Shift+I",
         "Let mouse clicks pass through the answer overlay",
     ),
 ];
+
+/// The `[shortcuts]` action name (the path without its `shortcuts.` prefix).
+pub fn shortcut_action(path: &str) -> &str {
+    path.strip_prefix("shortcuts.").unwrap_or(path)
+}
 
 /// A configuration value type, used for `config get/set` type checking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,17 +252,10 @@ pub const KEYS: &[KeySpec] = &[
     },
 ];
 
-/// Keys for the four shortcut actions: `shortcuts.<action>`.
+/// Keys for every shortcut action: `shortcuts.<action>`.
 pub fn shortcut_specs() -> impl Iterator<Item = KeySpec> {
-    SHORTCUTS.iter().map(|(action, _, description)| KeySpec {
-        path: match *action {
-            "screenshot" => "shortcuts.screenshot",
-            "toggle_overlay" => "shortcuts.toggle_overlay",
-            "error_capture" => "shortcuts.error_capture",
-            "dictation" => "shortcuts.dictation",
-            "click_through" => "shortcuts.click_through",
-            _ => "shortcuts.unknown",
-        },
+    SHORTCUTS.iter().map(|(path, _, description)| KeySpec {
+        path,
         kind: ValueKind::String,
         description,
     })
@@ -183,7 +264,7 @@ pub fn shortcut_specs() -> impl Iterator<Item = KeySpec> {
 fn shortcut_defaults() -> BTreeMap<String, String> {
     SHORTCUTS
         .iter()
-        .map(|(action, accelerator, _)| ((*action).to_owned(), (*accelerator).to_owned()))
+        .map(|(path, accelerator, _)| (shortcut_action(path).to_owned(), (*accelerator).to_owned()))
         .collect()
 }
 
@@ -377,21 +458,15 @@ pub enum ConfigError {
 
 /// Return the schema entry for a key, including shortcut actions.
 pub fn key_spec(key: &str) -> Option<KeySpec> {
-    if let Some(action) = key.strip_prefix("shortcuts.") {
-        return SHORTCUTS.iter().find(|(name, _, _)| *name == action).map(
-            |(name, _, description)| KeySpec {
-                path: match *name {
-                    "screenshot" => "shortcuts.screenshot",
-                    "toggle_overlay" => "shortcuts.toggle_overlay",
-                    "error_capture" => "shortcuts.error_capture",
-                    "dictation" => "shortcuts.dictation",
-                    "click_through" => "shortcuts.click_through",
-                    _ => "shortcuts.unknown",
-                },
+    if key.starts_with("shortcuts.") {
+        return SHORTCUTS
+            .iter()
+            .find(|(path, _, _)| *path == key)
+            .map(|(path, _, description)| KeySpec {
+                path,
                 kind: ValueKind::String,
                 description,
-            },
-        );
+            });
     }
     KEYS.iter().copied().find(|spec| spec.path == key)
 }
@@ -619,9 +694,24 @@ profile_path = ""
 [shortcuts]
 # Accelerators use the same names as the desktop app: CmdOrCtrl, Shift, Alt.
 screenshot = "CmdOrCtrl+Shift+S"
-toggle_overlay = "CmdOrCtrl+Shift+Space"
+screenshot_continue = "CmdOrCtrl+Shift+X"
 error_capture = "CmdOrCtrl+Shift+E"
+cycle_language = "CmdOrCtrl+Shift+L"
+toggle_visibility = "CmdOrCtrl+Shift+V"
+toggle_overlay = "CmdOrCtrl+Shift+Space"
+clear_session = "CmdOrCtrl+Shift+\\"
+settings = "CmdOrCtrl+,"
+toggle_voice = "Alt+R"
 dictation = "Alt+M"
+project_next = "Alt+."
+project_prev = "Alt+,"
+project_parent = "Alt+/"
+project_toggle_mode = "Alt+F"
+undo = "CmdOrCtrl+Shift+Z"
+scroll_up = "CmdOrCtrl+Up"
+scroll_down = "CmdOrCtrl+Down"
+scroll_left = "CmdOrCtrl+Left"
+scroll_right = "CmdOrCtrl+Right"
 click_through = "CmdOrCtrl+Shift+I"
 
 [ui]
