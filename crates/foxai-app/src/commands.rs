@@ -4,7 +4,7 @@
 //! settings page edits exactly the same file as `foxai config`. Account status
 //! and the privacy notice use the `foxai_core` auth/API clients.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use foxai_core::api::ApiClient;
@@ -193,29 +193,58 @@ pub async fn notice_accept(version: i64) -> Result<i64, String> {
     Ok(response.version)
 }
 
-/// The diagram markdown the diagram window renders.
+/// Resolve the diagram markdown path.
+///
+/// Mirrors the legacy `get-diagram` handler: `DIAGRAM_FILE` (relative paths are
+/// resolved against `cwd`) or `<data>/diagram.md`.
+pub fn diagram_path(configured: Option<&str>, data_dir: &Path, cwd: &Path) -> PathBuf {
+    match configured.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let path = PathBuf::from(value);
+            if path.is_absolute() {
+                path
+            } else {
+                cwd.join(path)
+            }
+        }
+        None => data_dir.join("diagram.md"),
+    }
+}
+
+/// The diagram markdown the diagram window renders. The file is read fresh on
+/// every request so edits show up the next time the overlay is toggled.
 #[tauri::command]
 pub fn get_diagram() -> DiagramView {
-    let Some(path) = paths::data_dir().ok().map(|dir| dir.join("diagram.md")) else {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let data_dir = paths::data_dir().unwrap_or_else(|_| cwd.clone());
+    let configured = std::env::var("DIAGRAM_FILE").ok();
+    let path = diagram_path(configured.as_deref(), &data_dir, &cwd);
+    let display = path.display().to_string();
+
+    if !path.exists() {
+        let content = format!(
+            "# Diagram not found\n\nCreate this file and add a Mermaid fenced code block:\n\n`{display}`\n\nSet `DIAGRAM_FILE` to use a different path."
+        );
         return DiagramView {
             ok: false,
-            path: String::new(),
-            content: String::new(),
-            error: "No diagram directory is available.".to_owned(),
+            path: display,
+            content,
+            error: "Diagram file not found".to_owned(),
         };
-    };
+    }
+
     match std::fs::read_to_string(&path) {
         Ok(content) => DiagramView {
             ok: true,
-            path: path.display().to_string(),
+            path: display,
             content,
             error: String::new(),
         },
-        Err(_) => DiagramView {
+        Err(error) => DiagramView {
             ok: false,
-            path: path.display().to_string(),
-            content: String::new(),
-            error: "This diagram file is empty.".to_owned(),
+            path: display.clone(),
+            content: format!("# Could not read diagram\n\n`{display}`\n\n{error}"),
+            error: error.to_string(),
         },
     }
 }
@@ -231,4 +260,34 @@ pub fn close_window(window: tauri::WebviewWindow) {
 #[tauri::command]
 pub fn resize_llm_window_for_content(_content_metrics: Option<Value>) -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagram_path_defaults_to_data_dir() {
+        let path = diagram_path(None, Path::new("/data/foxai"), Path::new("/work"));
+        assert_eq!(path, PathBuf::from("/data/foxai/diagram.md"));
+    }
+
+    #[test]
+    fn diagram_path_honours_env_and_resolves_relative() {
+        let path = diagram_path(
+            Some("  ./diagrams/x.md  "),
+            Path::new("/data"),
+            Path::new("/work"),
+        );
+        assert_eq!(path, PathBuf::from("/work/./diagrams/x.md"));
+
+        let path = diagram_path(Some("/abs/d.md"), Path::new("/data"), Path::new("/work"));
+        assert_eq!(path, PathBuf::from("/abs/d.md"));
+    }
+
+    #[test]
+    fn blank_env_override_falls_back_to_default() {
+        let path = diagram_path(Some("   "), Path::new("/data"), Path::new("/work"));
+        assert_eq!(path, PathBuf::from("/data/diagram.md"));
+    }
 }

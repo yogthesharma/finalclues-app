@@ -61,6 +61,13 @@ pub fn run() {
             if argv.iter().any(|arg| arg == "--settings") {
                 windows::show_settings(app);
             } else {
+                // If the first instance was started with `--settings` (so the
+                // overlay/diagram were never created), create them now. This
+                // is a no-op when the windows already exist.
+                let config = load_config();
+                if let Err(error) = windows::create_all(app, &config, false) {
+                    tracing::warn!(error = %error, "could not create windows for the second launch");
+                }
                 windows::show_overlay(app);
             }
         }))

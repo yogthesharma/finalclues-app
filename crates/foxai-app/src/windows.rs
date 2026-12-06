@@ -9,7 +9,8 @@ use std::sync::Arc;
 use foxai_core::config::Config;
 use serde_json::{Value, json};
 use tauri::{
-    AppHandle, Emitter as _, Manager as _, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter as _, LogicalPosition, LogicalSize, Manager as _, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 use crate::layout;
@@ -55,6 +56,40 @@ fn context_bounds(app: &AppHandle) -> layout::Rect {
     layout::round_bounds(layout::compute_panel_layout(active_work_area(app)).context)
 }
 
+/// Whether the overlay should ignore mouse events.
+///
+/// Legacy `window.manager.js` created the overlay with
+/// `setIgnoreMouseEvents(true)` and never toggled it, so the overlay is
+/// click-through by default. `ui.click_through` is the user's override: the
+/// default config reproduces the legacy behaviour, and setting it to `false`
+/// makes the overlay interactive. The diagram panel never ignores mouse events
+/// (legacy called `setIgnoreMouseEvents(false)` on it).
+pub fn overlay_ignores_cursor_events(click_through: bool) -> bool {
+    click_through
+}
+
+/// Recompute the overlay and diagram bounds from the monitor under the cursor.
+///
+/// Legacy `showOnCurrentDesktop` re-applied the fixed panel layout on every
+/// show, so the panels follow the active display and recover if their previous
+/// monitor was disconnected. Called from every show path.
+pub fn reposition_panels(app: &AppHandle) {
+    let area = active_work_area(app);
+    if area.width <= 0.0 || area.height <= 0.0 {
+        // No monitor could be resolved: leave the windows where they are
+        // instead of moving them to a meaningless position.
+        return;
+    }
+    let bounds = layout::round_bounds(layout::compute_panel_layout(area).context);
+    for label in [OVERLAY, DIAGRAM] {
+        let Some(window) = app.get_webview_window(label) else {
+            continue;
+        };
+        let _ = window.set_size(LogicalSize::new(bounds.width, bounds.height));
+        let _ = window.set_position(LogicalPosition::new(bounds.x, bounds.y));
+    }
+}
+
 /// Create the windows. With `settings_only` (from `--settings`) only the
 /// settings window is created, and it is shown immediately.
 pub fn create_all(app: &AppHandle, config: &Config, settings_only: bool) -> tauri::Result<()> {
@@ -97,7 +132,7 @@ pub fn create_overlay(app: &AppHandle, config: &Config) -> tauri::Result<Webview
             }
         })
         .build()?;
-    window.set_ignore_cursor_events(config.ui.click_through)?;
+    window.set_ignore_cursor_events(overlay_ignores_cursor_events(config.ui.click_through))?;
     Ok(window)
 }
 
@@ -152,24 +187,38 @@ pub fn create_settings(app: &AppHandle, visible: bool) -> tauri::Result<WebviewW
     Ok(window)
 }
 
-/// Show the overlay without stealing focus.
+/// Show the overlay without stealing focus, recomputing its bounds first.
 pub fn show_overlay(app: &AppHandle) {
+    reposition_panels(app);
     if let Some(window) = app.get_webview_window(OVERLAY) {
         let _ = window.show();
     }
 }
 
-/// Show and focus the settings window.
+/// Show and focus the settings window, re-centring it near the top of the
+/// monitor under the cursor (legacy `showSettings` re-centred on every show).
 pub fn show_settings(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(SETTINGS) {
-        let _ = window.show();
-        let _ = window.set_focus();
+    let Some(window) = app.get_webview_window(SETTINGS) else {
+        return;
+    };
+    let area = active_work_area(app);
+    if area.width > 0.0 {
+        let (x, y) = layout::settings_position(area, 400.0);
+        let _ = window.set_position(LogicalPosition::new(x, y));
     }
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
 /// Show the diagram overlay without stealing focus.
+///
+/// Asks the renderer to re-read the markdown before the window becomes
+/// visible (legacy `showDiagram` sent `diagram-reload` first), and recomputes
+/// the bounds so the panel follows the active display.
 pub fn show_diagram(app: &AppHandle) {
+    reposition_panels(app);
     if let Some(window) = app.get_webview_window(DIAGRAM) {
+        let _ = window.emit("diagram-reload", json!({}));
         let _ = window.show();
     }
 }
@@ -216,7 +265,7 @@ pub fn apply_opacity(app: &AppHandle, opacity: f64) {
 /// Apply the click-through setting to the overlay (the diagram stays interactive).
 pub fn apply_click_through(app: &AppHandle, click_through: bool) {
     if let Some(window) = app.get_webview_window(OVERLAY) {
-        let _ = window.set_ignore_cursor_events(click_through);
+        let _ = window.set_ignore_cursor_events(overlay_ignores_cursor_events(click_through));
     }
 }
 
@@ -261,10 +310,11 @@ impl WindowEmitter for TauriEmitter {
     }
 
     fn reveal(&self, target: WindowTarget) {
-        if let Some(label) = Self::label(target)
-            && let Some(window) = self.app.get_webview_window(label)
-        {
-            let _ = window.show();
+        match target {
+            WindowTarget::Overlay => show_overlay(&self.app),
+            WindowTarget::Diagram => show_diagram(&self.app),
+            WindowTarget::Settings => show_settings(&self.app),
+            WindowTarget::All => {}
         }
     }
 }
@@ -279,5 +329,13 @@ mod tests {
         assert_eq!(TauriEmitter::label(WindowTarget::Diagram), Some(DIAGRAM));
         assert_eq!(TauriEmitter::label(WindowTarget::Settings), Some(SETTINGS));
         assert_eq!(TauriEmitter::label(WindowTarget::All), None);
+    }
+
+    #[test]
+    fn overlay_click_through_matches_config() {
+        // Legacy: the overlay ignored mouse events; the enabled config keeps
+        // that, and disabling it makes the overlay interactive.
+        assert!(overlay_ignores_cursor_events(true));
+        assert!(!overlay_ignores_cursor_events(false));
     }
 }

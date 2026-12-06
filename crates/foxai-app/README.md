@@ -35,8 +35,8 @@ Logs go to `<data>/logs/app.log` — the file `foxai logs` tails — via `tracin
 
 | Label | Page | Behaviour |
 |---|---|---|
-| `overlay` | `llm-response.html` | The answer panel. Transparent, undecorated, always on top, skipped from the taskbar, shown on all workspaces, hidden from screen capture (`content_protected`), not focusable, click-through according to `ui.click_through`. Renderers: marked + Mermaid + math, fit-to-window. |
-| `diagram` | `diagram.html` | The diagram panel (same stealth flags as the overlay, but it takes the mouse wheel). Sourced from `<data>/diagram.md`. Toggled with the overlay by `toggle_overlay`. |
+| `overlay` | `llm-response.html` | The answer panel. Transparent, undecorated, always on top, skipped from the taskbar, shown on all workspaces, hidden from screen capture (`content_protected`), not focusable, and click-through by default (like the legacy overlay). Set `ui.click_through = false` to interact with it. Renderers: marked + Mermaid + math, fit-to-window. |
+| `diagram` | `diagram.html` | The diagram panel (same stealth flags as the overlay, but it takes the mouse wheel). Sourced from `DIAGRAM_FILE` or `<data>/diagram.md`; re-read every time it is shown. Toggled with the overlay by `toggle_overlay`. |
 | `settings` | `settings.html` | Edits `config.toml` (the same file as `foxai config`), shows account status, and shows the privacy/usage notice with an Accept button. The only focusable window. |
 
 On macOS the app runs with the **Accessory** activation policy (no Dock icon).
@@ -54,12 +54,13 @@ Transparent windows use Tauri's `macOSPrivateApi`.
 - `src/layout.rs` — pure placement maths ported from the legacy
   `managers/panel-layout.js` (context/say panels, settings centring,
   content-fitted sizing).
-- `src/windows.rs` — creates the windows, applies stealth flags, and provides
-  the production `TauriEmitter`.
 - `src/shortcuts.rs` — `[shortcuts]` global shortcuts. `toggle_overlay` shows or
-  hides the overlay + diagram; `screenshot`, `error_capture` and `dictation`
-  emit internal events and are logged for now. `CmdOrCtrl+Shift+I` (fixed)
-  toggles click-through.
+  hides the overlay + diagram; `click_through` flips `ui.click_through`;
+  `screenshot`, `error_capture` and `dictation` emit internal events and are
+  logged for now.
+- `src/windows.rs` — creates the windows, applies stealth flags, recomputes the
+  panel bounds on every show (following the monitor under the cursor), and
+  provides the production `TauriEmitter`.
 - `src/commands.rs` — settings commands backed by `foxai_core::config`,
   `foxai_core::auth` and `foxai_core::api`.
 - `src/watcher.rs` — `notify` watcher: saving `config.toml` reloads and applies
@@ -77,8 +78,9 @@ The legacy renderer assets (`llm-response.*`, `diagram.*`, `dom-helpers.js`,
 ## Manual smoke checklist
 
 1. `cargo run -p foxai-app -- --replay crates/foxai-app/tests/fixtures/sample-session.jsonl`
-   - The overlay appears around 1 s in, docked to the left panel of the primary
-     display, and stays click-through when `ui.click_through = true`.
+   - The overlay appears around 1 s in, docked to the left panel of the monitor
+     under the cursor, and is click-through by default (`ui.click_through`) —
+     the legacy behaviour. Set `ui.click_through = false` to interact with it.
    - The streamed text updates, then the final answer renders with a
      **Mermaid flowchart** and a syntax-highlighted code block.
    - The panel is invisible in a screen recording / screenshot (content
@@ -95,9 +97,13 @@ The legacy renderer assets (`llm-response.*`, `diagram.*`, `dom-helpers.js`,
    `FOXAI_CONFIG_DIR`) and confirm `ui.opacity` and `ui.click_through` apply
    without a restart.
 4. Press the `[shortcuts]` accelerators: `toggle_overlay` hides/shows the
-   overlay + diagram; the others log `global shortcut pressed` in `app.log`.
+   overlay + diagram, `click_through` flips the overlay's click-through, and
+   `screenshot`/`error_capture`/`dictation` log `global shortcut pressed` in
+   `app.log`.
 5. Launch `foxai-app` a second time: it focuses the existing instance instead
-   of starting a new one; with `--settings` it opens the settings window.
+   of starting a new one (creating the overlay/diagram if the first instance
+   was started with `--settings`); with `--settings` it opens the settings
+   window.
 
 `tests/` run headless (no window is created); `tests/fixtures/sample-session.jsonl`
 is a short realistic session (transcript, an answer with markdown and code, and

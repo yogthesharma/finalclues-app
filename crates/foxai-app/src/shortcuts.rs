@@ -1,19 +1,15 @@
 //! Global shortcuts from the `[shortcuts]` configuration section.
 //!
 //! `toggle_overlay` shows and hides the overlay and diagram windows;
-//! `screenshot`, `error_capture` and `dictation` emit internal app events (the
-//! capture/dictation job wires those up later) and are logged for now. A fixed
-//! `CmdOrCtrl+Shift+I` shortcut toggles click-through independently of the
-//! config file.
+//! `click_through` flips `ui.click_through`; `screenshot`, `error_capture` and
+//! `dictation` emit internal app events (the capture/dictation job wires those
+//! up later) and are logged for now.
 
 use foxai_core::config::{Config, ConfigFile};
 use foxai_core::paths;
 use serde_json::json;
 use tauri::{AppHandle, Emitter as _};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-
-/// Fixed accelerator that toggles click-through.
-pub const CLICK_THROUGH_SHORTCUT: &str = "CmdOrCtrl+Shift+I";
 
 /// A shortcut action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +33,7 @@ pub fn action_for(name: &str) -> Option<Action> {
         "screenshot" => Some(Action::Screenshot),
         "error_capture" => Some(Action::ErrorCapture),
         "dictation" => Some(Action::Dictation),
+        "click_through" => Some(Action::ToggleClickThrough),
         _ => None,
     }
 }
@@ -51,6 +48,7 @@ pub fn register(app: &AppHandle, config: &Config) {
         ("screenshot", Action::Screenshot),
         ("error_capture", Action::ErrorCapture),
         ("dictation", Action::Dictation),
+        ("click_through", Action::ToggleClickThrough),
     ] {
         let Some(accelerator) = config.shortcuts.get(name) else {
             continue;
@@ -68,14 +66,6 @@ pub fn register(app: &AppHandle, config: &Config) {
         } else {
             tracing::debug!(accelerator, action = name, "shortcut registered");
         }
-    }
-
-    if let Err(error) = register_one(app, CLICK_THROUGH_SHORTCUT, Action::ToggleClickThrough) {
-        tracing::warn!(
-            accelerator = CLICK_THROUGH_SHORTCUT,
-            error,
-            "could not register shortcut"
-        );
     }
 }
 
@@ -149,6 +139,10 @@ mod tests {
         assert_eq!(action_for("screenshot"), Some(Action::Screenshot));
         assert_eq!(action_for("error_capture"), Some(Action::ErrorCapture));
         assert_eq!(action_for("dictation"), Some(Action::Dictation));
+        assert_eq!(
+            action_for("click_through"),
+            Some(Action::ToggleClickThrough)
+        );
         assert_eq!(action_for("unknown"), None);
     }
 }
