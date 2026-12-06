@@ -9,7 +9,9 @@
 
 pub mod api;
 pub mod auth;
+pub mod balance;
 pub mod config;
+pub mod device_flow;
 pub mod paths;
 pub mod platform;
 pub mod token_store;
@@ -18,6 +20,7 @@ pub mod update;
 pub use api::ApiClient;
 pub use auth::{AuthError, AuthManager, PollTiming};
 pub use config::{Config, ConfigError, ConfigFile};
+pub use device_flow::{CancelToken, DeviceFlowProgress};
 pub use token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
 pub use update::{HttpClient, InstallPaths, LatestManifest, ReqwestHttp, UpdateError};
 

@@ -8,6 +8,7 @@ use std::process::Command as ProcessCommand;
 use anyhow::{Context, Result, bail};
 use foxai_core::api::{DeviceCodeRequest, MeResponse, NoticeResponse};
 use foxai_core::auth::{AuthError, PollTiming};
+use foxai_core::balance::balance_line;
 use foxai_core::config::{ConfigFile, account_url};
 use foxai_core::paths;
 use foxai_core::platform;
@@ -191,26 +192,6 @@ async fn accept_notice_or_login(app: &mut App, version: i64) -> Result<i64> {
     }
 }
 
-fn device_name() -> String {
-    for variable in ["COMPUTERNAME", "HOSTNAME"] {
-        if let Ok(value) = env::var(variable) {
-            let value = value.trim();
-            if !value.is_empty() {
-                return value.to_owned();
-            }
-        }
-    }
-
-    if let Ok(output) = ProcessCommand::new("hostname").output() {
-        let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        if !value.is_empty() {
-            return value;
-        }
-    }
-
-    format!("Fox AI on {}", platform::platform())
-}
-
 async fn login(no_browser: bool) -> Result<()> {
     let mut app = App::load()?;
     perform_login(&mut app, no_browser, true).await
@@ -219,7 +200,7 @@ async fn login(no_browser: bool) -> Result<()> {
 async fn perform_login(app: &mut App, no_browser: bool, check_notice: bool) -> Result<()> {
     let request = DeviceCodeRequest {
         client: platform::client_string(),
-        device_name: device_name(),
+        device_name: platform::device_name(),
         platform: platform::platform().to_owned(),
     };
 
@@ -269,7 +250,7 @@ async fn perform_login(app: &mut App, no_browser: bool, check_notice: bool) -> R
     match app.auth.me().await {
         Ok(me) => println!(
             "{}",
-            credits_line(me.balance_cents, me.mins_left, site_url.as_deref())
+            balance_line(me.balance_cents, me.mins_left, site_url.as_deref())
         ),
         Err(err) => tracing::debug!(error = %err, "could not load the credit balance"),
     }
@@ -354,7 +335,7 @@ fn print_me(me: &MeResponse, site_url: &str) {
     println!("email:   {}", me.email);
     println!(
         "{}",
-        credits_line(
+        balance_line(
             me.balance_cents,
             me.mins_left,
             account_url(site_url).as_deref()
@@ -382,35 +363,6 @@ fn print_me(me: &MeResponse, site_url: &str) {
             }
         }
     }
-}
-
-/// The balance line shown by `foxai status`, `foxai whoami` and after login.
-///
-/// `mins_left` is `-1` for unlimited and `0` when the balance buys no minutes.
-fn credits_line(balance_cents: i64, mins_left: i64, account_url: Option<&str>) -> String {
-    if mins_left < 0 {
-        "Balance: unlimited".to_owned()
-    } else if mins_left == 0 {
-        let balance = format_dollars(balance_cents);
-        match account_url {
-            Some(url) => format!("Balance: {balance} — top up from $5: {url}"),
-            None => format!("Balance: {balance} — top up from $5 — run `foxai buy`."),
-        }
-    } else {
-        format!(
-            "Balance: {} (≈ {mins_left} min)",
-            format_dollars(balance_cents)
-        )
-    }
-}
-
-/// Format integer US cents as dollars with two decimals. Zero and negative
-/// balances print as `$0.00`.
-fn format_dollars(cents: i64) -> String {
-    if cents <= 0 {
-        return "$0.00".to_owned();
-    }
-    format!("${}.{:02}", cents / 100, cents % 100)
 }
 
 async fn logout() -> Result<()> {
@@ -463,7 +415,7 @@ async fn status() -> Result<()> {
         match app.auth.me().await {
             Ok(me) => println!(
                 "{}",
-                credits_line(
+                balance_line(
                     me.balance_cents,
                     me.mins_left,
                     account_url(&config.account.site_url).as_deref()
@@ -557,35 +509,4 @@ fn default_editor(path: &Path) -> Result<std::process::ExitStatus> {
     ));
 
     status.context("could not open the configuration file in an editor")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{credits_line, format_dollars};
-
-    #[test]
-    fn credits_line_covers_balance_unlimited_and_empty() {
-        assert_eq!(
-            credits_line(420, 52, Some("https://fox.example/account/")),
-            "Balance: $4.20 (≈ 52 min)"
-        );
-        assert_eq!(credits_line(0, -1, None), "Balance: unlimited");
-        assert_eq!(
-            credits_line(0, 0, Some("https://fox.example/account/")),
-            "Balance: $0.00 — top up from $5: https://fox.example/account/"
-        );
-        assert!(credits_line(0, 0, None).starts_with("Balance: $0.00 — top up from $5"));
-        assert!(credits_line(0, 0, None).contains("`foxai buy`"));
-        // A negative balance prints as $0.00, not "-$0.05".
-        assert!(credits_line(-5, 0, None).contains("Balance: $0.00"));
-    }
-
-    #[test]
-    fn format_dollars_rounds_down_to_cents() {
-        assert_eq!(format_dollars(420), "$4.20");
-        assert_eq!(format_dollars(500), "$5.00");
-        assert_eq!(format_dollars(5), "$0.05");
-        assert_eq!(format_dollars(0), "$0.00");
-        assert_eq!(format_dollars(-37), "$0.00");
-    }
 }

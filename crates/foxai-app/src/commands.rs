@@ -5,15 +5,22 @@
 //! and the privacy notice use the `foxai_core` auth/API clients.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use foxai_core::api::ApiClient;
-use foxai_core::auth::AuthManager;
+use foxai_core::api::{ApiClient, DeviceCodeRequest, DeviceTokenResponse};
+use foxai_core::auth::{AuthError, AuthManager, PollTiming};
+use foxai_core::balance::balance_summary;
 use foxai_core::config::{Config, ConfigFile, ValueKind, key_spec, valid_keys};
+use foxai_core::device_flow::{CancelToken, DeviceFlowProgress};
 use foxai_core::paths;
+use foxai_core::platform;
 use foxai_core::token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
 use serde::Serialize;
 use serde_json::Value;
+use tauri::{Emitter as _, Manager as _};
+
+use crate::session::Session;
+use crate::windows;
 
 /// One editable configuration key with its current value and schema.
 #[derive(Debug, Clone, Serialize)]
@@ -45,6 +52,9 @@ pub struct AccountStatus {
     pub minutes: i64,
     /// True when the plan has unlimited minutes.
     pub unlimited: bool,
+    /// Balance line formatted by [`foxai_core::balance`] so the app and the CLI
+    /// show the same wording (C7); empty while signed out.
+    pub balance: String,
     /// Website account page for adding credits; empty when `account.site_url`
     /// is not configured.
     pub buy_url: String,
@@ -112,6 +122,60 @@ fn build_auth(config: &Config) -> AuthManager {
     AuthManager::new(api, store)
 }
 
+/// The one in-flight device login started from the settings window.
+///
+/// Managed by Tauri next to [`Session`]; a new Sign in cancels any previous
+/// flow, and the Cancel button cancels the current one.
+#[derive(Default)]
+pub struct SignInState {
+    cancel: Mutex<Option<Arc<CancelToken>>>,
+}
+
+impl SignInState {
+    /// Begin a new login, cancelling the previous one if it is still running.
+    fn begin(&self) -> Arc<CancelToken> {
+        let token = Arc::new(CancelToken::new());
+        let mut current = self.cancel.lock().expect("sign-in mutex is not poisoned");
+        if let Some(previous) = current.replace(Arc::clone(&token)) {
+            previous.cancel();
+        }
+        token
+    }
+
+    /// Stop the in-flight login, if any.
+    fn cancel(&self) {
+        if let Some(token) = self
+            .cancel
+            .lock()
+            .expect("sign-in mutex is not poisoned")
+            .take()
+        {
+            token.cancel();
+        }
+    }
+}
+
+fn emit_settings(app: &tauri::AppHandle, event: &str, payload: Value) {
+    if let Err(error) = app.emit_to(
+        tauri::EventTarget::webview_window(windows::SETTINGS),
+        event,
+        payload,
+    ) {
+        tracing::debug!(error = %error, event, "could not emit a settings event");
+    }
+}
+
+/// Save the account fields exactly as `foxai login` does.
+fn store_account(response: &DeviceTokenResponse) -> Result<(), String> {
+    let path = config_path()?;
+    let mut file = ConfigFile::load(&path).map_err(|error| error.to_string())?;
+    file.set_string("account.device_id", &response.device_id)
+        .map_err(|error| error.to_string())?;
+    file.set_string("account.email", &response.user.email)
+        .map_err(|error| error.to_string())?;
+    file.save().map_err(|error| error.to_string())
+}
+
 /// Every configurable key, with its current value, for `foxai config list`.
 #[tauri::command]
 pub fn config_list() -> Result<Vec<ConfigEntry>, String> {
@@ -142,24 +206,38 @@ pub fn config_set(key: String, value: String) -> Result<String, String> {
     file.get(&key).map_err(|error| error.to_string())
 }
 
-/// Logged-in account status, or a logged-out status when there is no session.
+/// A signed-out account status, keeping the cached email only as information
+/// (the Account section never shows it while signed out).
+fn signed_out_status(config: &Config) -> AccountStatus {
+    AccountStatus {
+        logged_in: false,
+        email: config.account.email.clone(),
+        plan: String::new(),
+        balance_cents: 0,
+        minutes: 0,
+        unlimited: false,
+        balance: String::new(),
+        buy_url: foxai_core::config::account_url(&config.account.site_url).unwrap_or_default(),
+    }
+}
+
+/// Logged-in account status, or a signed-out status when there is no session.
 #[tauri::command]
 pub async fn account_status() -> Result<AccountStatus, String> {
     let (_, config) = load_config()?;
     let auth = build_auth(&config);
-    let buy_url = foxai_core::config::account_url(&config.account.site_url).unwrap_or_default();
     if !auth.is_logged_in() {
-        return Ok(AccountStatus {
-            logged_in: false,
-            email: config.account.email.clone(),
-            plan: String::new(),
-            balance_cents: 0,
-            minutes: 0,
-            unlimited: false,
-            buy_url,
-        });
+        return Ok(signed_out_status(&config));
     }
-    let me = auth.me().await.map_err(|error| error.to_string())?;
+    let me = match auth.me().await {
+        Ok(me) => me,
+        // A stale refresh token was deleted by the auth manager (C1): show the
+        // signed-out state instead of an error.
+        Err(AuthError::NotLoggedIn | AuthError::SessionExpired) => {
+            return Ok(signed_out_status(&config));
+        }
+        Err(error) => return Err(error.to_string()),
+    };
     Ok(AccountStatus {
         logged_in: true,
         email: me.email,
@@ -167,7 +245,8 @@ pub async fn account_status() -> Result<AccountStatus, String> {
         balance_cents: me.balance_cents,
         minutes: me.mins_left,
         unlimited: me.mins_left < 0,
-        buy_url,
+        balance: balance_summary(me.balance_cents, me.mins_left),
+        buy_url: foxai_core::config::account_url(&config.account.site_url).unwrap_or_default(),
     })
 }
 
@@ -210,6 +289,176 @@ pub async fn notice_accept(version: i64) -> Result<i64, String> {
         .map_err(|error| error.to_string())?;
     file.save().map_err(|error| error.to_string())?;
     Ok(response.version)
+}
+
+/// Start the C2 device login from the settings window: open the browser at
+/// `verification_uri_complete`, show the user code, then poll in a background
+/// task and emit progress/result events to the window.
+#[tauri::command]
+pub async fn account_sign_in(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<SignInState>>,
+) -> Result<(), String> {
+    let (_, config) = load_config()?;
+    let auth = Arc::new(build_auth(&config));
+    let request = DeviceCodeRequest {
+        client: platform::client_string(),
+        device_name: platform::device_name(),
+        platform: platform::platform().to_owned(),
+    };
+    // Register the cancel token first so Cancel pressed while the code request
+    // is in flight still stops the flow.
+    let cancel = state.begin();
+    let code = auth
+        .start_device_login(&request)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    if cancel.is_cancelled() {
+        emit_settings(
+            &app,
+            "signin-result",
+            serde_json::json!({
+                "ok": false,
+                "cancelled": true,
+                "error": AuthError::Cancelled.to_string(),
+            }),
+        );
+        return Ok(());
+    }
+
+    emit_settings(
+        &app,
+        "signin-code",
+        serde_json::json!({
+            "userCode": code.user_code,
+            "verificationUri": code.verification_uri,
+            "verificationUriComplete": code.verification_uri_complete,
+        }),
+    );
+
+    if let Err(error) = open::that_detached(&code.verification_uri_complete) {
+        tracing::warn!(error = %error, "could not open the sign-in page in the browser");
+    }
+
+    let result_app = app.clone();
+    let progress_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = auth
+            .wait_for_device_login_cancellable(
+                &code,
+                PollTiming::default(),
+                &cancel,
+                move |progress| {
+                    let state = match progress {
+                        DeviceFlowProgress::Pending => "waiting",
+                        DeviceFlowProgress::SlowDown => "slow_down",
+                    };
+                    emit_settings(
+                        &progress_app,
+                        "signin-status",
+                        serde_json::json!({ "state": state }),
+                    );
+                },
+            )
+            .await;
+
+        match result {
+            Ok(response) => {
+                if let Err(error) = store_account(&response) {
+                    tracing::warn!(error = %error, "could not store the signed-in account");
+                }
+                // Keep the live session's in-memory configuration in step so it
+                // connects without waiting for a restart.
+                if let Some(session) = result_app.try_state::<Arc<Session>>()
+                    && let Ok((_, config)) = load_config()
+                {
+                    session.on_config_changed(config);
+                }
+                emit_settings(
+                    &result_app,
+                    "signin-result",
+                    serde_json::json!({ "ok": true, "email": response.user.email }),
+                );
+            }
+            Err(AuthError::Cancelled) => emit_settings(
+                &result_app,
+                "signin-result",
+                serde_json::json!({
+                    "ok": false,
+                    "cancelled": true,
+                    "error": AuthError::Cancelled.to_string(),
+                }),
+            ),
+            Err(error) => emit_settings(
+                &result_app,
+                "signin-result",
+                serde_json::json!({ "ok": false, "error": error.to_string() }),
+            ),
+        }
+    });
+
+    Ok(())
+}
+
+/// Stop the device login that is polling in the background (the Cancel
+/// button). The polling task then emits a cancelled `signin-result`.
+#[tauri::command]
+pub fn account_sign_in_cancel(state: tauri::State<'_, Arc<SignInState>>) {
+    state.cancel();
+}
+
+/// Open the server-issued sign-in page again, in case the automatic browser
+/// launch failed. Only web URLs are accepted.
+#[tauri::command]
+pub fn open_sign_in_page(url: String) -> Result<(), String> {
+    let url = url.trim();
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("refusing to open a non-web URL".to_owned());
+    }
+    open::that_detached(url).map_err(|error| error.to_string())
+}
+
+/// Show the settings window on the Account section (the overlay's Sign in
+/// button, C8 §6).
+#[tauri::command]
+pub fn open_settings_account(app: tauri::AppHandle) {
+    windows::show_settings(&app);
+    emit_settings(
+        &app,
+        "reveal-section",
+        serde_json::json!({ "section": "account" }),
+    );
+}
+
+/// Sign out exactly like `foxai logout`: revoke this device, delete the stored
+/// refresh token, clear the cached account fields and show the signed-out
+/// state.
+#[tauri::command]
+pub async fn account_sign_out(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<SignInState>>,
+) -> Result<(), String> {
+    // A pending approval must not sign the account back in after the logout.
+    state.cancel();
+    let (mut file, config) = load_config()?;
+    let session = app.try_state::<Arc<Session>>();
+    let auth = match &session {
+        Some(session) => Arc::clone(session.auth()),
+        None => Arc::new(build_auth(&config)),
+    };
+    auth.logout(Some(config.account.device_id.as_str()))
+        .await
+        .map_err(|error| error.to_string())?;
+    file.set_string("account.device_id", "")
+        .map_err(|error| error.to_string())?;
+    file.set_string("account.email", "")
+        .map_err(|error| error.to_string())?;
+    file.save().map_err(|error| error.to_string())?;
+    if let Some(session) = session {
+        session.on_signed_out();
+    }
+    Ok(())
 }
 
 /// Resolve the diagram markdown path.

@@ -341,16 +341,28 @@ pub fn account_url(site_url: &str) -> Option<String> {
     foxai_core::config::account_url(site_url)
 }
 
-/// The instruction shown when no login is stored.
-pub const LOGIN_INSTRUCTION: &str = "Run `foxai login` in your terminal";
+/// The instruction shown when the app needs a sign-in mid-session.
+pub const LOGIN_INSTRUCTION: &str = "Sign in to continue";
+
+/// The line shown when no account is stored (C8 §6).
+pub const SIGNED_OUT_MESSAGE: &str = "Sign in to start";
+
+/// The overlay banner for the signed-out state: the message plus a button that
+/// opens the settings window on the Account section.
+pub fn signed_out_notice() -> Value {
+    json!({
+        "message": SIGNED_OUT_MESSAGE,
+        "button": { "label": "Sign in", "action": "open-settings-account" },
+    })
+}
 
 /// A section of the settings window a fatal frame should reveal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
     /// The privacy & usage notice section (C5).
     Notice,
-    /// The account/login section.
-    Login,
+    /// The account section (C8 §6).
+    Account,
 }
 
 /// What the app does for a fatal realtime reason.
@@ -373,6 +385,9 @@ pub enum FatalAction {
         /// True when the client will not reconnect (`Replaced`).
         stop: bool,
     },
+    /// The device was signed out elsewhere (C8 §4): clear the stored tokens,
+    /// stop the session and show the signed-out state.
+    SignedOut,
 }
 
 /// Map a [`FatalReason`] to the UI action the app takes.
@@ -383,9 +398,10 @@ pub fn fatal_action(reason: &FatalReason, site_url: &str) -> FatalAction {
             message: message.clone(),
         },
         FatalReason::NeedsLogin => FatalAction::OpenSettings {
-            section: SettingsSection::Login,
+            section: SettingsSection::Account,
             message: LOGIN_INSTRUCTION.to_owned(),
         },
+        FatalReason::Revoked => FatalAction::SignedOut,
         FatalReason::Plan { message } => FatalAction::Overlay {
             message: format!("You have no credits left. {message}"),
             link: account_url(site_url),
@@ -740,10 +756,22 @@ mod tests {
         assert_eq!(
             fatal_action(&FatalReason::NeedsLogin, site),
             FatalAction::OpenSettings {
-                section: SettingsSection::Login,
+                section: SettingsSection::Account,
                 message: LOGIN_INSTRUCTION.to_owned(),
             }
         );
+
+        // C8 §6: a revoked 4401 clears the tokens and shows the signed-out
+        // state instead of reconnecting.
+        assert_eq!(
+            fatal_action(&FatalReason::Revoked, site),
+            FatalAction::SignedOut
+        );
+
+        let notice = signed_out_notice();
+        assert_eq!(notice["message"], SIGNED_OUT_MESSAGE);
+        assert_eq!(notice["button"]["label"], "Sign in");
+        assert_eq!(notice["button"]["action"], "open-settings-account");
 
         assert_eq!(
             fatal_action(

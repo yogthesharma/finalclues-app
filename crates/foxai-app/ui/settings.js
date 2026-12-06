@@ -22,65 +22,150 @@
     el.className = ok === true ? "flash-ok" : ok === false ? "flash-err" : "";
   }
 
-  // ── Account ──
-  // Integer US cents as dollars with two decimals; zero and negative print as
-  // $0.00 (the balance may go below zero after the last session's overrun).
-  function formatDollars(cents) {
-    if (!cents || cents <= 0) return "$0.00";
-    const rest = String(cents % 100).padStart(2, "0");
-    return "$" + Math.floor(cents / 100) + "." + rest;
+  // ── Account (C8 §6) ──
+  // Signing in runs the C2 device flow in Rust; this page only shows the user
+  // code and the progress events. The balance wording comes from
+  // `foxai_core::balance` (via account_status), so the app and `foxai status`
+  // agree.
+  let signInCode = null;
+  let signingIn = false;
+
+  function accountEl() {
+    return document.getElementById("account");
   }
 
-  function creditsText(status) {
-    if (status.unlimited) return "unlimited";
-    const balance = formatDollars(status.balanceCents);
-    if (status.minutes === 0) return balance + " — top up from $5";
-    return balance + " (≈ " + status.minutes + " min)";
+  function button(label, className, onClick) {
+    const el = document.createElement("button");
+    el.className = className;
+    el.textContent = label;
+    el.addEventListener("click", onClick);
+    return el;
   }
 
-  function renderAccount(status) {
-    const el = document.getElementById("account");
+  function appendRow(parent, label, value) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const l = document.createElement("label");
+    l.textContent = label;
+    const v = document.createElement("span");
+    v.className = "value";
+    v.textContent = value;
+    row.appendChild(l);
+    row.appendChild(v);
+    parent.appendChild(row);
+  }
+
+  function renderSignedOut() {
+    const el = accountEl();
     if (!el) return;
     el.innerHTML = "";
-    if (!status || !status.loggedIn) {
-      const note = document.createElement("div");
-      note.textContent = status && status.email
-        ? "Not signed in (" + status.email + "). Run `foxai login` in a terminal."
-        : "Not signed in. Run `foxai login` in a terminal.";
-      el.appendChild(note);
-      return;
-    }
-    const rows = [
-      ["Email", status.email],
-      ["Balance", creditsText(status)],
-    ];
-    for (const [label, value] of rows) {
-      const row = document.createElement("div");
-      row.className = "row";
-      const l = document.createElement("label");
-      l.textContent = label;
-      const v = document.createElement("span");
-      v.className = "value";
-      v.textContent = value;
-      row.appendChild(l);
-      row.appendChild(v);
-      el.appendChild(row);
-    }
+    const note = document.createElement("div");
+    note.className = "muted";
+    note.textContent = "You are not signed in.";
+    el.appendChild(note);
 
-    const buy = document.createElement("button");
-    buy.className = "buy";
-    buy.textContent = "Add credits";
-    if (status.buyUrl) {
-      buy.addEventListener("click", function () {
-        invoke("open_buy_page").catch(function (err) {
-          setStatus("Could not open the account page: " + err, false);
+    const actions = document.createElement("div");
+    actions.className = "account-actions";
+    actions.appendChild(button("Sign in", "signin", startSignIn));
+    el.appendChild(actions);
+  }
+
+  function renderSigningIn(code) {
+    const el = accountEl();
+    if (!el) return;
+    el.innerHTML = "";
+    const note = document.createElement("div");
+    note.className = "muted";
+    note.textContent = "Waiting for approval… Enter this code on the Fox AI website:";
+    el.appendChild(note);
+
+    const userCode = document.createElement("div");
+    userCode.className = "user-code";
+    userCode.textContent = code && code.userCode ? code.userCode : "";
+    el.appendChild(userCode);
+
+    const actions = document.createElement("div");
+    actions.className = "account-actions";
+    if (code && code.verificationUriComplete) {
+      actions.appendChild(button("Open the sign-in page", "signin", function () {
+        invoke("open_sign_in_page", { url: code.verificationUriComplete }).catch(function (err) {
+          setStatus("Could not open the sign-in page: " + err, false);
         });
+      }));
+    }
+    actions.appendChild(button("Cancel", "cancel", cancelSignIn));
+    el.appendChild(actions);
+  }
+
+  function renderSignedIn(status) {
+    const el = accountEl();
+    if (!el) return;
+    el.innerHTML = "";
+    appendRow(el, "Email", status.email);
+    appendRow(el, "Balance", status.balance || "");
+
+    const actions = document.createElement("div");
+    actions.className = "account-actions";
+
+    const buy = button("Add credits", "buy", function () {
+      invoke("open_buy_page").catch(function (err) {
+        setStatus("Could not open the account page: " + err, false);
       });
-    } else {
+    });
+    if (!status.buyUrl) {
       buy.disabled = true;
       buy.title = "Set account.site_url to add credits";
     }
-    el.appendChild(buy);
+    actions.appendChild(buy);
+    actions.appendChild(button("Sign out", "signout", signOut));
+    el.appendChild(actions);
+  }
+
+  function renderAccount(status) {
+    if (!status || !status.loggedIn) {
+      if (signingIn) renderSigningIn(signInCode);
+      else renderSignedOut();
+      return;
+    }
+    renderSignedIn(status);
+  }
+
+  async function startSignIn() {
+    signingIn = true;
+    signInCode = null;
+    renderAccount(null);
+    setStatus("Opening the sign-in page…");
+    try {
+      await invoke("account_sign_in");
+    } catch (err) {
+      signingIn = false;
+      setStatus("Could not start sign in: " + err, false);
+      loadAccount();
+    }
+  }
+
+  async function cancelSignIn() {
+    try {
+      await invoke("account_sign_in_cancel");
+    } catch (err) {
+      setStatus("Could not cancel sign in: " + err, false);
+    }
+    signingIn = false;
+    signInCode = null;
+    setStatus("Sign in cancelled.");
+    loadAccount();
+  }
+
+  async function signOut() {
+    try {
+      await invoke("account_sign_out");
+      setStatus("Signed out.", true);
+    } catch (err) {
+      setStatus("Could not sign out: " + err, false);
+    }
+    signingIn = false;
+    signInCode = null;
+    loadAccount();
   }
 
   function revealAccount() {
@@ -225,6 +310,56 @@
 
     // C3/C5: realtime refused the handshake because the notice is old. Show it.
     if (typeof event.listen === "function") {
+      // C8 §6: the background device login reports the code, then its progress
+      // and result.
+      event.listen("signin-code", function (e) {
+        const payload = (e && e.payload) || {};
+        signInCode = payload;
+        signingIn = true;
+        setStatus("Waiting for approval…");
+        renderAccount(null);
+      });
+
+      event.listen("signin-status", function (e) {
+        const payload = (e && e.payload) || {};
+        if (payload.state === "slow_down") setStatus("Still waiting for approval…");
+      });
+
+      event.listen("signin-result", function (e) {
+        const payload = (e && e.payload) || {};
+        signingIn = false;
+        signInCode = null;
+        if (payload.ok) {
+          setStatus("Signed in as " + (payload.email || "your account") + ".", true);
+          loadAccount();
+          loadNotice();
+        } else if (payload.cancelled) {
+          setStatus("Sign in cancelled.");
+          loadAccount();
+        } else {
+          setStatus("Sign in failed: " + (payload.error || "unknown error"), false);
+          loadAccount();
+        }
+      });
+
+      // Signed out at start without tokens, or after a revoked 4401 (C3/C8 §4).
+      event.listen("signed-out", function () {
+        signingIn = false;
+        signInCode = null;
+        loadAccount();
+      });
+
+      // Another window asks this one to scroll to a section (the overlay's
+      // Sign in button, C8 §6).
+      event.listen("reveal-section", function (e) {
+        const payload = (e && e.payload) || {};
+        if (payload.section === "account") revealAccount();
+        if (payload.section === "notice") {
+          const section = document.getElementById("notice-section");
+          if (section && section.scrollIntoView) section.scrollIntoView({ behavior: "smooth" });
+        }
+      });
+
       event.listen("hello-error", function (e) {
         const payload = (e && e.payload) || {};
         if (payload.code === "notice") {
@@ -273,7 +408,10 @@
           const section = document.getElementById("notice-section");
           if (section && section.scrollIntoView) section.scrollIntoView({ behavior: "smooth" });
         }
-        if (payload.section === "login") loadAccount();
+        if (payload.section === "login" || payload.section === "account") {
+          loadAccount();
+          revealAccount();
+        }
       });
     }
   }

@@ -15,5 +15,5 @@ mod client;
 
 pub use client::{
     BackoffSchedule, FatalReason, IDLE_TIMEOUT, RealtimeClient, RealtimeConfig, RealtimeEvent,
-    RealtimeHandle,
+    RealtimeHandle, SIGNED_OUT_CLOSE_REASON,
 };

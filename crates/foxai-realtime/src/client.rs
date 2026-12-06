@@ -101,12 +101,19 @@ impl RealtimeConfig {
     }
 }
 
+/// The exact close reason fox-realtime uses when a device was revoked
+/// (C8 §4). Such a `4401` must clear the tokens instead of refreshing them.
+pub const SIGNED_OUT_CLOSE_REASON: &str = "This device was signed out.";
+
 /// Why the client stopped for good.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FatalReason {
     /// No usable login; the user must run `foxai login`.
     NeedsLogin,
+    /// The device (or its user) was signed out elsewhere; fox-realtime closed
+    /// the session with `4401` and C3 says not to refresh (C8 §4).
+    Revoked,
     /// Another connection for this device replaced this one (4409).
     Replaced,
     /// The client is too old (4426); the server's minimum version is included.
@@ -968,6 +975,7 @@ async fn send_text_sink(sink: &mut WsSink, value: &Value) -> Result<(), String> 
 
 fn error_outcome(code: &str, message: &str) -> Outcome {
     match code {
+        "auth" if message == SIGNED_OUT_CLOSE_REASON => Outcome::Fatal(FatalReason::Revoked),
         "auth" => Outcome::RefreshAuth {
             code: Some(4401),
             reason: message.to_owned(),
@@ -1000,6 +1008,7 @@ fn close_outcome(code: Option<u16>, reason: String) -> Outcome {
             reason,
             resume: false,
         },
+        Some(4401) if reason == SIGNED_OUT_CLOSE_REASON => Outcome::Fatal(FatalReason::Revoked),
         Some(4401) => Outcome::RefreshAuth { code, reason },
         Some(4403) => Outcome::Fatal(FatalReason::Protocol { message: reason }),
         Some(4409) => Outcome::Fatal(FatalReason::Replaced),
@@ -1112,6 +1121,11 @@ mod tests {
             close_outcome(Some(4401), String::new()),
             Outcome::RefreshAuth { .. }
         ));
+        // C8 §4: the revoked-device 4401 is terminal instead of a refresh.
+        assert!(matches!(
+            close_outcome(Some(4401), SIGNED_OUT_CLOSE_REASON.to_owned()),
+            Outcome::Fatal(FatalReason::Revoked)
+        ));
         assert!(matches!(
             close_outcome(Some(4409), String::new()),
             Outcome::Fatal(FatalReason::Replaced)
@@ -1131,6 +1145,11 @@ mod tests {
         assert!(matches!(
             error_outcome("auth", "x"),
             Outcome::RefreshAuth { .. }
+        ));
+        // The same revocation message on the handshake is terminal too.
+        assert!(matches!(
+            error_outcome("auth", SIGNED_OUT_CLOSE_REASON),
+            Outcome::Fatal(FatalReason::Revoked)
         ));
         assert!(matches!(
             error_outcome("upgrade", "0.2.0"),

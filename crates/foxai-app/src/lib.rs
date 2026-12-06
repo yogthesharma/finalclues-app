@@ -99,7 +99,12 @@ pub fn run() {
             commands::config_list,
             commands::config_set,
             commands::account_status,
+            commands::account_sign_in,
+            commands::account_sign_in_cancel,
+            commands::account_sign_out,
             commands::open_buy_page,
+            commands::open_sign_in_page,
+            commands::open_settings_account,
             commands::notice,
             commands::notice_accept,
             commands::get_diagram,
@@ -139,6 +144,7 @@ pub fn run() {
                 Arc::clone(&emitter),
             ));
             app.manage(Arc::clone(&session));
+            app.manage(Arc::new(commands::SignInState::default()));
 
             watcher::spawn(handle.clone());
             if let Err(error) = windows::setup_tray(&handle) {
