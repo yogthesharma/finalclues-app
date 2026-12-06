@@ -37,12 +37,15 @@ pub struct AccountStatus {
     pub logged_in: bool,
     /// Signed-in email.
     pub email: String,
-    /// `trial`, `pro` or `none`.
+    /// `credits` or `none` (C1/C7).
     pub plan: String,
     /// Voice minutes left; `-1` means unlimited.
     pub minutes: i64,
     /// True when the plan has unlimited minutes.
     pub unlimited: bool,
+    /// Website account page for buying minutes; empty when `account.site_url`
+    /// is not configured.
+    pub buy_url: String,
 }
 
 /// The privacy and usage notice (C5).
@@ -142,6 +145,7 @@ pub fn config_set(key: String, value: String) -> Result<String, String> {
 pub async fn account_status() -> Result<AccountStatus, String> {
     let (_, config) = load_config()?;
     let auth = build_auth(&config);
+    let buy_url = foxai_core::config::account_url(&config.account.site_url).unwrap_or_default();
     if !auth.is_logged_in() {
         return Ok(AccountStatus {
             logged_in: false,
@@ -149,6 +153,7 @@ pub async fn account_status() -> Result<AccountStatus, String> {
             plan: String::new(),
             minutes: 0,
             unlimited: false,
+            buy_url,
         });
     }
     let me = auth.me().await.map_err(|error| error.to_string())?;
@@ -158,7 +163,17 @@ pub async fn account_status() -> Result<AccountStatus, String> {
         plan: me.plan,
         minutes: me.mins_left,
         unlimited: me.mins_left < 0,
+        buy_url,
     })
+}
+
+/// Open the website account page in the browser so the user can buy minutes.
+#[tauri::command]
+pub fn open_buy_page() -> Result<(), String> {
+    let (_, config) = load_config()?;
+    let url = foxai_core::config::account_url(&config.account.site_url)
+        .ok_or_else(|| "Set `account.site_url` to your Fox AI website URL first".to_owned())?;
+    open::that(&url).map_err(|error| error.to_string())
 }
 
 /// Fetch the current privacy and usage notice and its markdown (C5).

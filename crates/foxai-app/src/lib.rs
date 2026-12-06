@@ -99,6 +99,7 @@ pub fn run() {
             commands::config_list,
             commands::config_set,
             commands::account_status,
+            commands::open_buy_page,
             commands::notice,
             commands::notice_accept,
             commands::get_diagram,

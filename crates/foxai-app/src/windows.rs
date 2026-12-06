@@ -353,13 +353,19 @@ fn handle_tray_menu(app: &AppHandle, id: &str) {
 }
 
 fn open_account(app: &AppHandle) {
-    let base = match app.try_state::<Arc<crate::session::Session>>() {
-        Some(session) => session.config().account.api_base_url,
-        None => foxai_core::config::Config::default().account.api_base_url,
+    let site_url = match app.try_state::<Arc<crate::session::Session>>() {
+        Some(session) => session.config().account.site_url,
+        None => foxai_core::config::Config::default().account.site_url,
     };
-    let url = crate::mapping::account_url(&base);
-    if let Err(error) = open::that(&url) {
-        tracing::warn!(error = %error, url, "could not open the account page");
+    match crate::mapping::account_url(&site_url) {
+        Some(url) => {
+            if let Err(error) = open::that(&url) {
+                tracing::warn!(error = %error, url, "could not open the account page");
+            }
+        }
+        None => {
+            tracing::warn!("no account.site_url is configured; cannot open the account page")
+        }
     }
 }
 
