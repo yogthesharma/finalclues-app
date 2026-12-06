@@ -4,7 +4,7 @@ use foxai_core::api::ApiClient;
 use foxai_core::auth::{AuthError, AuthManager};
 use foxai_core::token_store::MemoryTokenStore;
 use serde_json::json;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
@@ -65,6 +65,92 @@ async fn cached_access_token_is_used_without_a_request() {
 
     auth.set_access_token("access_cached", 3600);
     assert_eq!(auth.access_token().await.expect("cached"), "access_cached");
+}
+
+#[tokio::test]
+async fn me_401_refreshes_once_and_retries() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/me"))
+        .and(header("authorization", "Bearer access_stale"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+            "error": "invalid_token",
+            "message": "access token expired"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/token/refresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "access_new",
+            "expires_in": 3600,
+            "refresh_token": "frt_new"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/me"))
+        .and(header("authorization", "Bearer access_new"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "u1",
+            "email": "a@b.c",
+            "plan": "pro",
+            "mins_left": 10,
+            "notice_version": 2,
+            "devices": []
+        })))
+        .mount(&server)
+        .await;
+
+    let store = Arc::new(MemoryTokenStore::with_token("frt_old"));
+    let auth = AuthManager::new(ApiClient::new(server.uri()), store.clone());
+    auth.set_access_token("access_stale", 3600);
+
+    let me = auth.me().await.expect("me retries after refresh");
+    assert_eq!(me.email, "a@b.c");
+    assert_eq!(
+        store.token().as_deref(),
+        Some("frt_new"),
+        "the refresh token must be rotated, not deleted"
+    );
+    assert_eq!(auth.cached_access_token().as_deref(), Some("access_new"));
+}
+
+#[tokio::test]
+async fn me_401_after_refresh_keeps_the_refresh_token() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/me"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+            "error": "invalid_token",
+            "message": "access token expired"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/token/refresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "access_new",
+            "expires_in": 3600,
+            "refresh_token": "frt_new"
+        })))
+        .mount(&server)
+        .await;
+
+    let store = Arc::new(MemoryTokenStore::with_token("frt_old"));
+    let auth = AuthManager::new(ApiClient::new(server.uri()), store.clone());
+    auth.set_access_token("access_stale", 3600);
+
+    let error = auth.me().await.expect_err("the retried request also fails");
+    assert!(
+        matches!(error, AuthError::Api(_)),
+        "a 401 from the retry is not a session expiry: {error}"
+    );
+    assert_eq!(
+        store.token().as_deref(),
+        Some("frt_new"),
+        "the valid refresh token must not be deleted"
+    );
 }
 
 #[tokio::test]
