@@ -6,15 +6,19 @@
 //! overlay, `foxai settings` opens the settings window.
 //!
 //! Server frames (contract C3) are parsed by [`frames`], routed to windows by
-//! [`router`], and delivered by [`backend`]. `--replay <file.jsonl>` feeds a
-//! recorded session through the same routing path for testing.
+//! [`router`], and delivered by [`backend`]. [`session`] owns the live realtime
+//! connection, the sticky session setup, voice capture and automatic
+//! screenshots. `--replay <file.jsonl>` feeds a recorded session through the
+//! same routing path for testing.
 
 pub mod backend;
 pub mod commands;
 pub mod frames;
 pub mod layout;
 pub mod logging;
+pub mod mapping;
 pub mod router;
+pub mod session;
 pub mod shortcuts;
 pub mod watcher;
 pub mod windows;
@@ -23,10 +27,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser as _;
+use foxai_core::api::ApiClient;
+use foxai_core::auth::AuthManager;
 use foxai_core::config::{Config, ConfigFile};
 use foxai_core::paths;
+use foxai_core::token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
+use tauri::{Emitter as _, Manager as _, WindowEvent};
 
-use crate::backend::{AppSink, Backend, DevReplayBackend};
+use crate::backend::{AppSink, DevReplayBackend, FrameSink};
+use crate::router::WindowEmitter;
+use crate::session::Session;
 
 /// Command-line arguments for `foxai-app`.
 #[derive(Debug, clap::Parser)]
@@ -47,6 +57,19 @@ fn load_config() -> Config {
         .and_then(|path| ConfigFile::load(&path).ok())
         .and_then(|file| file.config().ok())
         .unwrap_or_default()
+}
+
+/// Build the auth manager with the keychain token store (`FOXAI_DISABLE_KEYCHAIN`
+/// switches to the in-memory store for tests/dev).
+fn build_auth(config: &Config) -> AuthManager {
+    let api = ApiClient::new(config.account.api_base_url.clone());
+    let store: Arc<dyn TokenStore> =
+        if std::env::var("FOXAI_DISABLE_KEYCHAIN").as_deref() == Ok("1") {
+            Arc::new(MemoryTokenStore::new())
+        } else {
+            Arc::new(KeyringTokenStore::default())
+        };
+    AuthManager::new(api, store)
 }
 
 /// Run the application. Blocks until the last window is closed.
@@ -82,6 +105,16 @@ pub fn run() {
             commands::close_window,
             commands::resize_llm_window_for_content,
         ])
+        .on_window_event(|window, event| {
+            // Retry the login/account check whenever the settings window is
+            // focused, so a login done in the terminal shows up immediately.
+            if window.label() == windows::SETTINGS
+                && matches!(event, WindowEvent::Focused(true))
+                && let Err(error) = window.emit("refresh-account", serde_json::json!({}))
+            {
+                tracing::debug!(error = %error, "could not refresh the account view");
+            }
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
 
@@ -91,11 +124,28 @@ pub fn run() {
             let config = load_config();
             windows::create_all(&handle, &config, args.settings)?;
             windows::apply_config(&handle, &config);
+
+            // The live session owns the realtime connection and the capture
+            // backend; the windows talk to it through the managed state.
+            let emitter: Arc<dyn WindowEmitter> = windows::TauriEmitter::shared(handle.clone());
+            let auth = Arc::new(build_auth(&config));
+            let config_path = paths::config_file().unwrap_or_else(|_| PathBuf::from("config.toml"));
+            let session = Arc::new(Session::new(
+                handle.clone(),
+                auth,
+                config,
+                config_path,
+                Arc::clone(&emitter),
+            ));
+            app.manage(Arc::clone(&session));
+
             watcher::spawn(handle.clone());
+            if let Err(error) = windows::setup_tray(&handle) {
+                tracing::warn!(error = %error, "could not create the tray icon");
+            }
 
             if let Some(path) = args.replay.clone() {
-                let emitter = windows::TauriEmitter::shared(handle.clone());
-                let sink: Arc<dyn Backend> = Arc::new(AppSink::new(emitter));
+                let sink: Arc<dyn FrameSink> = Arc::new(AppSink::new(emitter));
                 let replay = DevReplayBackend::new(sink);
                 std::thread::spawn(move || {
                     tracing::info!(file = %path.display(), "replaying recorded server frames");
@@ -104,6 +154,9 @@ pub fn run() {
                         Err(error) => tracing::error!(error = %error, "replay failed"),
                     }
                 });
+            } else {
+                session::spawn_workspace_loop(Arc::clone(&session));
+                tauri::async_runtime::spawn(session::supervise(session));
             }
             Ok(())
         })

@@ -228,6 +228,22 @@ pub struct TranscriptTurnEnd {
     pub extra: serde_json::Map<String, Value>,
 }
 
+/// `screen.capture`: the server asks for a screenshot, optionally answering a
+/// specific turn (C3, "screen.capture").
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ScreenCapture {
+    /// Optional prompt the answer should address.
+    pub prompt: String,
+    /// Turn this capture answers, when it belongs to one.
+    pub turn_id: String,
+    /// True when only the prompt should be answered, without touching the panel.
+    pub answer_only: bool,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
 /// `voice.status`: system-audio capture state.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -356,6 +372,8 @@ pub enum ServerFrame {
     TranscriptTurnEnd(TranscriptTurnEnd),
     /// `voice.status`
     VoiceStatus(VoiceStatus),
+    /// `screen.capture`
+    ScreenCapture(ScreenCapture),
     /// `dictation.status`
     DictationStatus(DictationStatus),
     /// `status`
@@ -407,6 +425,7 @@ impl ServerFrame {
             "transcript.segment" => TranscriptSegment(TranscriptSegment),
             "transcript.turn_end" => TranscriptTurnEnd(TranscriptTurnEnd),
             "voice.status" => VoiceStatus(VoiceStatus),
+            "screen.capture" => ScreenCapture(ScreenCapture),
             "dictation.status" => DictationStatus(DictationStatus),
             "status" => Status(Status),
             "job.delta" => JobDelta(JobDelta),
@@ -434,6 +453,7 @@ impl ServerFrame {
             Self::TranscriptSegment(_) => "transcript.segment",
             Self::TranscriptTurnEnd(_) => "transcript.turn_end",
             Self::VoiceStatus(_) => "voice.status",
+            Self::ScreenCapture(_) => "screen.capture",
             Self::DictationStatus(_) => "dictation.status",
             Self::Status(_) => "status",
             Self::JobDelta(_) => "job.delta",
@@ -621,9 +641,19 @@ mod tests {
             ServerFrame::Other(_)
         ));
 
-        let via_serde: ServerFrame =
-            serde_json::from_str(r#"{"type":"screen.capture","turn_id":"t1"}"#).expect("parses");
-        assert!(matches!(via_serde, ServerFrame::Other(_)));
+        // `screen.capture` is a known server frame (protocol-types.json).
+        let screen = parse(json!({"type": "screen.capture", "turn_id": "t1"}));
+        assert!(matches!(screen, ServerFrame::ScreenCapture(_)));
+        match parse(
+            json!({"type": "screen.capture", "prompt": "look", "turn_id": "t1", "answer_only": true}),
+        ) {
+            ServerFrame::ScreenCapture(frame) => {
+                assert_eq!(frame.prompt, "look");
+                assert_eq!(frame.turn_id, "t1");
+                assert!(frame.answer_only);
+            }
+            other => panic!("expected screen.capture, got {other:?}"),
+        }
     }
 
     #[test]
@@ -644,6 +674,7 @@ mod tests {
             json!({"type": "transcript.segment"}),
             json!({"type": "transcript.turn_end"}),
             json!({"type": "voice.status"}),
+            json!({"type": "screen.capture"}),
             json!({"type": "dictation.status"}),
             json!({"type": "status"}),
             json!({"type": "job.delta"}),

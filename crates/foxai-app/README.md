@@ -12,16 +12,40 @@ fox-realtime are fixed by `contracts/` (C1–C5); server frames follow
 ## Running
 
 ```sh
+# One-time: build the macOS audio helper (system audio + microphone). It is
+# installed next to the dev binary so `cargo run` finds it; see below.
+native/macos-audio-tap/build.sh
+
 # Replay a recorded session (the sample fixture ships with the crate):
 cargo run -p foxai-app -- --replay crates/foxai-app/tests/fixtures/sample-session.jsonl
 
 # Open only the settings window:
 cargo run -p foxai-app -- --settings
 
-# Normal launch (windows start hidden until a frame arrives; the realtime
-# client job wires up the live connection):
+# Normal launch. Connects to fox-realtime; if you are not logged in it opens
+# the settings window with "Run `foxai login` in your terminal" and keeps
+# checking every 10 s.
 cargo run -p foxai-app
 ```
+
+### Dev setup for audio capture
+
+`foxai-audio-tap` is the macOS sidecar that produces system-audio and
+microphone PCM (see `native/macos-audio-tap/`). `native/macos-audio-tap/build.sh`
+builds it and copies the result to `target/debug/foxai-audio-tap`, right next to
+the `cargo run` binary. Run it **after** the first `cargo build`, or set
+`CARGO_TARGET_DIR` to match your build directory:
+
+```sh
+cargo build -p foxai-app
+native/macos-audio-tap/build.sh        # -> target/debug/foxai-audio-tap
+```
+
+`foxai-app` resolves the helper in this order: `FOXAI_AUDIO_TAP` (an explicit
+override), `foxai-audio-tap` next to the executable (also the `.app` bundle's
+`Contents/MacOS`), then `<repo>/native/macos-audio-tap/.build/foxai-audio-tap`.
+The first run needs Screen Recording (screenshots) and Microphone / System Audio
+Recording permissions; a denied permission is surfaced as an overlay message.
 
 `--replay <file.jsonl>` reads one server frame per line and feeds each through
 the same routing path the real WebSocket client will use. An optional `t_ms`
@@ -49,18 +73,27 @@ Transparent windows use Tauri's `macOSPrivateApi`.
 - `src/router.rs` — `FrameRouter` + the `WindowEmitter` trait. Turns frames
   into the same window events the legacy Electron `backend-bridge.js` produced.
   The emitter is abstracted so routing is unit tested without windows.
-- `src/backend.rs` — `Backend` (the sink the realtime client will call),
-  `AppSink` (parse + route), and `DevReplayBackend` (JSON-lines replay).
+- `src/backend.rs` — `FrameSink`/`AppSink` (parse + route inbound frames) and
+  `Backend` (the outbound connection, implemented for `RealtimeHandle`) plus
+  `DevReplayBackend` (JSON-lines replay).
+- `src/mapping.rs` — pure wire-format mappings (config → `config.update`,
+  file → `profile.set`, `WorkspaceDelta` → `workspace.sync`, screenshot frames,
+  `FatalReason` → a UI action) with unit tests, and the single-flight capture
+  gate.
+- `src/session.rs` — the live session: login supervision, the realtime
+  connection and event loop, the sticky session setup (`config.update`,
+  `profile.set`, `workspace.sync` on start/resume/folder change), voice and
+  dictation capture, and automatic screenshots.
 - `src/layout.rs` — pure placement maths ported from the legacy
   `managers/panel-layout.js` (context/say panels, settings centring,
   content-fitted sizing).
-- `src/shortcuts.rs` — `[shortcuts]` global shortcuts. `toggle_overlay` shows or
-  hides the overlay + diagram; `click_through` flips `ui.click_through`;
-  `screenshot`, `error_capture` and `dictation` emit internal events and are
-  logged for now.
+- `src/shortcuts.rs` — the `[shortcuts]` global shortcuts, ported from the
+  legacy `main/shortcuts.js` table. Each action maps to a `Command`: capture,
+  reset, undo and project paging become frames; the rest act on the windows.
 - `src/windows.rs` — creates the windows, applies stealth flags, recomputes the
-  panel bounds on every show (following the monitor under the cursor), and
-  provides the production `TauriEmitter`.
+  panel bounds on every show (following the monitor under the cursor), provides
+  the production `TauriEmitter`, and creates the menu-bar tray icon
+  (Show/Hide, Start/Stop listening, Settings, Account page, Quit).
 - `src/commands.rs` — settings commands backed by `foxai_core::config`,
   `foxai_core::auth` and `foxai_core::api`.
 - `src/watcher.rs` — `notify` watcher: saving `config.toml` reloads and applies
@@ -96,14 +129,16 @@ The legacy renderer assets (`llm-response.*`, `diagram.*`, `dom-helpers.js`,
 3. With the app running, edit `~/.config/foxai/config.toml` (or
    `FOXAI_CONFIG_DIR`) and confirm `ui.opacity` and `ui.click_through` apply
    without a restart.
-4. Press the `[shortcuts]` accelerators: `toggle_overlay` hides/shows the
-   overlay + diagram, `click_through` flips the overlay's click-through, and
-   `screenshot`/`error_capture`/`dictation` log `global shortcut pressed` in
-   `app.log`.
+4. Press the `[shortcuts]` accelerators: `toggle_overlay` / `toggle_visibility`
+   hide/show the overlay + diagram, `click_through` flips the overlay's
+   click-through, `settings` opens settings, `screenshot`/`screenshot_continue`
+   send `screenshot.add`, and `toggle_voice` starts/stops listening.
 5. Launch `foxai-app` a second time: it focuses the existing instance instead
    of starting a new one (creating the overlay/diagram if the first instance
    was started with `--settings`); with `--settings` it opens the settings
    window.
+6. The menu-bar tray icon offers Show/Hide overlay, Start/Stop listening
+   (its label follows the voice state), Settings…, Account page and Quit.
 
 `tests/` run headless (no window is created); `tests/fixtures/sample-session.jsonl`
 is a short realistic session (transcript, an answer with markdown and code, and

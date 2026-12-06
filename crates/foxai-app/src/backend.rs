@@ -1,16 +1,22 @@
-//! Feeding server frames into the app.
+//! The app's two directions of traffic with fox-realtime.
 //!
-//! [`Backend`] is the sink the realtime client calls for every server frame.
+//! Inbound, [`FrameSink`] is the destination for every server frame.
 //! [`AppSink`] is the production implementation: it parses the frame and sends
 //! it through the [`FrameRouter`](crate::router::FrameRouter).
 //! [`DevReplayBackend`] reads a JSON-lines file of recorded frames and feeds
-//! them through the same path with their original timing, so the windows can be
-//! exercised before the real WebSocket client exists.
+//! them through the same path with their original timing.
+//!
+//! Outbound, [`Backend`] is the connection the app talks to. It is implemented
+//! for [`RealtimeHandle`](foxai_realtime::RealtimeHandle) so the session setup,
+//! shortcuts and voice capture send JSON frames and audio through the same
+//! trait (and tests can substitute a fake).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use foxai_capture::AudioFrame;
+use foxai_realtime::RealtimeHandle;
 use serde_json::Value;
 
 use crate::frames::ServerFrame;
@@ -18,15 +24,42 @@ use crate::router::{FrameRouter, WindowEmitter};
 
 /// A destination for parsed server frames.
 ///
-/// The realtime client (a later job) parses each server frame and calls
-/// [`send`](Backend::send) on the app; tests and the replay backend use the
+/// The realtime event loop parses each server frame and calls
+/// [`send`](FrameSink::send) on the app; tests and the replay backend use the
 /// same interface.
-pub trait Backend: Send + Sync {
+pub trait FrameSink: Send + Sync {
     /// Deliver one server frame to the app.
     fn send(&self, frame: Value);
 }
 
-/// The production backend: parse a frame and route it to the windows.
+/// The connection the app sends upstream frames and audio through.
+///
+/// Implemented by [`RealtimeHandle`]; the routing/session code depends only on
+/// this trait so it can be unit tested with a fake.
+pub trait Backend: Send + Sync {
+    /// Queue a JSON frame to the server.
+    fn send_json(&self, frame: Value);
+    /// Queue one 32 ms PCM audio frame.
+    fn send_audio(&self, frame: AudioFrame);
+    /// Stop the connection.
+    fn close(&self);
+}
+
+impl Backend for RealtimeHandle {
+    fn send_json(&self, frame: Value) {
+        RealtimeHandle::send_json(self, frame);
+    }
+
+    fn send_audio(&self, frame: AudioFrame) {
+        RealtimeHandle::send_audio(self, frame);
+    }
+
+    fn close(&self) {
+        RealtimeHandle::close(self);
+    }
+}
+
+/// The production inbound sink: parse a frame and route it to the windows.
 pub struct AppSink {
     router: Mutex<FrameRouter>,
     emitter: Arc<dyn WindowEmitter>,
@@ -42,7 +75,7 @@ impl AppSink {
     }
 }
 
-impl Backend for AppSink {
+impl FrameSink for AppSink {
     fn send(&self, frame: Value) {
         let parsed = ServerFrame::from_value(frame);
         self.router
@@ -127,14 +160,14 @@ pub fn replay_delays(entries: &[ReplayEntry]) -> Vec<Duration> {
         .collect()
 }
 
-/// Replays recorded frames from a JSON-lines file through a [`Backend`].
+/// Replays recorded frames from a JSON-lines file through a [`FrameSink`].
 pub struct DevReplayBackend {
-    target: Arc<dyn Backend>,
+    target: Arc<dyn FrameSink>,
 }
 
 impl DevReplayBackend {
     /// Create a replay source that feeds `target`.
-    pub fn new(target: Arc<dyn Backend>) -> Self {
+    pub fn new(target: Arc<dyn FrameSink>) -> Self {
         Self { target }
     }
 
@@ -175,7 +208,7 @@ mod tests {
         frames: Mutex<Vec<Value>>,
     }
 
-    impl Backend for BackendRecorder {
+    impl FrameSink for BackendRecorder {
         fn send(&self, frame: Value) {
             self.frames.lock().unwrap().push(frame);
         }

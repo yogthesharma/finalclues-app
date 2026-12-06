@@ -59,6 +59,11 @@ impl FrameRouter {
     pub fn route(&mut self, frame: &ServerFrame, emitter: &dyn WindowEmitter) {
         match frame {
             ServerFrame::VoiceStatus(frame) => self.voice_status(frame, emitter),
+            ServerFrame::ScreenCapture(_) => {
+                // Automatic screenshots are captured and answered by the
+                // session, which has the capture backend; the window router has
+                // nothing to render for the request itself.
+            }
             ServerFrame::DictationStatus(frame) => self.dictation_status(frame, emitter),
             ServerFrame::TranscriptSegment(frame) => {
                 emitter.emit(

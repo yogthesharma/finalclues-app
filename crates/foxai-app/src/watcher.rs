@@ -5,11 +5,12 @@
 //! restart.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use foxai_core::config::ConfigFile;
 use foxai_core::paths;
 use notify::{RecursiveMode, Watcher};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager as _};
 
 /// Start a background thread that watches the configuration file.
 pub fn spawn(app: AppHandle) {
@@ -25,6 +26,11 @@ pub fn spawn(app: AppHandle) {
     };
 
     std::thread::spawn(move || {
+        // The config directory may not exist yet on a fresh install; create it
+        // so the watch can be established (and the file can be written).
+        if let Err(error) = std::fs::create_dir_all(&parent) {
+            tracing::warn!(error = %error, dir = %parent.display(), "could not create the config dir");
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let mut watcher = match notify::recommended_watcher(move |event| {
             let _ = tx.send(event);
@@ -76,4 +82,7 @@ fn reload_and_apply(app: &AppHandle) {
     };
     tracing::info!("configuration reloaded; applying");
     crate::windows::apply_config(app, &config);
+    if let Some(session) = app.try_state::<Arc<crate::session::Session>>() {
+        session.on_config_changed(config);
+    }
 }
