@@ -19,6 +19,9 @@ the user's **Django session cookie** (not the C1 JWT, which is for the app).
 
 ## Sign-in
 
+Superseded by C8: the sign-in screens are on fox-site (`/signin`). The flow
+below still works as a fallback.
+
 Signed out, the site links to
 `https://api.<domain>/accounts/login/?next=<SITE_URL>/account/`, which
 redirects (query kept) to the passwordless email-code page

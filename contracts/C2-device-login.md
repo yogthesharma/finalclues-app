@@ -15,8 +15,8 @@ OAuth 2.0 Device Authorization Grant (RFC 8628), JSON instead of form bodies.
 {
   "device_code": "fdc_…",
   "user_code": "WDJB-MJHT",
-  "verification_uri": "https://api.<domain>/device",
-  "verification_uri_complete": "https://api.<domain>/device?code=WDJB-MJHT",
+  "verification_uri": "https://<domain>/device",
+  "verification_uri_complete": "https://<domain>/device?code=WDJB-MJHT",
   "expires_in": 600,
   "interval": 5
 }
@@ -29,8 +29,8 @@ OAuth 2.0 Device Authorization Grant (RFC 8628), JSON instead of form bodies.
 ## 2. User approves in the browser
 
 fox-app prints the code and URL and opens `verification_uri_complete`.
-On `/device` the user signs in (django-allauth), sees the device name, platform
-and code, and clicks **Approve** or **Deny**. If the user has not accepted the
+On the site's `/device` page (C8 §3) the user signs in, sees the device name,
+platform and code, and clicks **Approve** or **Deny**. If the user has not accepted the
 current notice (C5) the page shows it first.
 
 ## 3. Poll

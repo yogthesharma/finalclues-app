@@ -51,6 +51,9 @@ Before the access token expires the client sends
 `{"type": "auth.refresh", "token": "<new access token>"}`; reply `ack`-style
 `{"type": "auth.ok", "token_expires_at": …}` or `hello.error` + close as above.
 A connection whose token expired more than 60 s ago is closed with `4401`.
+A revoked device or user (C8 §4) is closed at once with `4401`, message
+`"This device was signed out."`; the client then clears its tokens and does
+not refresh.
 
 ## Removed from the client side
 
