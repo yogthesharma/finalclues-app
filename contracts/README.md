@@ -16,6 +16,10 @@ uses it in the same release.
 | [C8-auth.md](C8-auth.md) | sign-in screens on fox-site, device approval, revocation to fox-realtime, account deletion | all |
 | [C7-credits.md](C7-credits.md) | pricing: prepaid USD balance, top-ups from $5, per-minute usage | all |
 
+Brand: [brand/theme.css](brand/theme.css) (colour tokens, light `:root` and `.dark`)
+and [brand/logo.svg](brand/logo.svg) (`fill="currentColor"`; always drawn in
+`--primary`). Every frontend uses these, never its own palette.
+
 Hostnames use `<domain>` until the domain is chosen. Every service reads its
 own base URLs from configuration, never from code.
 
