@@ -49,6 +49,12 @@ pub enum Command {
     },
     /// Open the Fox AI settings window.
     Settings,
+    /// Check for and install a newer Fox AI release.
+    Update {
+        /// Only report whether a newer version exists; do not install it.
+        #[arg(long)]
+        check: bool,
+    },
     /// Print the client version and platform.
     Version,
 }

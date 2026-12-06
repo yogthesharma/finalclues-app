@@ -21,6 +21,9 @@ use toml_edit::{DocumentMut, Item, Table, Value};
 pub const DEFAULT_API_BASE_URL: &str = "https://api.<domain>";
 /// Placeholder used until the production domain is chosen.
 pub const DEFAULT_REALTIME_URL: &str = "wss://rt.<domain>/ws";
+/// Base URL that serves `releases/latest.json` and the release tarballs for
+/// `foxai update`. Set `account.download_url` to the real download host.
+pub const DEFAULT_DOWNLOAD_URL: &str = "https://dl.example.com";
 
 /// The values in `[shortcuts]`: action, default accelerator, description.
 pub const SHORTCUTS: &[(&str, &str, &str)] = &[
@@ -93,6 +96,11 @@ pub const KEYS: &[KeySpec] = &[
         path: "account.realtime_url",
         kind: ValueKind::String,
         description: "fox-realtime WebSocket URL",
+    },
+    KeySpec {
+        path: "account.download_url",
+        kind: ValueKind::String,
+        description: "base URL serving releases/latest.json for `foxai update`",
     },
     KeySpec {
         path: "account.device_id",
@@ -187,6 +195,8 @@ pub struct AccountConfig {
     pub api_base_url: String,
     /// WebSocket URL of fox-realtime.
     pub realtime_url: String,
+    /// Base URL serving the release manifest and tarballs for `foxai update`.
+    pub download_url: String,
     /// Device id assigned by fox-api at login. Not a secret.
     pub device_id: String,
     /// Last email returned by fox-api, used by `foxai status`.
@@ -198,6 +208,7 @@ impl Default for AccountConfig {
         Self {
             api_base_url: DEFAULT_API_BASE_URL.to_owned(),
             realtime_url: DEFAULT_REALTIME_URL.to_owned(),
+            download_url: DEFAULT_DOWNLOAD_URL.to_owned(),
             device_id: String::new(),
             email: String::new(),
         }
@@ -579,6 +590,8 @@ const DEFAULT_CONFIG: &str = r#"# Fox AI configuration.
 api_base_url = "https://api.<domain>"
 # WebSocket URL of fox-realtime.
 realtime_url = "wss://rt.<domain>/ws"
+# Base URL serving releases/latest.json and the tarballs for `foxai update`.
+download_url = "https://dl.example.com"
 # Set automatically by `foxai login`.
 device_id = ""
 # Set automatically by `foxai login`; shown by `foxai status`.

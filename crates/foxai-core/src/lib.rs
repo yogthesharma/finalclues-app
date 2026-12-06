@@ -13,11 +13,13 @@ pub mod config;
 pub mod paths;
 pub mod platform;
 pub mod token_store;
+pub mod update;
 
 pub use api::ApiClient;
 pub use auth::{AuthError, AuthManager, PollTiming};
 pub use config::{Config, ConfigError, ConfigFile};
 pub use token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
+pub use update::{HttpClient, InstallPaths, LatestManifest, ReqwestHttp, UpdateError};
 
 /// The Fox AI client version from the crate metadata.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

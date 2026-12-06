@@ -47,6 +47,7 @@ The same three checks run on macOS and Windows in
 | `foxai status` | Whether the app is running, the signed-in email (or `not logged in`), and the config path. |
 | `foxai logs [-f] [-n N]` | Show the last `N` (default 50) lines of the app log; `-f` follows it. |
 | `foxai settings` | Same launcher as `start` with `--settings`. |
+| `foxai update [--check]` | Check `<account.download_url>/releases/latest.json` for a newer version. `--check` only reports it; otherwise the tarball is downloaded, checksum-verified and installed over `foxai` and `~/Applications/FoxAI.app`. |
 | `foxai version` | Client version and platform (`macos-arm64`, `macos-x64`, `windows-x64`, …). |
 
 The client string sent to the backend is `fox-app/<version>`.
@@ -81,6 +82,7 @@ the file only contains some of them.
 |---|---|---|---|
 | `account.api_base_url` | string | `https://api.<domain>` | fox-api base URL |
 | `account.realtime_url` | string | `wss://rt.<domain>/ws` | fox-realtime WebSocket URL |
+| `account.download_url` | string | `https://dl.example.com` | base URL serving `releases/latest.json` for `foxai update` |
 | `account.device_id` | string | `""` | device id assigned at login (written automatically) |
 | `account.email` | string | `""` | email cached at login for `foxai status` |
 | `voice.capture_mic` | bool | `true` | capture the microphone as well as system audio |
@@ -114,6 +116,19 @@ comments, because writes go through `toml_edit`.
 | `FOXAI_DISABLE_KEYCHAIN` | `1` uses an in-memory token store. For tests only. |
 | `RUST_LOG` | Log filter for the rotating CLI log in `<data dir>/logs/cli.log`. |
 
+## Self-update
+
+`foxai update` fetches `<account.download_url>/releases/latest.json` (see
+`docs/releasing.md` for the manifest format and the release pipeline), compares
+its `version` with the running version using semver, and — when a newer version
+exists — downloads the tarball for the current platform, verifies its SHA-256,
+stops the running app (`foxai stop`), then replaces the `foxai` binary (staged
+next to the target and renamed, so a failure keeps the old binary) and
+`~/Applications/FoxAI.app` (the old bundle is moved to a backup, restored if
+the swap fails). `foxai update --check` only prints whether a newer version is
+available. Windows is not supported yet and the command refuses with a clear
+message.
+
 ## Authentication behaviour
 
 - **Device login (C2):** `POST /api/device/code`, show `user_code` and open
@@ -138,6 +153,10 @@ Tests never use the network or the real keychain:
   expired), with injected short polling intervals;
 - refresh rotation (new token stored) and `401` handling (token deleted);
 - notice download and acceptance;
+- self-update against a local `wiremock` server and an in-process `tar.gz`:
+  up to date, a newer version installing into a temporary install directory,
+  a bad checksum aborting without changing any file, and a manifest missing the
+  current platform;
 - CLI smoke tests with `assert_cmd` for `version`, `config set/get/list/path`
   and `status`, using a temporary `FOXAI_CONFIG_DIR`.
 

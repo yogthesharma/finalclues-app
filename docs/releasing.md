@@ -1,0 +1,147 @@
+# Releasing Fox AI
+
+This document describes how macOS releases of the Fox AI desktop client are
+built and published, and how to configure the CI secrets and variables.
+
+> **Windows is not released yet.** The pipeline only builds and publishes
+> macOS (`arm64` and `x64`) artifacts, and `foxai update` refuses to run on
+> Windows with a clear message. Windows support will be added later.
+
+## Overview
+
+A release is triggered by pushing a tag that starts with `v`, for example:
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+`.github/workflows/release.yml` then:
+
+1. **build** — on `macos-14` (arm64) and `macos-13` (x64):
+   - installs Rust stable and `tauri-cli` (cached between runs);
+   - imports a self-signed code-signing certificate when the secrets are set;
+   - runs `scripts/package-macos.sh <version> <arch>`;
+   - uploads the tarball and its `.sha256` as a workflow artifact.
+2. **publish** — on `ubuntu-latest`:
+   - downloads all artifacts into `dist/`;
+   - runs `scripts/make-latest-json.sh <version> <base_url> dist`;
+   - uploads `releases/<version>/*` and `releases/latest.json` to Cloudflare R2
+     (the manifest with `Cache-Control: no-cache`);
+   - creates a GitHub Release with the tarballs attached.
+
+The website's `install.sh` and `foxai update` both read
+`<DOWNLOAD_BASE_URL>/releases/latest.json`.
+
+## Scripts
+
+Both scripts are `bash` with `set -euo pipefail` and are `shellcheck`-clean.
+
+### `scripts/package-macos.sh <version> <arch>`
+
+`<version>` has no leading `v` (`0.2.0`); `<arch>` is `arm64` or `x64`. It:
+
+- builds `foxai` for `aarch64-apple-darwin` / `x86_64-apple-darwin`;
+- builds `FoxAI.app` with `cargo tauri build --bundles app --target <triple>`;
+- builds the Swift audio helper for the target architecture and copies it to
+  `FoxAI.app/Contents/MacOS/foxai-audio-tap`;
+- signs `FoxAI.app` and `foxai` with `MACOS_SIGN_IDENTITY` when it is set,
+  otherwise ad-hoc signs (`--sign -`) and warns that macOS will reset
+  Screen Recording and Microphone permissions on every update;
+- writes `dist/foxai-<version>-macos-<arch>.tar.gz` (containing `foxai` and
+  `FoxAI.app` at the archive root) and `dist/....sha256`.
+
+If `tauri-cli` is missing it prints how to install it
+(`cargo install tauri-cli --locked`) and exits.
+
+Run it locally with:
+
+```sh
+scripts/package-macos.sh 0.2.0 arm64
+```
+
+### `scripts/make-latest-json.sh <version> <base_url> <dist_dir>`
+
+Writes `dist/latest.json` in exactly this shape (this is what the website's
+`install.sh` parses):
+
+```json
+{"version": "0.1.0", "released_at": "2026-01-01T00:00:00Z", "platforms": {"macos-arm64": {"url": "<base_url>/releases/<version>/foxai-<version>-macos-arm64.tar.gz", "sha256": "<hex>"}, "macos-x64": {"url": "...", "sha256": "<hex>"}}}
+```
+
+Only platforms whose tarball exists in `<dist_dir>` are included. A trailing
+slash on `<base_url>` is ignored.
+
+## Secrets and variables
+
+Configure these under **Settings → Secrets and variables → Actions**.
+
+### Secrets
+
+| Secret | Purpose |
+|---|---|
+| `MACOS_CERT_P12_BASE64` | Base64 of the code-signing certificate `.p12`. When absent the build is ad-hoc signed. |
+| `MACOS_CERT_PASSWORD` | Password used when exporting the `.p12`. |
+| `MACOS_SIGN_IDENTITY` | The `codesign` identity name, for example `Fox AI Self-Signed`. Passed to `package-macos.sh` as `MACOS_SIGN_IDENTITY`. |
+| `R2_ACCOUNT_ID` | Cloudflare R2 account id; the S3 endpoint is `https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com`. |
+| `R2_ACCESS_KEY_ID` | R2 S3 API access key id. |
+| `R2_SECRET_ACCESS_KEY` | R2 S3 API secret access key. |
+
+`GITHUB_TOKEN` is provided automatically and is used to create the GitHub
+Release.
+
+### Variables
+
+| Variable | Purpose |
+|---|---|
+| `DOWNLOAD_BASE_URL` | Public base URL that serves the release files, for example `https://dl.foxai.example`. It is embedded in `latest.json` and must match `account.download_url` on installed clients. |
+| `R2_BUCKET` | R2 bucket that holds `releases/`. |
+
+### Creating the self-signed code-signing certificate
+
+A self-signed certificate is enough to keep a stable code identity across
+updates (so macOS keeps Screen Recording/Microphone permissions), but it is
+**not** trusted by Gatekeeper on other machines. Replace it with a Developer ID
+certificate before a public release.
+
+1. Open **Keychain Access**.
+2. **Keychain Access → Certificate Assistant → Create a Certificate…**
+3. Name it (for example `Fox AI Self-Signed`), choose **Code Signing** as the
+   certificate type, and create it in the **login** keychain.
+4. Select the new certificate, then **File → Export Items…**, choose the
+   `.p12` format and set a password.
+5. Base64-encode the `.p12` and store it as `MACOS_CERT_P12_BASE64`:
+
+   ```sh
+   base64 -i certificate.p12 | pbcopy   # paste into the secret
+   # or: base64 -i certificate.p12 > cert.b64
+   ```
+
+6. Store the export password as `MACOS_CERT_PASSWORD` and the certificate's
+   common name as `MACOS_SIGN_IDENTITY`.
+
+The workflow imports the certificate into a temporary keychain and deletes the
+temporary `.p12` afterwards.
+
+## R2 layout
+
+```
+releases/latest.json                     # Cache-Control: no-cache
+releases/<version>/foxai-<version>-macos-arm64.tar.gz
+releases/<version>/foxai-<version>-macos-arm64.tar.gz.sha256
+releases/<version>/foxai-<version>-macos-x64.tar.gz
+releases/<version>/foxai-<version>-macos-x64.tar.gz.sha256
+```
+
+`latest.json` always points at the newest release's tarballs, so the download
+base URL is stable.
+
+## Client update
+
+`foxai update` (see the README) fetches `<account.download_url>/releases/latest.json`,
+compares it with the running version using semver, verifies the tarball's
+SHA-256 and replaces the `foxai` binary and `~/Applications/FoxAI.app`.
+`foxai update --check` only reports whether a newer version exists.
+
+Set `account.download_url` to the same value as `DOWNLOAD_BASE_URL` before
+shipping a build, so installed clients find the manifest.
