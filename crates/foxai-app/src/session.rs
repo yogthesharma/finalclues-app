@@ -43,6 +43,218 @@ struct WorkspaceState {
     needs_full: bool,
 }
 
+/// The session's outbound frame bookkeeping.
+///
+/// It owns the sticky `config.update` / résumé / profile setup, and remembers
+/// the `profile.clear`/`workspace.clear` frames that could not be sent while
+/// disconnected so they are replayed on reconnect. A later `profile.set` (or a
+/// full `workspace.sync`) forgets a pending clear it supersedes for the same
+/// id, so a stale clear never deletes the new state.
+///
+/// Kept free of Tauri types so the send/reconnect ordering is unit tested with
+/// a fake [`Backend`].
+#[derive(Default)]
+pub(crate) struct Outbound {
+    last_config_update: Mutex<Option<Value>>,
+    last_profiles: Mutex<BTreeMap<String, String>>,
+    pending_clears: Mutex<Vec<Value>>,
+}
+
+impl Outbound {
+    /// Queue `frame`; remember a clear that was dropped while disconnected.
+    ///
+    /// The backend may still be present while the socket is down (the realtime
+    /// client reconnects in place), so `connected` — not the backend — decides
+    /// what is dropped and must be replayed.
+    fn send(&self, backend: Option<&dyn Backend>, connected: bool, frame: Value) {
+        self.supersede(&frame);
+        if !connected && is_clear(&frame) {
+            self.remember_clear(frame.clone());
+        }
+        match backend {
+            Some(backend) => backend.send_json(frame),
+            None => tracing::debug!(frame = %frame, "no connection; dropping outgoing frame"),
+        }
+    }
+
+    /// Send `config.update` only when it differs from the last one sent.
+    fn send_config_update(&self, backend: Option<&dyn Backend>, connected: bool, frame: Value) {
+        let mut last = self
+            .last_config_update
+            .lock()
+            .expect("last config update mutex is not poisoned");
+        if last.as_ref() == Some(&frame) {
+            return;
+        }
+        *last = Some(frame.clone());
+        drop(last);
+        self.send(backend, connected, frame);
+    }
+
+    /// Send `profile.set` for every configured résumé/profile, clearing removed
+    /// or replaced attachments first (C3 clears are per-id).
+    fn sync_profiles(&self, backend: Option<&dyn Backend>, connected: bool, config: &Config) {
+        let entries = [
+            ("resume", config.profile.resume_path.clone()),
+            ("profile", config.profile.profile_path.clone()),
+        ];
+        for (kind, path) in entries {
+            let previous = self
+                .last_profiles
+                .lock()
+                .expect("last profiles mutex is not poisoned")
+                .get(kind)
+                .cloned();
+            if path.trim().is_empty() {
+                self.clear_previous(backend, connected, kind, previous.as_deref());
+                continue;
+            }
+            match mapping::load_profile(kind, Path::new(&path)) {
+                Ok(frame) => {
+                    if let Some(previous) = previous.as_deref()
+                        && previous != path
+                    {
+                        // The old attachment is keyed by its own id; C3 clears
+                        // are per-id, so remove it before setting the new file.
+                        self.send(
+                            backend,
+                            connected,
+                            mapping::profile_clear_frame(previous, kind),
+                        );
+                    }
+                    self.send(backend, connected, frame);
+                    self.last_profiles
+                        .lock()
+                        .expect("last profiles mutex is not poisoned")
+                        .insert(kind.to_owned(), path);
+                }
+                Err(skip) => {
+                    tracing::warn!(kind, path, reason = ?skip, "skipping profile attachment");
+                    self.clear_previous(backend, connected, kind, previous.as_deref());
+                }
+            }
+        }
+    }
+
+    /// Forget the previous path and clear it upstream when there was one.
+    fn clear_previous(
+        &self,
+        backend: Option<&dyn Backend>,
+        connected: bool,
+        kind: &str,
+        previous: Option<&str>,
+    ) {
+        if let Some(previous) = previous {
+            self.send(
+                backend,
+                connected,
+                mapping::profile_clear_frame(previous, kind),
+            );
+        }
+        self.last_profiles
+            .lock()
+            .expect("last profiles mutex is not poisoned")
+            .remove(kind);
+    }
+
+    /// Apply a `Connected` event.
+    ///
+    /// Clears dropped while offline are replayed even for a resumed session
+    /// (the server kept its state). A fresh (non-resumed) session additionally
+    /// re-sends the sticky setup. Returns `true` when the workspace must be
+    /// re-sent in full on the next scan.
+    fn on_connected(
+        &self,
+        backend: Option<&dyn Backend>,
+        resumed: bool,
+        config: &Config,
+        voice_start: bool,
+    ) -> bool {
+        self.flush_pending_clears(backend);
+        let Some(plan) = resend_setup(resumed, config, voice_start) else {
+            return false;
+        };
+        *self
+            .last_config_update
+            .lock()
+            .expect("last config update mutex is not poisoned") = plan.frames.first().cloned();
+        self.last_profiles
+            .lock()
+            .expect("last profiles mutex is not poisoned")
+            .clear();
+        for frame in plan.frames {
+            self.send(backend, true, frame);
+        }
+        self.sync_profiles(backend, true, config);
+        plan.workspace_full
+    }
+
+    /// Replay the clears dropped while disconnected, oldest first.
+    fn flush_pending_clears(&self, backend: Option<&dyn Backend>) {
+        let Some(backend) = backend else {
+            return;
+        };
+        let pending = std::mem::take(
+            &mut *self
+                .pending_clears
+                .lock()
+                .expect("pending clears mutex is not poisoned"),
+        );
+        for frame in pending {
+            backend.send_json(frame);
+        }
+    }
+
+    /// Remember a clear that could not be sent (deduplicated).
+    fn remember_clear(&self, frame: Value) {
+        let mut pending = self
+            .pending_clears
+            .lock()
+            .expect("pending clears mutex is not poisoned");
+        if !pending.contains(&frame) {
+            pending.push(frame);
+        }
+    }
+
+    /// Forget pending clears that `frame` supersedes for the same id.
+    fn supersede(&self, frame: &Value) {
+        let Some(frame_type) = frame.get("type").and_then(Value::as_str) else {
+            return;
+        };
+        let mut pending = self
+            .pending_clears
+            .lock()
+            .expect("pending clears mutex is not poisoned");
+        match frame_type {
+            "profile.set" => {
+                let id = frame.get("id");
+                let kind = frame.get("kind");
+                pending.retain(|clear| {
+                    !(clear.get("type").and_then(Value::as_str) == Some("profile.clear")
+                        && clear.get("id") == id
+                        && clear.get("kind") == kind)
+                });
+            }
+            // A full sync replaces the whole server-side workspace, so any
+            // queued `workspace.clear` is stale.
+            "workspace.sync" if frame.get("full").and_then(Value::as_bool) == Some(true) => {
+                pending.retain(|clear| {
+                    clear.get("type").and_then(Value::as_str) != Some("workspace.clear")
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// True for the client frames that turn off a profile or the workspace.
+fn is_clear(frame: &Value) -> bool {
+    matches!(
+        frame.get("type").and_then(Value::as_str),
+        Some("profile.clear" | "workspace.clear")
+    )
+}
+
 /// Shared application session state, managed by Tauri.
 pub struct Session {
     app: AppHandle,
@@ -55,8 +267,7 @@ pub struct Session {
     capture: Mutex<Option<AudioCapture>>,
     dictation: Mutex<Option<AudioCapture>>,
     workspace: Mutex<WorkspaceState>,
-    last_profiles: Mutex<BTreeMap<String, String>>,
-    last_config_update: Mutex<Option<Value>>,
+    outbound: Outbound,
     capture_gate: CaptureGate,
     voice_listening: AtomicBool,
     connected: AtomicBool,
@@ -86,8 +297,7 @@ impl Session {
             capture: Mutex::new(None),
             dictation: Mutex::new(None),
             workspace: Mutex::new(WorkspaceState::default()),
-            last_profiles: Mutex::new(BTreeMap::new()),
-            last_config_update: Mutex::new(None),
+            outbound: Outbound::default(),
             capture_gate: CaptureGate::new(),
             voice_listening: AtomicBool::new(false),
             connected: AtomicBool::new(false),
@@ -133,11 +343,15 @@ impl Session {
     }
 
     /// Queue an upstream JSON frame; a no-op (logged) while disconnected.
+    ///
+    /// A `profile.clear`/`workspace.clear` dropped here is remembered and
+    /// replayed on the next [`RealtimeEvent::Connected`] ([`Outbound`]).
     pub fn send_json(&self, frame: Value) {
-        match self.current_backend() {
-            Some(backend) => backend.send_json(frame),
-            None => tracing::debug!(frame = %frame, "no connection; dropping outgoing frame"),
-        }
+        self.outbound.send(
+            self.current_backend().as_deref(),
+            self.is_connected(),
+            frame,
+        );
     }
 
     /// Emit a short message the overlay shows as a banner.
@@ -181,68 +395,22 @@ impl Session {
     }
 
     fn send_config_update(&self, frame: Value) {
-        let mut last = self
-            .last_config_update
-            .lock()
-            .expect("last config update mutex is not poisoned");
-        if last.as_ref() == Some(&frame) {
-            return;
-        }
-        *last = Some(frame.clone());
-        drop(last);
-        self.send_json(frame);
+        self.outbound.send_config_update(
+            self.current_backend().as_deref(),
+            self.is_connected(),
+            frame,
+        );
     }
 
-    /// Re-send the configured résumé/profile files (or clear removed ones).
+    /// Re-send the configured résumé/profile files.
+    ///
+    /// [`Outbound`] also clears attachments that were removed or replaced.
     fn sync_profiles(&self) {
-        let config = self.config();
-        let entries = [
-            ("resume", config.profile.resume_path.clone()),
-            ("profile", config.profile.profile_path.clone()),
-        ];
-        for (kind, path) in entries {
-            let previous = self
-                .last_profiles
-                .lock()
-                .expect("last profiles mutex is not poisoned")
-                .get(kind)
-                .cloned();
-            if path.trim().is_empty() {
-                if previous.is_some() {
-                    self.send_json(mapping::profile_clear_frame(
-                        previous.as_deref().unwrap_or_default(),
-                        kind,
-                    ));
-                    self.last_profiles
-                        .lock()
-                        .expect("last profiles mutex is not poisoned")
-                        .remove(kind);
-                }
-                continue;
-            }
-            match mapping::load_profile(kind, Path::new(&path)) {
-                Ok(frame) => {
-                    self.send_json(frame);
-                    self.last_profiles
-                        .lock()
-                        .expect("last profiles mutex is not poisoned")
-                        .insert(kind.to_owned(), path);
-                }
-                Err(skip) => {
-                    tracing::warn!(kind, path, reason = ?skip, "skipping profile attachment");
-                    if previous.is_some() {
-                        self.send_json(mapping::profile_clear_frame(
-                            previous.as_deref().unwrap_or_default(),
-                            kind,
-                        ));
-                        self.last_profiles
-                            .lock()
-                            .expect("last profiles mutex is not poisoned")
-                            .remove(kind);
-                    }
-                }
-            }
-        }
+        self.outbound.sync_profiles(
+            self.current_backend().as_deref(),
+            self.is_connected(),
+            &self.config(),
+        );
     }
 
     /// Mark the workspace to be re-sent in full on the next scan.
@@ -563,26 +731,16 @@ impl Session {
                     self.set_connected(true);
                     let config = self.config();
                     let voice_start = self.voice_listening.load(Ordering::Acquire);
-                    if let Some(plan) = resend_setup(resumed, &config, voice_start) {
-                        // A fresh server session has no state: re-send the
-                        // session setup (C3 "Resume after a dropped
-                        // connection").
-                        *self
-                            .last_config_update
-                            .lock()
-                            .expect("last config update mutex is not poisoned") =
-                            plan.frames.first().cloned();
-                        self.last_profiles
-                            .lock()
-                            .expect("last profiles mutex is not poisoned")
-                            .clear();
-                        for frame in plan.frames {
-                            self.send_json(frame);
-                        }
-                        self.sync_profiles();
-                        if plan.workspace_full {
-                            self.request_workspace_full();
-                        }
+                    let backend = self.current_backend();
+                    // A fresh server session has no state and gets the sticky
+                    // setup re-sent; a resumed one keeps it. Either way, the
+                    // clears dropped during the gap are replayed (C3 "Resume
+                    // after a dropped connection").
+                    if self
+                        .outbound
+                        .on_connected(backend.as_deref(), resumed, &config, voice_start)
+                    {
+                        self.request_workspace_full();
                     }
                 }
                 RealtimeEvent::Frame(value) => {
@@ -709,6 +867,33 @@ pub(crate) fn resend_setup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use foxai_capture::AudioFrame;
+
+    /// Records the frames the session hands to the connection.
+    #[derive(Default)]
+    struct FakeBackend {
+        frames: Mutex<Vec<Value>>,
+    }
+
+    impl Backend for FakeBackend {
+        fn send_json(&self, frame: Value) {
+            self.frames.lock().expect("frames mutex").push(frame);
+        }
+        fn send_audio(&self, _frame: AudioFrame) {}
+        fn close(&self) {}
+    }
+
+    impl FakeBackend {
+        fn frames(&self) -> Vec<Value> {
+            self.frames.lock().expect("frames mutex").clone()
+        }
+    }
+
+    fn fake_backend() -> (Arc<FakeBackend>, Arc<dyn Backend>) {
+        let recorder = Arc::new(FakeBackend::default());
+        let backend: Arc<dyn Backend> = recorder.clone();
+        (recorder, backend)
+    }
 
     #[test]
     fn non_resumed_session_resends_the_sticky_setup() {
@@ -731,5 +916,173 @@ mod tests {
     fn resumed_session_resends_nothing() {
         let config = Config::default();
         assert!(resend_setup(true, &config, true).is_none());
+    }
+
+    #[test]
+    fn profile_switch_clears_the_old_id_before_the_new_set() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let first = dir.path().join("first.pdf");
+        let second = dir.path().join("second.md");
+        std::fs::write(&first, b"first").expect("write");
+        std::fs::write(&second, b"second").expect("write");
+
+        let (recorder, backend) = fake_backend();
+        let outbound = Outbound::default();
+
+        let mut config = Config::default();
+        config.profile.resume_path = first.to_string_lossy().into_owned();
+        outbound.sync_profiles(Some(&*backend), true, &config);
+
+        let frames = recorder.frames();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["type"], "profile.set");
+        assert_eq!(frames[0]["id"], first.to_string_lossy().as_ref());
+        assert_eq!(frames[0]["kind"], "resume");
+
+        // Switching to a different file clears the previous id (C3 clears are
+        // per-id) before setting the new one.
+        config.profile.resume_path = second.to_string_lossy().into_owned();
+        outbound.sync_profiles(Some(&*backend), true, &config);
+
+        let frames = recorder.frames();
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[1]["type"], "profile.clear");
+        assert_eq!(frames[1]["id"], first.to_string_lossy().as_ref());
+        assert_eq!(frames[1]["kind"], "resume");
+        assert_eq!(frames[2]["type"], "profile.set");
+        assert_eq!(frames[2]["id"], second.to_string_lossy().as_ref());
+        assert_eq!(frames[2]["kind"], "resume");
+    }
+
+    #[test]
+    fn clear_frames_carry_their_id_and_kind() {
+        let (recorder, backend) = fake_backend();
+        let outbound = Outbound::default();
+
+        // The frames the app sends during the session.
+        outbound.send(
+            Some(&*backend),
+            true,
+            mapping::profile_clear_frame("resume-1", "resume"),
+        );
+        outbound.send(
+            Some(&*backend),
+            true,
+            mapping::workspace_clear_frame("ws-1"),
+        );
+
+        let frames = recorder.frames();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0]["type"], "profile.clear");
+        assert_eq!(frames[0]["id"], "resume-1");
+        assert_eq!(frames[0]["kind"], "resume");
+        assert_eq!(frames[1]["type"], "workspace.clear");
+        assert_eq!(frames[1]["id"], "ws-1");
+    }
+
+    #[test]
+    fn clears_dropped_while_offline_are_replayed_even_on_resume() {
+        let (recorder, backend) = fake_backend();
+        let outbound = Outbound::default();
+
+        // These were dropped while the socket was down.
+        outbound.send(
+            None,
+            false,
+            mapping::profile_clear_frame("resume-1", "resume"),
+        );
+        outbound.send(None, false, mapping::workspace_clear_frame("ws-1"));
+        assert!(recorder.frames().is_empty());
+
+        // A resumed session re-sends no setup, but the clears must still go.
+        let workspace_full =
+            outbound.on_connected(Some(&*backend), true, &Config::default(), false);
+        assert!(!workspace_full);
+
+        let frames = recorder.frames();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0]["type"], "profile.clear");
+        assert_eq!(frames[0]["id"], "resume-1");
+        assert_eq!(frames[0]["kind"], "resume");
+        assert_eq!(frames[1]["type"], "workspace.clear");
+        assert_eq!(frames[1]["id"], "ws-1");
+    }
+
+    #[test]
+    fn clears_issued_while_a_handle_is_present_but_down_are_recorded() {
+        // During an in-place reconnect the realtime handle still exists, so the
+        // session must use the connection state, not the backend, to decide
+        // what was dropped.
+        let (recorder, backend) = fake_backend();
+        let outbound = Outbound::default();
+
+        outbound.send(
+            Some(&*backend),
+            false,
+            mapping::workspace_clear_frame("ws-1"),
+        );
+        // Forwarded to the handle (which clears its sticky state) and queued.
+        assert_eq!(recorder.frames().len(), 1);
+
+        outbound.on_connected(Some(&*backend), true, &Config::default(), false);
+        let frames = recorder.frames();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[1]["type"], "workspace.clear");
+        assert_eq!(frames[1]["id"], "ws-1");
+    }
+
+    #[test]
+    fn a_fresh_session_replays_clears_then_the_sticky_setup() {
+        let (recorder, backend) = fake_backend();
+        let outbound = Outbound::default();
+
+        outbound.send(None, false, mapping::workspace_clear_frame("ws-1"));
+        let workspace_full =
+            outbound.on_connected(Some(&*backend), false, &Config::default(), false);
+        assert!(workspace_full);
+
+        let frames = recorder.frames();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0]["type"], "workspace.clear");
+        assert_eq!(frames[0]["id"], "ws-1");
+        assert_eq!(frames[1]["type"], "config.update");
+    }
+
+    #[test]
+    fn a_later_set_supersedes_a_pending_clear() {
+        let (recorder, backend) = fake_backend();
+        let outbound = Outbound::default();
+
+        // Clear then re-set the same profile id while offline: the clear is stale.
+        outbound.send(
+            None,
+            false,
+            mapping::profile_clear_frame("me.pdf", "resume"),
+        );
+        outbound.send(
+            None,
+            false,
+            mapping::profile_set_frame("resume", Path::new("me.pdf"), b"hi").expect("frame"),
+        );
+        // A workspace clear superseded by a full sync.
+        outbound.send(None, false, mapping::workspace_clear_frame("ws-1"));
+        outbound.send(
+            None,
+            false,
+            mapping::workspace_sync_frame(
+                "dir",
+                &foxai_capture::WorkspaceDelta {
+                    full: true,
+                    ..foxai_capture::WorkspaceDelta::default()
+                },
+            )
+            .expect("frame"),
+        );
+
+        outbound.on_connected(Some(&*backend), true, &Config::default(), false);
+        assert!(
+            recorder.frames().is_empty(),
+            "superseded clears are not replayed"
+        );
     }
 }

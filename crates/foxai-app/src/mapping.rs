@@ -94,10 +94,28 @@ pub fn profile_set_frame(kind: &str, path: &Path, bytes: &[u8]) -> Option<Value>
 pub enum ProfileSkip {
     /// The path is empty; nothing to attach.
     NotConfigured,
+    /// The extension is not one C3 accepts for this `kind`.
+    UnsupportedType,
     /// The file could not be read (missing, permission, …).
     Unreadable,
     /// The file is larger than [`MAX_PROFILE_BYTES`].
     TooLarge,
+}
+
+/// True when C3 accepts a file with this extension for `kind` (C3 "Profile and
+/// résumé"): a résumé is `.pdf`, `.md` or `.txt`; a profile also accepts
+/// `.json`. Sending any other type makes the server reject the frame.
+pub fn is_supported_profile_type(kind: &str, path: &Path) -> bool {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "pdf" | "md" | "txt" => true,
+        "json" => kind == "profile",
+        _ => false,
+    }
 }
 
 /// Read a résumé/profile file and build its `profile.set` frame.
@@ -106,6 +124,9 @@ pub enum ProfileSkip {
 pub fn load_profile(kind: &str, path: &Path) -> Result<Value, ProfileSkip> {
     if path.as_os_str().is_empty() {
         return Err(ProfileSkip::NotConfigured);
+    }
+    if !is_supported_profile_type(kind, path) {
+        return Err(ProfileSkip::UnsupportedType);
     }
     let metadata = std::fs::metadata(path).map_err(|_| ProfileSkip::Unreadable)?;
     if metadata.len() > MAX_PROFILE_BYTES as u64 {
@@ -285,9 +306,11 @@ pub fn resolve_helper_path(
 /// Build a `workspace.sync` frame, or `None` when nothing changed.
 ///
 /// `full` replaces the whole workspace (sent on start and folder change);
-/// otherwise `upsert`/`delete` are applied against the server's copy.
+/// otherwise `upsert`/`delete` are applied against the server's copy. A full
+/// sync is emitted even when both lists are empty, so switching to a folder
+/// with no source files replaces the server's files.
 pub fn workspace_sync_frame(id: &str, delta: &WorkspaceDelta) -> Option<Value> {
-    if delta.upsert.is_empty() && delta.delete.is_empty() {
+    if !delta.full && delta.upsert.is_empty() && delta.delete.is_empty() {
         return None;
     }
     let upsert: Vec<Value> = delta
@@ -505,6 +528,19 @@ mod tests {
     }
 
     #[test]
+    fn profile_types_follow_the_contract() {
+        // A résumé: .pdf, .md, .txt only.
+        assert!(is_supported_profile_type("resume", Path::new("r.pdf")));
+        assert!(is_supported_profile_type("resume", Path::new("r.MD")));
+        assert!(is_supported_profile_type("resume", Path::new("r.txt")));
+        assert!(!is_supported_profile_type("resume", Path::new("r.json")));
+        assert!(!is_supported_profile_type("resume", Path::new("r.doc")));
+        // A profile also accepts .json.
+        assert!(is_supported_profile_type("profile", Path::new("p.json")));
+        assert!(!is_supported_profile_type("profile", Path::new("p.exe")));
+    }
+
+    #[test]
     fn profile_set_encodes_the_file_and_skips_oversize() {
         let small = profile_set_frame("resume", Path::new("/tmp/resume.pdf"), b"hello")
             .expect("small file accepted");
@@ -524,6 +560,17 @@ mod tests {
         assert_eq!(
             load_profile("resume", Path::new("")),
             Err(ProfileSkip::NotConfigured)
+        );
+
+        // C3 accepts .pdf/.md/.txt for a résumé (plus .json for a profile);
+        // anything else is skipped before hitting the filesystem.
+        assert_eq!(
+            load_profile("resume", Path::new("me.json")),
+            Err(ProfileSkip::UnsupportedType)
+        );
+        assert_eq!(
+            load_profile("resume", Path::new("photo.png")),
+            Err(ProfileSkip::UnsupportedType)
         );
 
         let dir = tempfile::TempDir::new().expect("tempdir");
@@ -641,6 +688,19 @@ mod tests {
     fn workspace_sync_is_built_only_when_something_changed() {
         let empty = WorkspaceDelta::default();
         assert!(workspace_sync_frame("/work", &empty).is_none());
+
+        // A full sync is sent even when empty: switching to a folder with no
+        // source files must replace the server's copy.
+        let empty_full = WorkspaceDelta {
+            full: true,
+            ..WorkspaceDelta::default()
+        };
+        let frame = workspace_sync_frame("/empty", &empty_full).expect("full frame");
+        assert_eq!(frame["type"], "workspace.sync");
+        assert_eq!(frame["id"], "/empty");
+        assert_eq!(frame["full"], true);
+        assert_eq!(frame["upsert"].as_array().map(|v| v.len()), Some(0));
+        assert_eq!(frame["delete"].as_array().map(|v| v.len()), Some(0));
 
         let delta = WorkspaceDelta {
             full: true,

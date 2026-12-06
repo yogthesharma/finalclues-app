@@ -47,7 +47,7 @@ pub struct FrameRouter {
     /// removes the real oldest entry (a `HashMap` has no order).
     turn_order: VecDeque<String>,
     last_stream_turn_id: Option<String>,
-    dictation_seq: u64,
+    dictation_id_seq: u64,
     dictation_pending_text: Option<String>,
 }
 
@@ -194,7 +194,6 @@ impl FrameRouter {
     ) {
         if frame.state == "recording" {
             self.dictation_pending_text = None;
-            self.dictation_seq += 1;
         }
         if !frame.state.is_empty() && frame.state != "idle" {
             emitter.emit(
@@ -205,12 +204,11 @@ impl FrameRouter {
         }
         if frame.state == "done" && !frame.text.is_empty() {
             // Show the candidate's own words before the chat.answer frames for
-            // the injected turn arrive. The synthetic id is unique per
-            // dictation (timestamp + sequence); the real turn id replaces it on
+            // the injected turn arrive. The synthetic id is a deterministic,
+            // router-local sequence; the real turn id replaces it on
             // transcript.turn_end.
             self.dictation_pending_text = Some(frame.text.clone());
-            self.dictation_seq = self.dictation_seq.max(1);
-            let turn_id = mapping::request_id("dict", self.dictation_seq);
+            let turn_id = self.next_dictation_turn_id();
             emitter.emit(
                 WindowTarget::Overlay,
                 "transcript-partial",
@@ -220,6 +218,16 @@ impl FrameRouter {
                 }),
             );
         }
+    }
+
+    /// A deterministic, router-local id for a synthetic dictation turn.
+    ///
+    /// A wall-clock id would make routing non-deterministic and could collide
+    /// when two dictations land in the same millisecond; a monotonic counter
+    /// cannot.
+    fn next_dictation_turn_id(&mut self) -> String {
+        self.dictation_id_seq += 1;
+        format!("dict-{}", self.dictation_id_seq)
     }
 
     fn turn_end(&mut self, frame: &crate::frames::TranscriptTurnEnd, emitter: &dyn WindowEmitter) {
@@ -731,7 +739,7 @@ mod tests {
         let partials = emitter.events_named("transcript-partial");
         assert_eq!(partials.len(), 1);
         let synthetic = partials[0].2["turn_id"].as_str().unwrap().to_owned();
-        assert!(synthetic.starts_with("dict-"), "{synthetic}");
+        assert_eq!(synthetic, "dict-1");
         assert_eq!(partials[0].2["text"], "You: hello there");
 
         // transcript.turn_end with the same text moves the line onto the real
@@ -751,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn dictation_synthetic_ids_are_unique() {
+    fn dictation_synthetic_ids_are_deterministic_and_unique() {
         let mut router = FrameRouter::new();
         let emitter = RecordingEmitter::default();
         for text in ["one", "two"] {
@@ -768,7 +776,9 @@ mod tests {
         }
         let partials = emitter.events_named("transcript-partial");
         assert_eq!(partials.len(), 2);
-        assert_ne!(partials[0].2["turn_id"], partials[1].2["turn_id"]);
+        // A router-local counter, not the wall clock: stable across runs.
+        assert_eq!(partials[0].2["turn_id"], "dict-1");
+        assert_eq!(partials[1].2["turn_id"], "dict-2");
     }
 
     #[test]
