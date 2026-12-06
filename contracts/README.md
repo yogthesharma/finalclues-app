@@ -12,6 +12,7 @@ uses it in the same release.
 | [C3-realtime.md](C3-realtime.md) | fox-app ↔ fox-realtime | fox-app, fox-realtime |
 | [C4-usage.md](C4-usage.md) | fox-realtime → fox-api | fox-realtime, fox-api |
 | [C5-notice.md](C5-notice.md) | fox-site, fox-api, fox-app, fox-realtime | all |
+| [C6-web-api.md](C6-web-api.md) | fox-site dashboard ↔ fox-api (browser session) | fox-site, fox-api |
 
 Hostnames use `<domain>` until the domain is chosen. Every service reads its
 own base URLs from configuration, never from code.
