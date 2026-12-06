@@ -21,22 +21,118 @@ use toml_edit::{DocumentMut, Item, Table, Value};
 pub const DEFAULT_API_BASE_URL: &str = "https://api.<domain>";
 /// Placeholder used until the production domain is chosen.
 pub const DEFAULT_REALTIME_URL: &str = "wss://rt.<domain>/ws";
+/// Base URL that serves `releases/latest.json` and the release tarballs for
+/// `foxai update`. Set `account.download_url` to the real download host.
+pub const DEFAULT_DOWNLOAD_URL: &str = "https://dl.example.com";
 
-/// The values in `[shortcuts]`: action, default accelerator, description.
+/// The values in `[shortcuts]`: full key path, default accelerator, description.
+///
+/// The action names are the same as the legacy Electron `main/shortcuts.js`
+/// table (ported to Tauri handling in `foxai-app`). The paths are stored in
+/// full so [`key_spec`] can resolve them without a per-action match.
 pub const SHORTCUTS: &[(&str, &str, &str)] = &[
-    ("screenshot", "CmdOrCtrl+Shift+S", "Take a screenshot"),
     (
-        "toggle_overlay",
+        "shortcuts.screenshot",
+        "CmdOrCtrl+Shift+S",
+        "Take a screenshot",
+    ),
+    (
+        "shortcuts.screenshot_continue",
+        "CmdOrCtrl+Shift+X",
+        "Take a screenshot and continue the current thread",
+    ),
+    (
+        "shortcuts.error_capture",
+        "CmdOrCtrl+Shift+E",
+        "Capture an error from the screen or clipboard",
+    ),
+    (
+        "shortcuts.cycle_language",
+        "CmdOrCtrl+Shift+L",
+        "Switch to the next programming language",
+    ),
+    (
+        "shortcuts.toggle_visibility",
+        "CmdOrCtrl+Shift+V",
+        "Show or hide the answer overlay",
+    ),
+    (
+        "shortcuts.toggle_overlay",
         "CmdOrCtrl+Shift+Space",
         "Show or hide the answer overlay",
     ),
     (
-        "error_capture",
-        "CmdOrCtrl+Shift+E",
-        "Capture an error from the screen",
+        "shortcuts.clear_session",
+        "CmdOrCtrl+Shift+\\",
+        "Clear the current session memory",
     ),
-    ("dictation", "Alt+M", "Start and stop dictation"),
+    (
+        "shortcuts.settings",
+        "CmdOrCtrl+,",
+        "Open the settings window",
+    ),
+    (
+        "shortcuts.toggle_voice",
+        "Alt+R",
+        "Start or stop listening to the other side",
+    ),
+    ("shortcuts.dictation", "Alt+M", "Start and stop dictation"),
+    (
+        "shortcuts.project_next",
+        "Alt+.",
+        "Show the next project file",
+    ),
+    (
+        "shortcuts.project_prev",
+        "Alt+,",
+        "Show the previous project file",
+    ),
+    (
+        "shortcuts.project_parent",
+        "Alt+/",
+        "Show the parent of the current project file",
+    ),
+    (
+        "shortcuts.project_toggle_mode",
+        "Alt+F",
+        "Toggle between the project and single-file views",
+    ),
+    (
+        "shortcuts.undo",
+        "CmdOrCtrl+Shift+Z",
+        "Undo the last answer in the primary window",
+    ),
+    (
+        "shortcuts.scroll_up",
+        "CmdOrCtrl+Up",
+        "Scroll the answer overlay up",
+    ),
+    (
+        "shortcuts.scroll_down",
+        "CmdOrCtrl+Down",
+        "Scroll the answer overlay down",
+    ),
+    (
+        "shortcuts.scroll_left",
+        "CmdOrCtrl+Left",
+        "Scroll the answer overlay left",
+    ),
+    (
+        "shortcuts.scroll_right",
+        "CmdOrCtrl+Right",
+        "Scroll the answer overlay right",
+    ),
+    (
+        "shortcuts.click_through",
+        "CmdOrCtrl+Shift+I",
+        "Let mouse clicks pass through the answer overlay",
+    ),
 ];
+
+/// The `[shortcuts]` action name (the path without its `shortcuts.` prefix).
+pub fn shortcut_action(path: &str) -> &str {
+    path.strip_prefix("shortcuts.").unwrap_or(path)
+}
 
 /// A configuration value type, used for `config get/set` type checking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +184,11 @@ pub const KEYS: &[KeySpec] = &[
         path: "account.realtime_url",
         kind: ValueKind::String,
         description: "fox-realtime WebSocket URL",
+    },
+    KeySpec {
+        path: "account.download_url",
+        kind: ValueKind::String,
+        description: "base URL serving releases/latest.json for `foxai update`",
     },
     KeySpec {
         path: "account.device_id",
@@ -142,7 +243,7 @@ pub const KEYS: &[KeySpec] = &[
     KeySpec {
         path: "ui.click_through",
         kind: ValueKind::Bool,
-        description: "let clicks pass through the overlay",
+        description: "let mouse clicks pass through the overlay (default true, matching the legacy overlay)",
     },
     KeySpec {
         path: "notice.accepted_version",
@@ -151,16 +252,10 @@ pub const KEYS: &[KeySpec] = &[
     },
 ];
 
-/// Keys for the four shortcut actions: `shortcuts.<action>`.
+/// Keys for every shortcut action: `shortcuts.<action>`.
 pub fn shortcut_specs() -> impl Iterator<Item = KeySpec> {
-    SHORTCUTS.iter().map(|(action, _, description)| KeySpec {
-        path: match *action {
-            "screenshot" => "shortcuts.screenshot",
-            "toggle_overlay" => "shortcuts.toggle_overlay",
-            "error_capture" => "shortcuts.error_capture",
-            "dictation" => "shortcuts.dictation",
-            _ => "shortcuts.unknown",
-        },
+    SHORTCUTS.iter().map(|(path, _, description)| KeySpec {
+        path,
         kind: ValueKind::String,
         description,
     })
@@ -169,7 +264,7 @@ pub fn shortcut_specs() -> impl Iterator<Item = KeySpec> {
 fn shortcut_defaults() -> BTreeMap<String, String> {
     SHORTCUTS
         .iter()
-        .map(|(action, accelerator, _)| ((*action).to_owned(), (*accelerator).to_owned()))
+        .map(|(path, accelerator, _)| (shortcut_action(path).to_owned(), (*accelerator).to_owned()))
         .collect()
 }
 
@@ -181,6 +276,8 @@ pub struct AccountConfig {
     pub api_base_url: String,
     /// WebSocket URL of fox-realtime.
     pub realtime_url: String,
+    /// Base URL serving the release manifest and tarballs for `foxai update`.
+    pub download_url: String,
     /// Device id assigned by fox-api at login. Not a secret.
     pub device_id: String,
     /// Last email returned by fox-api, used by `foxai status`.
@@ -192,6 +289,7 @@ impl Default for AccountConfig {
         Self {
             api_base_url: DEFAULT_API_BASE_URL.to_owned(),
             realtime_url: DEFAULT_REALTIME_URL.to_owned(),
+            download_url: DEFAULT_DOWNLOAD_URL.to_owned(),
             device_id: String::new(),
             email: String::new(),
         }
@@ -247,7 +345,9 @@ pub struct ProfileConfig {
 pub struct UiConfig {
     /// Answer overlay opacity, between 0.0 and 1.0.
     pub opacity: f64,
-    /// Let mouse clicks pass through the overlay.
+    /// Let mouse clicks pass through the overlay. Defaults to `true`, which
+    /// matches the legacy overlay (it always ignored mouse events); set to
+    /// `false` to make the overlay interactive.
     pub click_through: bool,
 }
 
@@ -255,7 +355,9 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             opacity: 0.95,
-            click_through: false,
+            // The legacy overlay always ignored mouse events; the user can
+            // override it through this key.
+            click_through: true,
         }
     }
 }
@@ -356,20 +458,15 @@ pub enum ConfigError {
 
 /// Return the schema entry for a key, including shortcut actions.
 pub fn key_spec(key: &str) -> Option<KeySpec> {
-    if let Some(action) = key.strip_prefix("shortcuts.") {
-        return SHORTCUTS.iter().find(|(name, _, _)| *name == action).map(
-            |(name, _, description)| KeySpec {
-                path: match *name {
-                    "screenshot" => "shortcuts.screenshot",
-                    "toggle_overlay" => "shortcuts.toggle_overlay",
-                    "error_capture" => "shortcuts.error_capture",
-                    "dictation" => "shortcuts.dictation",
-                    _ => "shortcuts.unknown",
-                },
+    if key.starts_with("shortcuts.") {
+        return SHORTCUTS
+            .iter()
+            .find(|(path, _, _)| *path == key)
+            .map(|(path, _, description)| KeySpec {
+                path,
                 kind: ValueKind::String,
                 description,
-            },
-        );
+            });
     }
     KEYS.iter().copied().find(|spec| spec.path == key)
 }
@@ -568,6 +665,8 @@ const DEFAULT_CONFIG: &str = r#"# Fox AI configuration.
 api_base_url = "https://api.<domain>"
 # WebSocket URL of fox-realtime.
 realtime_url = "wss://rt.<domain>/ws"
+# Base URL serving releases/latest.json and the tarballs for `foxai update`.
+download_url = "https://dl.example.com"
 # Set automatically by `foxai login`.
 device_id = ""
 # Set automatically by `foxai login`; shown by `foxai status`.
@@ -595,15 +694,32 @@ profile_path = ""
 [shortcuts]
 # Accelerators use the same names as the desktop app: CmdOrCtrl, Shift, Alt.
 screenshot = "CmdOrCtrl+Shift+S"
-toggle_overlay = "CmdOrCtrl+Shift+Space"
+screenshot_continue = "CmdOrCtrl+Shift+X"
 error_capture = "CmdOrCtrl+Shift+E"
+cycle_language = "CmdOrCtrl+Shift+L"
+toggle_visibility = "CmdOrCtrl+Shift+V"
+toggle_overlay = "CmdOrCtrl+Shift+Space"
+clear_session = "CmdOrCtrl+Shift+\\"
+settings = "CmdOrCtrl+,"
+toggle_voice = "Alt+R"
 dictation = "Alt+M"
+project_next = "Alt+."
+project_prev = "Alt+,"
+project_parent = "Alt+/"
+project_toggle_mode = "Alt+F"
+undo = "CmdOrCtrl+Shift+Z"
+scroll_up = "CmdOrCtrl+Up"
+scroll_down = "CmdOrCtrl+Down"
+scroll_left = "CmdOrCtrl+Left"
+scroll_right = "CmdOrCtrl+Right"
+click_through = "CmdOrCtrl+Shift+I"
 
 [ui]
 # Answer overlay opacity, between 0.0 and 1.0.
 opacity = 0.95
-# Let mouse clicks pass through the overlay.
-click_through = false
+# Let mouse clicks pass through the overlay (legacy behaviour). Set to false
+# to interact with the overlay directly.
+click_through = true
 
 [notice]
 # Privacy and usage notice version accepted by the user; 0 means none.
@@ -784,6 +900,19 @@ mod tests {
         assert!(message.contains("unknown config key `voice.nope`"));
         assert!(message.contains("voice.capture_mic"));
         assert!(message.contains("shortcuts.dictation"));
+    }
+
+    #[test]
+    fn click_through_defaults_match_the_legacy_overlay() {
+        let file = ConfigFile::from_text("config.toml", DEFAULT_CONFIG).expect("template parses");
+        let config = file.config().expect("defaults");
+        // The legacy overlay ignored mouse events (click-through); the config
+        // default keeps that so it is only ever a user override.
+        assert!(config.ui.click_through);
+        assert_eq!(
+            file.get("shortcuts.click_through").expect("get"),
+            "CmdOrCtrl+Shift+I"
+        );
     }
 
     #[test]

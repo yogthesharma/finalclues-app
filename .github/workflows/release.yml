@@ -1,0 +1,170 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macos-${{ matrix.arch }}
+    # A per-tag group keeps re-pushes of the same tag from running twice while
+    # letting different tags build in parallel. Publishing is serialized below.
+    concurrency:
+      group: release-build-${{ github.ref }}
+      cancel-in-progress: false
+    # macos-13 was retired. Build both arches on macos-14: arm64 natively and
+    # x64 by adding the x86_64-apple-darwin target and passing --target to
+    # package-macos.sh.
+    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
+    env:
+      HAS_SIGNING_CERT: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check the tag matches the crate versions
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          tauri_version="$(python3 -c "import json; print(json.load(open('crates/foxai-app/tauri.conf.json'))['version'])")"
+          echo "tag=$tag_version Cargo.toml=$cargo_version tauri.conf.json=$tauri_version"
+          if [ "$tag_version" != "$cargo_version" ] || [ "$tag_version" != "$tauri_version" ]; then
+            echo "error: tag v$tag_version does not match Cargo.toml ($cargo_version) and crates/foxai-app/tauri.conf.json ($tauri_version)" >&2
+            exit 1
+          fi
+          echo "VERSION=$tag_version" >> "$GITHUB_ENV"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.arch }}
+
+      - name: Cache tauri-cli
+        id: tauri-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cargo/bin/cargo-tauri
+          key: tauri-cli-${{ runner.os }}-${{ matrix.arch }}-v1
+
+      - name: Install tauri-cli
+        if: steps.tauri-cache.outputs.cache-hit != 'true'
+        run: cargo install tauri-cli --locked
+
+      - name: Import code-signing certificate
+        if: env.HAS_SIGNING_CERT == 'true'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          echo "$MACOS_CERT_P12_BASE64" | base64 -D > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p actions "$RUNNER_TEMP/build.keychain"
+          security list-keychains -d user -s \
+            "$RUNNER_TEMP/build.keychain" \
+            $(security list-keychains -d user | tr -d '"')
+          security default-keychain -s "$RUNNER_TEMP/build.keychain"
+          security unlock-keychain -p actions "$RUNNER_TEMP/build.keychain"
+          security import "$RUNNER_TEMP/cert.p12" \
+            -k "$RUNNER_TEMP/build.keychain" \
+            -P "$MACOS_CERT_PASSWORD" \
+            -T /usr/bin/codesign
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s -k actions "$RUNNER_TEMP/build.keychain"
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: Package
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: scripts/package-macos.sh "$VERSION" "${{ matrix.arch }}"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: foxai-macos-${{ matrix.arch }}
+          path: |
+            dist/foxai-*.tar.gz
+            dist/foxai-*.tar.gz.sha256
+          if-no-files-found: error
+
+      - name: Delete the temporary keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/build.keychain" || true
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    # Serialize every publish so two releases cannot race on
+    # releases/latest.json (last writer wins, and it should be the newest).
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Compute version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Download artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Build latest.json
+        env:
+          DOWNLOAD_BASE_URL: ${{ vars.DOWNLOAD_BASE_URL }}
+        run: scripts/make-latest-json.sh "$VERSION" "$DOWNLOAD_BASE_URL" dist
+
+      - name: Upload to Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: |
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          aws s3 cp dist/ "s3://$R2_BUCKET/releases/$VERSION/" \
+            --recursive \
+            --exclude "latest.json" \
+            --endpoint-url "$endpoint"
+          aws s3 cp dist/latest.json "s3://$R2_BUCKET/releases/latest.json" \
+            --endpoint-url "$endpoint" \
+            --cache-control "no-cache" \
+            --content-type "application/json"
+
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" \
+              dist/foxai-*.tar.gz dist/foxai-*.tar.gz.sha256 --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "Fox AI $VERSION" \
+              --generate-notes \
+              dist/foxai-*.tar.gz dist/foxai-*.tar.gz.sha256
+          fi

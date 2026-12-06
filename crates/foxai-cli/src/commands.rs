@@ -11,6 +11,7 @@ use foxai_core::auth::{AuthError, PollTiming};
 use foxai_core::config::ConfigFile;
 use foxai_core::paths;
 use foxai_core::platform;
+use foxai_core::update::{self, InstallPaths, ReqwestHttp};
 use inquire::{Confirm, Text};
 
 use crate::app::App;
@@ -30,10 +31,76 @@ pub async fn run(command: Command) -> Result<()> {
         Command::Status => status(),
         Command::Logs { follow, lines } => gui::show_logs(follow, lines).await,
         Command::Settings => gui::launch(true),
+        Command::Update { check } => update_command(check).await,
         Command::Version => {
             print_version();
             Ok(())
         }
+    }
+}
+
+async fn update_command(check_only: bool) -> Result<()> {
+    #[cfg(windows)]
+    {
+        let _ = check_only;
+        bail!(
+            "`foxai update` is not available on Windows yet. \
+             Download the latest Fox AI installer from the website instead."
+        );
+    }
+
+    #[cfg(not(windows))]
+    {
+        let app = App::load()?;
+        let config = app.config()?;
+        let current = platform::version();
+        let http = ReqwestHttp::new();
+
+        let manifest = update::fetch_manifest(&http, &config.account.download_url)
+            .await
+            .context("could not fetch the release manifest")?;
+        let Some(latest) = update::available_update(&current, &manifest)
+            .context("could not read the release version")?
+        else {
+            println!("Fox AI is up to date ({current}).");
+            return Ok(());
+        };
+
+        if check_only {
+            println!("Fox AI {latest} is available (you have {current}).");
+            println!("Run `foxai update` to install it.");
+            return Ok(());
+        }
+
+        // Download and verify before touching anything, so a failed download or
+        // checksum leaves the installed files untouched.
+        println!("Downloading Fox AI {latest}...");
+        let work_dir = env::temp_dir().join(format!("foxai-update-{}", std::process::id()));
+        let prepared = update::prepare(&http, &manifest, platform::platform(), &work_dir)
+            .await
+            .context("could not download the update")?;
+
+        let paths = InstallPaths::discover().context("could not locate the installed files")?;
+
+        // Stop the app only right before replacing files, and restart it after.
+        let was_running = gui::running_pid()?.is_some();
+        if was_running {
+            println!("Stopping the running app...");
+            gui::stop()?;
+        }
+
+        let applied = prepared.apply(&paths);
+        if was_running {
+            match gui::launch(false) {
+                Ok(()) => {}
+                Err(err) => eprintln!("warning: could not restart Fox AI: {err:#}"),
+            }
+        }
+        prepared.cleanup();
+        applied.context("could not install the update")?;
+
+        println!("Updated Fox AI from {current} to {}.", prepared.version());
+        Ok(())
     }
 }
 

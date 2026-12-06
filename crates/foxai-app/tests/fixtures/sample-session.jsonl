@@ -1,0 +1,12 @@
+{"t_ms":0,"type":"hello.ok","session_id":"s_demo","resumed":false,"server_version":"0.1.0","mins_left":512,"token_expires_at":1796000000}
+{"t_ms":300,"type":"status","state":"connected","message":"Session open"}
+{"t_ms":600,"type":"transcript.segment","turn_id":"t1","text":"Can you explain how binary search works and give me a Python example?"}
+{"t_ms":900,"type":"chat.answer.delta","turn_id":"t1","delta":"Binary search halves the search space on every step.\n\n"}
+{"t_ms":1100,"type":"chat.answer.delta","turn_id":"t1","delta":"```python\ndef binary_search(xs, target):\n    lo, hi = 0, len(xs) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if xs[mid] == target:\n            return mid\n        lo, hi = (mid + 1, hi) if xs[mid] < target else (lo, mid - 1)\n    return -1\n```"}
+{"t_ms":1400,"type":"chat.answer.done","turn_id":"t1","text":"**Binary search** runs in `O(log n)` time.\n\n```python\ndef binary_search(xs, target):\n    lo, hi = 0, len(xs) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if xs[mid] == target:\n            return mid\n        lo, hi = (mid + 1, hi) if xs[mid] < target else (lo, mid - 1)\n    return -1\n```","model":"demo-model","used_fallback":false,"latency_ms":820}
+{"t_ms":2000,"type":"transcript.segment","turn_id":"t2","text":"Now show me that algorithm as a flowchart."}
+{"t_ms":2200,"type":"window.start","window":"primary","action":"replace","view":"answer","turn_id":"t2","title":"Binary search flow"}
+{"t_ms":2400,"type":"window.delta","window":"primary","turn_id":"t2","delta":"Here is the flow:\n\n```mermaid\nflowchart TD\n    A[Start] --> B{lo <= hi}\n    B -- yes --> C[Compare xs[mid]]\n    B -- no --> F[Return -1]\n    C -- equal --> D[Return mid]\n    C -- less --> E[lo = mid + 1]\n    E --> B\n    C -- greater --> G[hi = mid - 1]\n    G --> B\n```"}
+{"t_ms":2800,"type":"window.done","window":"primary","turn_id":"t2","title":"Binary search flow","markdown":"## Binary search, step by step\n\n```mermaid\nflowchart TD\n    A[Start] --> B{lo <= hi}\n    B -- yes --> C[Compare xs[mid]]\n    B -- no --> F[Return -1]\n    C -- equal --> D[Return mid]\n    C -- less --> E[lo = mid + 1]\n    E --> B\n    C -- greater --> G[hi = mid - 1]\n    G --> B\n```\n\nEach loop iteration discards half the array, so it runs at most log2(n) times."}
+{"t_ms":3000,"type":"window.focus","node":"C"}
+{"t_ms":3300,"type":"job.result","id":"demo-job","result":{"ok":true}}

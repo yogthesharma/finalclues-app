@@ -216,44 +216,55 @@ impl AuthManager {
         }
     }
 
-    /// `GET /api/me`.
-    pub async fn me(&self) -> Result<MeResponse, AuthError> {
+    /// Run an authenticated fox-api call, refreshing the access token once and
+    /// retrying when fox-api answers `401` (C1).
+    ///
+    /// A `401` from the retry is returned as-is: the refresh token is still
+    /// valid (otherwise [`Self::refresh_access_token`] would have failed and
+    /// expired the session), so it must not be deleted here.
+    async fn call_with_refresh<T, F, Fut>(&self, call: F) -> Result<T, AuthError>
+    where
+        F: Fn(String) -> Fut,
+        Fut: std::future::Future<Output = Result<T, ApiError>>,
+    {
         let token = self.access_token().await?;
-        match self.api.me(&token).await {
-            Ok(me) => Ok(me),
-            Err(err) if err.is_unauthorized() => Err(self.expire_session()),
+        match call(token).await {
+            Ok(value) => Ok(value),
+            Err(err) if err.is_unauthorized() => {
+                let token = self.refresh_access_token().await?;
+                Ok(call(token).await?)
+            }
             Err(err) => Err(err.into()),
         }
     }
 
+    /// `GET /api/me`.
+    pub async fn me(&self) -> Result<MeResponse, AuthError> {
+        self.call_with_refresh(|token| async move { self.api.me(&token).await })
+            .await
+    }
+
     /// `POST /api/notice/accept`; caches the new access token.
     pub async fn accept_notice(&self, version: i64) -> Result<AcceptNoticeResponse, AuthError> {
-        let token = self.access_token().await?;
-        match self.api.accept_notice(&token, version).await {
-            Ok(response) => {
-                self.set_access_token(&response.access_token, response.expires_in);
-                Ok(response)
-            }
-            Err(err) if err.is_unauthorized() => Err(self.expire_session()),
-            Err(err) => Err(err.into()),
-        }
+        let response = self
+            .call_with_refresh(|token| async move { self.api.accept_notice(&token, version).await })
+            .await?;
+        self.set_access_token(&response.access_token, response.expires_in);
+        Ok(response)
     }
 
     /// Revoke this device (best effort) and delete the stored refresh token.
     /// Network and revocation errors are logged but do not prevent the local
     /// logout.
     pub async fn logout(&self, device_id: Option<&str>) -> Result<(), AuthError> {
-        if let Some(device_id) = device_id.filter(|id| !id.is_empty()) {
-            match self.access_token().await {
-                Ok(token) => {
-                    if let Err(err) = self.api.revoke_device(&token, device_id).await {
-                        tracing::warn!(error = %err, "could not revoke the device; logging out locally");
-                    }
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, "could not get an access token to revoke the device");
-                }
-            }
+        if let Some(device_id) = device_id.filter(|id| !id.is_empty())
+            && let Err(err) = self
+                .call_with_refresh(|token| async move {
+                    self.api.revoke_device(&token, device_id).await
+                })
+                .await
+        {
+            tracing::warn!(error = %err, "could not revoke the device; logging out locally");
         }
 
         self.store.delete_refresh_token()?;

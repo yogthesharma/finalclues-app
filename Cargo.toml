@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/foxai-core", "crates/foxai-cli"]
+members = [
+    "crates/foxai-core",
+    "crates/foxai-cli",
+    "crates/foxai-app",
+    "crates/foxai-capture",
+    "crates/foxai-realtime",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,25 +17,48 @@ license = "UNLICENSED"
 [workspace.dependencies]
 anyhow = "1.0.105"
 assert_cmd = "2.2.2"
+base64 = "0.22.1"
 clap = { version = "4.6.10", features = ["derive"] }
 dirs = "7.0.0"
+flate2 = "1.1.11"
+futures-util = "0.3.34"
+image = { version = "0.25.9", default-features = false, features = ["png"] }
 inquire = "0.9.5"
 keyring = "4.2.0"
+notify = "8.2.0"
+mouse_position = "0.1.4"
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGWindow",
+] }
 open = "5.4.5"
 predicates = "3.1.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.10.9"
+tar = "0.4.46"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = [
     "fs",
     "io-util",
     "macros",
+    "process",
     "rt-multi-thread",
     "signal",
+    "sync",
     "time",
+] }
+tauri = { version = "2.12.6", features = ["macos-private-api", "tray-icon", "image-png"] }
+tauri-build = "2.7.5"
+tauri-plugin-global-shortcut = "2.4.1"
+tauri-plugin-single-instance = "2.4.1"
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
+    "connect",
+    "handshake",
+    "rustls-tls-native-roots",
 ] }
 toml = "1.2.3"
 toml_edit = "0.25.21"
@@ -37,3 +66,4 @@ tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 wiremock = "0.6.5"
+xcap = "0.9.11"
