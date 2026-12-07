@@ -20,15 +20,15 @@ Brand: [brand/theme.css](brand/theme.css) (colour tokens, light `:root` and `.da
 and [brand/logo.svg](brand/logo.svg) (`fill="currentColor"`; always drawn in
 `--primary`). Every frontend uses these, never its own palette.
 
-Hostnames use `<domain>` until the domain is chosen. Every service reads its
+Hostnames use `finalclues.com` until the domain is chosen. Every service reads its
 own base URLs from configuration, never from code.
 
 | Name | Value |
 |---|---|
-| fox-api base | `https://api.<domain>` |
-| fox-realtime | `wss://rt.<domain>/ws` |
-| fox-site | `https://<domain>` |
-| Downloads | `https://dl.<domain>` (R2) |
+| fox-api base | `https://api.finalclues.com` |
+| fox-realtime | `wss://rt.finalclues.com/ws` |
+| fox-site | `https://finalclues.com` |
+| Downloads | `https://dl.finalclues.com` (R2) |
 
 General rules
 - All HTTP bodies are JSON, UTF-8, `snake_case` keys. Times are RFC 3339 UTC

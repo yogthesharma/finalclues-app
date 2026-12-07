@@ -6,7 +6,7 @@ field not mentioned here keeps its current meaning.
 
 ## Connection
 
-- URL: `wss://rt.<domain>/ws`. No token in the URL.
+- URL: `wss://rt.finalclues.com/ws`. No token in the URL.
 - One WebSocket per running app. A second connection for the same device
   replaces the first (old one closed with `4409`).
 - Text frames: JSON with `type` (unchanged). Binary frames: audio (below).

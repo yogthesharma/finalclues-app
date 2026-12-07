@@ -2,7 +2,7 @@
 
 ## Endpoint
 
-`POST https://api.<domain>/internal/usage`
+`POST https://api.finalclues.com/internal/usage`
 
 Header: `Authorization: Bearer <service token>`. The service token is a shared
 random secret (`FOX_SERVICE_TOKEN`) set in both apps' Fly secrets; fox-api

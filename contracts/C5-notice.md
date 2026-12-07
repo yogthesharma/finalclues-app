@@ -6,14 +6,14 @@ The notice is versioned with an integer `N`, starting at `1`.
 
 | Project | Role |
 |---|---|
-| fox-site | Publishes the text at `https://<domain>/notice/v<N>` (HTML) and `https://<domain>/notice/v<N>.md` (plain markdown for the CLI). Older versions stay online. |
+| fox-site | Publishes the text at `https://finalclues.com/notice/v<N>` (HTML) and `https://finalclues.com/notice/v<N>.md` (plain markdown for the CLI). Older versions stay online. |
 | fox-api | Setting `CURRENT_NOTICE_VERSION`. Stores acceptances. Puts the user's accepted version in the token (`ver`, C1). |
 | fox-realtime | Setting `MIN_NOTICE_VERSION`. Refuses `hello` with code `notice` when `ver` is lower (C3). |
 | fox-app | Shows the notice and records acceptance in `foxai setup`, on `foxai login`, and in the settings window. |
 
 ## Accepting
 
-`GET /api/notice` (no auth) → `{"version": 1, "url": "https://<domain>/notice/v1", "markdown_url": "https://<domain>/notice/v1.md"}`
+`GET /api/notice` (no auth) → `{"version": 1, "url": "https://finalclues.com/notice/v1", "markdown_url": "https://finalclues.com/notice/v1.md"}`
 
 `POST /api/notice/accept` (Bearer access token)
 ```json

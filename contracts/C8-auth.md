@@ -74,7 +74,7 @@ When a device is revoked (dashboard, `foxai logout`, refresh-token reuse,
 logout-everywhere, account deletion), fox-api sends, from the background
 worker with retries for 1 h:
 
-`POST https://rt.<domain>/internal/revoke` with
+`POST https://rt.finalclues.com/internal/revoke` with
 `Authorization: Bearer <FOX_SERVICE_TOKEN>` (C4's shared secret) and
 `{"device_ids": ["…"], "user_id": "…" | null, "revoked_at": "…"}`
 (`user_id` set = every device of that user).

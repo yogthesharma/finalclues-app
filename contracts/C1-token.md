@@ -8,7 +8,7 @@ Header: `{"alg": "ES256", "typ": "JWT", "kid": "<key id>"}`
 
 | Claim | Type | Meaning |
 |---|---|---|
-| `iss` | string | `https://api.<domain>` |
+| `iss` | string | `https://api.finalclues.com` |
 | `aud` | string | `fox-realtime` |
 | `sub` | string | user id (UUID) |
 | `dev` | string | device id (UUID), the device this token was issued to |
@@ -20,7 +20,7 @@ Header: `{"alg": "ES256", "typ": "JWT", "kid": "<key id>"}`
 | `jti` | string | random id |
 
 Verification by fox-realtime (no network call per session):
-1. Fetch `GET https://api.<domain>/.well-known/jwks.json` at start and cache it;
+1. Fetch `GET https://api.finalclues.com/.well-known/jwks.json` at start and cache it;
    refetch at most once a minute when a token carries an unknown `kid`.
 2. Check signature, `alg == ES256`, `iss`, `aud`, `exp` (60 s leeway), `iat`.
 3. Then apply the session rules in C3 (`plan`, `mins_left`, `ver`).

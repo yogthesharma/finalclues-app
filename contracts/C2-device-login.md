@@ -15,8 +15,8 @@ OAuth 2.0 Device Authorization Grant (RFC 8628), JSON instead of form bodies.
 {
   "device_code": "fdc_…",
   "user_code": "WDJB-MJHT",
-  "verification_uri": "https://<domain>/device",
-  "verification_uri_complete": "https://<domain>/device?code=WDJB-MJHT",
+  "verification_uri": "https://finalclues.com/device",
+  "verification_uri_complete": "https://finalclues.com/device?code=WDJB-MJHT",
   "expires_in": 600,
   "interval": 5
 }

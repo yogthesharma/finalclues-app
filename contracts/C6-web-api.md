@@ -1,12 +1,12 @@
 # C6 — Website dashboard ↔ fox-api browser API (v3)
 
 The fox-site `/account` dashboard is a static Next.js page that runs in the
-browser on `https://<domain>` and calls fox-api on `https://api.<domain>` with
+browser on `https://finalclues.com` and calls fox-api on `https://api.finalclues.com` with
 the user's **Django session cookie** (not the C1 JWT, which is for the app).
 
 ## Cookies, CORS, CSRF
 
-- Session and CSRF cookies are set on `COOKIE_DOMAIN` (`.<domain>`),
+- Session and CSRF cookies are set on `COOKIE_DOMAIN` (`.finalclues.com`),
   `SameSite=Lax`, `Secure` in production. `csrftoken` is readable by JS.
 - CORS on `/api/web/*` only: allowed origins = `SITE_URL` plus
   `CORS_ALLOWED_ORIGINS`; credentials allowed.
@@ -23,7 +23,7 @@ Superseded by C8: the sign-in screens are on fox-site (`/signin`). The flow
 below still works as a fallback.
 
 Signed out, the site links to
-`https://api.<domain>/accounts/login/?next=<SITE_URL>/account/`, which
+`https://api.finalclues.com/accounts/login/?next=<SITE_URL>/account/`, which
 redirects (query kept) to the passwordless email-code page
 `/accounts/email-code/` with Google/GitHub buttons. There is no password
 sign-in or sign-up. After
@@ -31,7 +31,7 @@ sign-in fox-api redirects only to same-origin paths or to hosts in
 `ALLOWED_HOSTS` + `CSRF_TRUSTED_ORIGINS` (which include `SITE_URL`); anything
 else goes to `SITE_URL/account/`.
 
-## Endpoints (all under `https://api.<domain>/api/web`)
+## Endpoints (all under `https://api.finalclues.com/api/web`)
 
 | Method | Path | Auth | Response |
 |---|---|---|---|
