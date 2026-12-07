@@ -407,7 +407,7 @@ impl Session {
     }
 
     /// Clear `account.device_id` / `account.email` in memory and in
-    /// `config.toml`, exactly like `foxai logout`.
+    /// `config.toml`, exactly like `finalclues logout`.
     fn clear_account_config(&self) {
         {
             let mut config = self.config.lock().expect("config mutex is not poisoned");
@@ -618,7 +618,7 @@ impl Session {
         });
     }
 
-    /// The resolved `foxai-audio-tap` helper path.
+    /// The resolved `finalclues-audio-tap` helper path.
     fn helper_path(&self) -> PathBuf {
         let exe = std::env::current_exe().ok();
         let exe_dir = exe.as_deref().and_then(Path::parent);
@@ -626,7 +626,11 @@ impl Session {
         mapping::resolve_helper_path(exe_dir.unwrap_or(Path::new(".")), env.as_deref(), |path| {
             path.exists()
         })
-        .unwrap_or_else(|| exe_dir.unwrap_or(Path::new(".")).join("foxai-audio-tap"))
+        .unwrap_or_else(|| {
+            exe_dir
+                .unwrap_or(Path::new("."))
+                .join("finalclues-audio-tap")
+        })
     }
 
     /// `session.reset` plus clearing the panels.

@@ -42,16 +42,16 @@ impl Default for PollTiming {
 #[derive(Debug, Error)]
 pub enum AuthError {
     /// There is no stored refresh token.
-    #[error("not logged in; please run `foxai login`")]
+    #[error("not logged in; please run `finalclues login`")]
     NotLoggedIn,
     /// fox-api rejected the refresh token; it has been deleted.
-    #[error("your session has expired; please run `foxai login`")]
+    #[error("your session has expired; please run `finalclues login`")]
     SessionExpired,
     /// The user clicked Deny on the device page.
     #[error("login was denied")]
     LoginDenied,
     /// The device code expired before the user approved it.
-    #[error("the login code expired; run `foxai login` again")]
+    #[error("the login code expired; run `finalclues login` again")]
     CodeExpired,
     /// The user cancelled the pending login.
     #[error("login cancelled")]

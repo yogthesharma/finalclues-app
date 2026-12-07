@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Build and package a macOS release of Fox AI.
+# Build and package a macOS release of FinalClues.
 #
 # Usage: scripts/package-macos.sh <version> <arch>
 #   <version>  version without the leading `v`, for example 0.1.0
 #   <arch>     arm64 or x64
 #
 # Output:
-#   dist/foxai-<version>-macos-<arch>.tar.gz
-#   dist/foxai-<version>-macos-<arch>.tar.gz.sha256
+#   dist/finalclues-<version>-macos-<arch>.tar.gz
+#   dist/finalclues-<version>-macos-<arch>.tar.gz.sha256
 #
-# The tarball contains `foxai` and `FoxAI.app` at its root, which is what
-# `foxai update` and the website's install.sh expect.
+# The tarball contains `finalclues` and `FinalClues.app` at its root, which is what
+# `finalclues update` and the website's install.sh expect.
 #
 # Environment:
 #   MACOS_SIGN_IDENTITY  codesign identity (for example
-#                        "Developer ID Application: Fox AI (TEAMID)").
+#                        "Developer ID Application: FinalClues (TEAMID)").
 #                        When unset the build is ad-hoc signed and macOS
 #                        resets Screen Recording/Microphone permissions on
 #                        every update.
@@ -58,10 +58,10 @@ if ! command -v cargo-tauri >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> Building foxai ($target)"
+echo "==> Building finalclues ($target)"
 cargo build --release --target "$target" -p foxai-cli
 
-echo "==> Building the FoxAI.app bundle ($target)"
+echo "==> Building the FinalClues.app bundle ($target)"
 # tauri-cli resolves the app from its working directory, so build from the app
 # crate; the workspace target directory stays at the repository root.
 ( cd crates/foxai-app && cargo tauri build --bundles app --target "$target" )
@@ -96,7 +96,7 @@ echo "==> Building the audio helper ($swift_arch)"
 native_dir="native/macos-audio-tap"
 helper_dir="$native_dir/.build"
 mkdir -p "$helper_dir"
-helper="$helper_dir/foxai-audio-tap-$arch"
+helper="$helper_dir/finalclues-audio-tap-$arch"
 # The helper uses the macOS 14.2 Core Audio process-tap API, so both arches
 # target macOS 14.2; a lower deployment target does not compile. Cross-building
 # to x86_64 from an arm64 host works because Xcode ships the x86_64 SDK slice.
@@ -104,16 +104,16 @@ swiftc -O -swift-version 5 -target "$swift_arch-apple-macos14.2" \
   "$native_dir/main.swift" -o "$helper" \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$native_dir/Info.plist"
 # Ad-hoc signature with a stable identifier so macOS remembers the permission.
-codesign --force --sign - --identifier com.foxai.audio-tap "$helper"
+codesign --force --sign - --identifier com.finalclues.audio-tap "$helper"
 
 echo "==> Staging the archive"
 dist_dir="dist"
 staging="$dist_dir/staging-macos-$arch"
 rm -rf "$staging"
 mkdir -p "$staging"
-cp "target/$target/release/foxai" "$staging/foxai"
-cp -R "$app_source" "$staging/FoxAI.app"
-cp "$helper" "$staging/FoxAI.app/Contents/MacOS/foxai-audio-tap"
+cp "target/$target/release/finalclues" "$staging/finalclues"
+cp -R "$app_source" "$staging/FinalClues.app"
+cp "$helper" "$staging/FinalClues.app/Contents/MacOS/finalclues-audio-tap"
 
 echo "==> Signing"
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
@@ -123,14 +123,14 @@ else
   echo "warning: MACOS_SIGN_IDENTITY is not set; signing ad-hoc." >&2
   echo "warning: macOS will reset Screen Recording and Microphone permissions on every update." >&2
 fi
-codesign "${sign_args[@]}" "$staging/FoxAI.app"
-codesign "${sign_args[@]}" "$staging/foxai"
+codesign "${sign_args[@]}" "$staging/FinalClues.app"
+codesign "${sign_args[@]}" "$staging/finalclues"
 
 echo "==> Creating the tarball"
 mkdir -p "$dist_dir"
-tarball="$dist_dir/foxai-$version-macos-$arch.tar.gz"
+tarball="$dist_dir/finalclues-$version-macos-$arch.tar.gz"
 rm -f "$tarball" "$tarball.sha256"
-( cd "$staging" && tar -czf "$repo_root/$tarball" foxai FoxAI.app )
+( cd "$staging" && tar -czf "$repo_root/$tarball" finalclues FinalClues.app )
 rm -rf "$staging"
 
 if command -v shasum >/dev/null 2>&1; then

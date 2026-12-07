@@ -1,17 +1,17 @@
-# Fox AI desktop client (Rust)
+# FinalClues desktop client (Rust)
 
-The Rust side of the Fox AI desktop client. It ships as a small `foxai`
+The Rust side of the FinalClues desktop client. It ships as a small `finalclues`
 command line tool plus a `foxai-core` library that the Tauri application will
 reuse for configuration, authentication and API access.
 
 - `crates/foxai-core` — configuration, platform paths, keychain token storage,
   and the typed fox-api client for contracts C1 (tokens), C2 (device login) and
   C5 (privacy notice). No UI dependencies.
-- `crates/foxai-cli` — the `foxai` binary.
-- The Tauri app (`foxai-app`) is not part of this repository yet. `foxai start`
-  and `foxai settings` already know how to launch it.
+- `crates/foxai-cli` — the `finalclues` binary.
+- The Tauri app (`foxai-app`) is not part of this repository yet. `finalclues start`
+  and `finalclues settings` already know how to launch it.
 
-Interfaces with the other Fox AI projects are fixed in `contracts/`. The
+Interfaces with the other FinalClues projects are fixed in `contracts/`. The
 `legacy/` directory is the Electron app being ported and is never built.
 
 ## Build and verify
@@ -33,44 +33,44 @@ The same three checks run on macOS and Windows in
 
 | Command | What it does |
 |---|---|
-| `foxai setup` | Show the current privacy notice, ask for acceptance, sign in if needed, then ask for microphone, language and project folder. Declining the notice exits non-zero and no login request is made. |
-| `foxai login [--no-browser]` | OAuth 2.0 device flow (C2). Prints the code and verification URL, opens the browser unless `--no-browser`, stores the refresh token in the keychain and saves the device id and email in the config. |
-| `foxai logout` | Revoke this device (network errors are ignored) and delete the keychain entry. |
-| `foxai whoami` | `GET /api/me`, showing email, balance and devices. |
-| `foxai buy` | Open `<account.site_url>/account/` in the browser to add credits. |
-| `foxai config get <key>` | Print one value. |
-| `foxai config set <key> <value>` | Validate and set one value. |
-| `foxai config list` | Print every known value plus unknown keys preserved from the file. |
-| `foxai config edit` | Open the file in `$VISUAL`, `$EDITOR`, or the platform editor (`open -t` on macOS, `notepad` on Windows). |
-| `foxai config path` | Print the configuration file path. |
-| `foxai start` | Launch the GUI detached, with output in `app.log` and a pidfile. Refuses to start twice. |
-| `foxai stop` | Terminate the GUI (`SIGTERM` / `taskkill`) and remove the pidfile. |
-| `foxai status` | Whether the app is running, the signed-in email and the balance (or `not logged in`), and the config path. |
-| `foxai logs [-f] [-n N]` | Show the last `N` (default 50) lines of the app log; `-f` follows it. |
-| `foxai settings` | Same launcher as `start` with `--settings`. |
-| `foxai update [--check]` | Check `<account.download_url>/releases/latest.json` for a newer version. `--check` only reports it; otherwise the tarball is downloaded, checksum-verified and installed over `foxai` and `~/Applications/FoxAI.app`. |
-| `foxai version` | Client version and platform (`macos-arm64`, `macos-x64`, `windows-x64`, …). |
+| `finalclues setup` | Show the current privacy notice, ask for acceptance, sign in if needed, then ask for microphone, language and project folder. Declining the notice exits non-zero and no login request is made. |
+| `finalclues login [--no-browser]` | OAuth 2.0 device flow (C2). Prints the code and verification URL, opens the browser unless `--no-browser`, stores the refresh token in the keychain and saves the device id and email in the config. |
+| `finalclues logout` | Revoke this device (network errors are ignored) and delete the keychain entry. |
+| `finalclues whoami` | `GET /api/me`, showing email, balance and devices. |
+| `finalclues buy` | Open `<account.site_url>/account/` in the browser to add credits. |
+| `finalclues config get <key>` | Print one value. |
+| `finalclues config set <key> <value>` | Validate and set one value. |
+| `finalclues config list` | Print every known value plus unknown keys preserved from the file. |
+| `finalclues config edit` | Open the file in `$VISUAL`, `$EDITOR`, or the platform editor (`open -t` on macOS, `notepad` on Windows). |
+| `finalclues config path` | Print the configuration file path. |
+| `finalclues start` | Launch the GUI detached, with output in `app.log` and a pidfile. Refuses to start twice. |
+| `finalclues stop` | Terminate the GUI (`SIGTERM` / `taskkill`) and remove the pidfile. |
+| `finalclues status` | Whether the app is running, the signed-in email and the balance (or `not logged in`), and the config path. |
+| `finalclues logs [-f] [-n N]` | Show the last `N` (default 50) lines of the app log; `-f` follows it. |
+| `finalclues settings` | Same launcher as `start` with `--settings`. |
+| `finalclues update [--check]` | Check `<account.download_url>/releases/latest.json` for a newer version. `--check` only reports it; otherwise the tarball is downloaded, checksum-verified and installed over `finalclues` and `~/Applications/FinalClues.app`. |
+| `finalclues version` | Client version and platform (`macos-arm64`, `macos-x64`, `windows-x64`, …). |
 
 The client string sent to the backend is `fox-app/<version>`.
 
-`foxai start` looks for the GUI in this order: `$FOXAI_APP_BIN`; the executable
-inside `~/Applications/FoxAI.app` (the bundle installed by the release tarball,
-whose binary in `Contents/MacOS` is started directly so `foxai stop` and
-`foxai status` keep working); then `foxai-app` (`foxai-app.exe` on Windows)
-next to the `foxai` binary for development builds. If none exists the command
+`finalclues start` looks for the GUI in this order: `$FOXAI_APP_BIN`; the executable
+inside `~/Applications/FinalClues.app` (the bundle installed by the release tarball,
+whose binary in `Contents/MacOS` is started directly so `finalclues stop` and
+`finalclues status` keep working); then `foxai-app` (`foxai-app.exe` on Windows)
+next to the `finalclues` binary for development builds. If none exists the command
 prints a "GUI not installed yet" message and exits non-zero. GUI output goes to
-`<data dir>/logs/app.log`; the pidfile is `<data dir>/foxai.pid`.
+`<data dir>/logs/app.log`; the pidfile is `<data dir>/finalclues.pid`.
 
 ## Configuration
 
-**Path:** `~/.config/foxai/config.toml` on macOS, `%APPDATA%\foxai\config.toml`
-on Windows, `$XDG_CONFIG_HOME/foxai/config.toml` (usually `~/.config`) on other
+**Path:** `~/.config/finalclues/config.toml` on macOS, `%APPDATA%\finalclues\config.toml`
+on Windows, `$XDG_CONFIG_HOME/finalclues/config.toml` (usually `~/.config`) on other
 Unix systems. A macOS install deliberately uses `~/.config` rather than
 `~/Library/Application Support`, matching the path documented to users and
 `AGENTS.md`.
 
 **Secrets:** the refresh token is never written here. It lives in the OS
-keychain (service `foxai`, account `refresh_token`). The access token is kept
+keychain (service `finalclues`, account `refresh_token`). The access token is kept
 in memory for the lifetime of one command only.
 
 The default URLs point at the production domain, `finalclues.com` (the
@@ -86,10 +86,10 @@ the file only contains some of them.
 |---|---|---|---|
 | `account.api_base_url` | string | `https://api.finalclues.com` | fox-api base URL |
 | `account.realtime_url` | string | `wss://rt.finalclues.com/ws` | fox-realtime WebSocket URL |
-| `account.download_url` | string | `https://dl.finalclues.com` | base URL serving `releases/latest.json` for `foxai update` |
-| `account.site_url` | string | `https://finalclues.com` | website base URL for the account page and `foxai buy` |
+| `account.download_url` | string | `https://dl.finalclues.com` | base URL serving `releases/latest.json` for `finalclues update` |
+| `account.site_url` | string | `https://finalclues.com` | website base URL for the account page and `finalclues buy` |
 | `account.device_id` | string | `""` | device id assigned at login (written automatically) |
-| `account.email` | string | `""` | email cached at login for `foxai status` |
+| `account.email` | string | `""` | email cached at login for `finalclues status` |
 | `voice.capture_mic` | bool | `true` | capture the microphone as well as system audio |
 | `voice.programming_language` | string | `"python"` | preferred language for answers |
 | `voice.auto_screenshot` | bool | `true` | allow screenshots when a question refers to the screen |
@@ -123,14 +123,14 @@ comments, because writes go through `toml_edit`.
 
 ## Self-update
 
-`foxai update` fetches `<account.download_url>/releases/latest.json` (see
+`finalclues update` fetches `<account.download_url>/releases/latest.json` (see
 `docs/releasing.md` for the manifest format and the release pipeline), compares
 its `version` with the running version using semver, and — when a newer version
 exists — downloads the tarball for the current platform, verifies its SHA-256,
-stops the running app (`foxai stop`), then replaces the `foxai` binary (staged
+stops the running app (`finalclues stop`), then replaces the `finalclues` binary (staged
 next to the target and renamed, so a failure keeps the old binary) and
-`~/Applications/FoxAI.app` (the old bundle is moved to a backup, restored if
-the swap fails). `foxai update --check` only prints whether a newer version is
+`~/Applications/FinalClues.app` (the old bundle is moved to a backup, restored if
+the swap fails). `finalclues update --check` only prints whether a newer version is
 available. Windows is not supported yet and the command refuses with a clear
 message.
 
@@ -143,8 +143,8 @@ message.
 - **Refresh (C1):** the access token is refreshed when it has less than five
   minutes left. Every refresh rotates the refresh token; the new one is stored
   immediately. Any `401` deletes the stored token and reports "your session has
-  expired; run `foxai login`".
-- **Notice (C5):** `foxai setup` and `foxai login` fetch `GET /api/notice`,
+  expired; run `finalclues login`".
+- **Notice (C5):** `finalclues setup` and `finalclues login` fetch `GET /api/notice`,
   download and print the markdown, and ask for acceptance. Accepting calls
   `POST /api/notice/accept`, caches the returned access token and records the
   version in `[notice]`.

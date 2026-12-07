@@ -172,7 +172,7 @@ pub fn create_settings(app: &AppHandle, visible: bool) -> tauri::Result<WebviewW
     let area = active_work_area(app);
     let (x, y) = layout::settings_position(area, 400.0);
     let window = WebviewWindowBuilder::new(app, SETTINGS, webview_url("settings.html"))
-        .title("Fox AI Settings")
+        .title("FinalClues Settings")
         .inner_size(400.0, 380.0)
         .position(x, y)
         .transparent(true)
@@ -277,7 +277,7 @@ pub fn scroll_overlay(app: &AppHandle, dy: f64, dx: f64) {
 }
 
 /// Id of the menu-bar tray icon.
-pub const TRAY_ID: &str = "foxai-tray";
+pub const TRAY_ID: &str = "finalclues-tray";
 /// Id of the tray's Start/Stop listening item.
 pub const TRAY_VOICE_ID: &str = "voice";
 
@@ -290,7 +290,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
     tauri::tray::TrayIconBuilder::with_id(TRAY_ID)
         .icon_templated(icon)
-        .tooltip("Fox AI")
+        .tooltip("FinalClues")
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| handle_tray_menu(app, event.id.as_ref()))

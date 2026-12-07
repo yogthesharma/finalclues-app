@@ -1,9 +1,9 @@
-//! Self-update support for the `foxai` CLI.
+//! Self-update support for the `finalclues` CLI.
 //!
 //! The release pipeline publishes a `latest.json` manifest and one tarball per
 //! platform under `<download_url>/releases/`. This module fetches the manifest,
-//! compares versions, verifies the downloaded tarball and replaces the `foxai`
-//! binary and the `FoxAI.app` bundle.
+//! compares versions, verifies the downloaded tarball and replaces the `finalclues`
+//! binary and the `FinalClues.app` bundle.
 //!
 //! HTTP and the install locations are abstracted ([`HttpClient`] and
 //! [`InstallPaths`]) so the tests can run against a local `wiremock` server and
@@ -112,7 +112,7 @@ pub struct ReqwestHttp {
 }
 
 impl ReqwestHttp {
-    /// Build a client with the Fox AI user agent.
+    /// Build a client with the FinalClues user agent.
     pub fn new() -> Self {
         let client = reqwest::Client::builder()
             .user_agent(crate::platform::user_agent())
@@ -146,12 +146,12 @@ impl HttpClient for ReqwestHttp {
     }
 }
 
-/// Where the updater writes the new `foxai` binary and `FoxAI.app` bundle.
+/// Where the updater writes the new `finalclues` binary and `FinalClues.app` bundle.
 #[derive(Debug, Clone)]
 pub struct InstallPaths {
-    /// Path of the running `foxai` binary.
+    /// Path of the running `finalclues` binary.
     pub binary: PathBuf,
-    /// Path of the `FoxAI.app` bundle, normally `~/Applications/FoxAI.app`.
+    /// Path of the `FinalClues.app` bundle, normally `~/Applications/FinalClues.app`.
     pub app: PathBuf,
 }
 
@@ -162,7 +162,7 @@ impl InstallPaths {
         let home = dirs::home_dir().ok_or(UpdateError::NoHome)?;
         Ok(Self {
             binary,
-            app: home.join("Applications").join("FoxAI.app"),
+            app: home.join("Applications").join("FinalClues.app"),
         })
     }
 }
@@ -213,11 +213,11 @@ impl PreparedUpdate {
         &self.version
     }
 
-    /// Replace the installed `foxai` binary and `FoxAI.app` bundle.
+    /// Replace the installed `finalclues` binary and `FinalClues.app` bundle.
     ///
     /// Nothing under [`InstallPaths`] is touched before this call, so the
     /// caller can download and verify the update first and only then stop the
-    /// running app. The `foxai` binary is replaced atomically (staged next to
+    /// running app. The `finalclues` binary is replaced atomically (staged next to
     /// the target, then renamed); the app bundle is moved aside to a backup and
     /// restored if the replacement fails.
     pub fn apply(&self, paths: &InstallPaths) -> Result<(), UpdateError> {
@@ -263,13 +263,13 @@ pub async fn prepare<H: HttpClient>(
     let extract_dir = work_dir.join("extracted");
     extract_tar_gz(&tarball, &extract_dir)?;
 
-    let new_binary = extract_dir.join("foxai");
+    let new_binary = extract_dir.join("finalclues");
     if !new_binary.is_file() {
-        return Err(UpdateError::MissingEntry("foxai".to_owned()));
+        return Err(UpdateError::MissingEntry("finalclues".to_owned()));
     }
-    let new_app = extract_dir.join("FoxAI.app");
+    let new_app = extract_dir.join("FinalClues.app");
     if !new_app.is_dir() {
-        return Err(UpdateError::MissingEntry("FoxAI.app".to_owned()));
+        return Err(UpdateError::MissingEntry("FinalClues.app".to_owned()));
     }
 
     Ok(PreparedUpdate {
@@ -335,7 +335,7 @@ fn replace_binary(new_binary: &Path, target: &Path) -> Result<(), UpdateError> {
     let name = target
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("foxai");
+        .unwrap_or("finalclues");
     let staged = parent.join(format!(".{name}.new-{}", std::process::id()));
     if staged.exists() {
         fs::remove_file(&staged)?;
@@ -355,8 +355,8 @@ fn replace_app(new_app: &Path, target: &Path) -> Result<(), UpdateError> {
     fs::create_dir_all(parent)?;
 
     let pid = std::process::id();
-    let staged = parent.join(format!(".FoxAI.app.new-{pid}"));
-    let backup = parent.join(format!(".FoxAI.app.old-{pid}"));
+    let staged = parent.join(format!(".FinalClues.app.new-{pid}"));
+    let backup = parent.join(format!(".FinalClues.app.old-{pid}"));
     if staged.exists() {
         fs::remove_dir_all(&staged)?;
     }

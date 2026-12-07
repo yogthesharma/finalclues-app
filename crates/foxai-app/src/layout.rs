@@ -1,4 +1,4 @@
-//! Pure placement and sizing maths for the Fox AI overlay windows.
+//! Pure placement and sizing maths for the FinalClues overlay windows.
 //!
 //! Ported from the legacy Electron `managers/panel-layout.js` and the
 //! positioning code in `managers/window.manager.js`. Nothing here touches a

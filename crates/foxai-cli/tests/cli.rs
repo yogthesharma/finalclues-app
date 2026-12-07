@@ -23,8 +23,8 @@ impl TestEnv {
         }
     }
 
-    fn foxai(&self) -> Command {
-        let mut command = Command::cargo_bin("foxai").expect("foxai binary");
+    fn finalclues(&self) -> Command {
+        let mut command = Command::cargo_bin("finalclues").expect("finalclues binary");
         command
             .env("FOXAI_CONFIG_DIR", &self.config_dir)
             .env("FOXAI_DATA_DIR", &self.data_dir)
@@ -40,7 +40,7 @@ impl TestEnv {
 #[test]
 fn version_prints_client_version_and_platform() {
     let env = TestEnv::new();
-    env.foxai()
+    env.finalclues()
         .arg("version")
         .assert()
         .success()
@@ -56,25 +56,25 @@ fn version_prints_client_version_and_platform() {
 fn config_set_get_list_and_path_round_trip() {
     let env = TestEnv::new();
 
-    env.foxai()
+    env.finalclues()
         .args(["config", "set", "voice.capture_mic", "false"])
         .assert()
         .success()
         .stdout(predicate::str::contains("voice.capture_mic = false"));
 
-    env.foxai()
+    env.finalclues()
         .args(["config", "get", "voice.capture_mic"])
         .assert()
         .success()
         .stdout("false\n");
 
-    env.foxai()
+    env.finalclues()
         .args(["config", "get", "voice.programming_language"])
         .assert()
         .success()
         .stdout("python\n");
 
-    env.foxai()
+    env.finalclues()
         .args(["config", "list"])
         .assert()
         .success()
@@ -86,21 +86,21 @@ fn config_set_get_list_and_path_round_trip() {
         ));
 
     let path = env.config_file();
-    env.foxai()
+    env.finalclues()
         .args(["config", "path"])
         .assert()
         .success()
         .stdout(predicate::str::contains(path.to_string_lossy().to_string()));
 
     let text = std::fs::read_to_string(&path).expect("config written");
-    assert!(text.contains("# Fox AI configuration."));
+    assert!(text.contains("# FinalClues configuration."));
     assert!(text.contains("capture_mic = false"));
 }
 
 #[test]
 fn config_set_rejects_unknown_keys_with_a_helpful_message() {
     let env = TestEnv::new();
-    env.foxai()
+    env.finalclues()
         .args(["config", "set", "voice.nope", "true"])
         .assert()
         .failure()
@@ -112,7 +112,7 @@ fn config_set_rejects_unknown_keys_with_a_helpful_message() {
 #[test]
 fn config_set_rejects_wrong_types() {
     let env = TestEnv::new();
-    env.foxai()
+    env.finalclues()
         .args(["config", "set", "voice.capture_mic", "sometimes"])
         .assert()
         .failure()
@@ -122,7 +122,7 @@ fn config_set_rejects_wrong_types() {
 #[test]
 fn status_reports_not_running_and_not_logged_in() {
     let env = TestEnv::new();
-    env.foxai()
+    env.finalclues()
         .arg("status")
         .assert()
         .success()
@@ -133,7 +133,7 @@ fn status_reports_not_running_and_not_logged_in() {
             env.config_file().to_string_lossy().to_string(),
         ));
 
-    assert!(!env.data_dir.join("foxai.pid").exists());
+    assert!(!env.data_dir.join("finalclues.pid").exists());
 }
 
 #[test]
@@ -141,11 +141,11 @@ fn buy_without_a_site_url_explains_how_to_set_it() {
     let env = TestEnv::new();
     // The default now points at the production site, so blank it out to reach
     // the "not configured" path.
-    env.foxai()
+    env.finalclues()
         .args(["config", "set", "account.site_url", ""])
         .assert()
         .success();
-    env.foxai()
+    env.finalclues()
         .arg("buy")
         .assert()
         .success()
@@ -156,14 +156,14 @@ fn buy_without_a_site_url_explains_how_to_set_it() {
 #[test]
 fn config_site_url_round_trips() {
     let env = TestEnv::new();
-    env.foxai()
+    env.finalclues()
         .args(["config", "set", "account.site_url", "https://fox.example"])
         .assert()
         .success()
         .stdout(predicate::str::contains(
             "account.site_url = https://fox.example",
         ));
-    env.foxai()
+    env.finalclues()
         .args(["config", "get", "account.site_url"])
         .assert()
         .success()

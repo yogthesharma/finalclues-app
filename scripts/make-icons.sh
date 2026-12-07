@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate the Fox AI app icons from the shared brand logo.
+# Regenerate the FinalClues app icons from the shared brand logo.
 #
 # The logo (contracts/brand/logo.svg, a single path drawn with currentColor) is
 # composed in the brand primary #c96442, centred on a transparent square canvas

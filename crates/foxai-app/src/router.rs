@@ -1,4 +1,4 @@
-//! Turns parsed [`ServerFrame`]s into Tauri events for the Fox AI windows.
+//! Turns parsed [`ServerFrame`]s into Tauri events for the FinalClues windows.
 //!
 //! This is the Rust port of the legacy Electron `main/backend-bridge.js`
 //! dispatch table: each frame type produces the same window updates the

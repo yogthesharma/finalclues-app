@@ -98,10 +98,10 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: foxai-macos-${{ matrix.arch }}
+          name: finalclues-macos-${{ matrix.arch }}
           path: |
-            dist/foxai-*.tar.gz
-            dist/foxai-*.tar.gz.sha256
+            dist/finalclues-*.tar.gz
+            dist/finalclues-*.tar.gz.sha256
           if-no-files-found: error
 
       - name: Delete the temporary keychain
@@ -161,10 +161,10 @@ jobs:
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" \
-              dist/foxai-*.tar.gz dist/foxai-*.tar.gz.sha256 --clobber
+              dist/finalclues-*.tar.gz dist/finalclues-*.tar.gz.sha256 --clobber
           else
             gh release create "$GITHUB_REF_NAME" \
-              --title "Fox AI $VERSION" \
+              --title "FinalClues $VERSION" \
               --generate-notes \
-              dist/foxai-*.tar.gz dist/foxai-*.tar.gz.sha256
+              dist/finalclues-*.tar.gz dist/finalclues-*.tar.gz.sha256
           fi

@@ -1,8 +1,8 @@
-//! The Fox AI configuration file.
+//! The FinalClues configuration file.
 //!
 //! `config.toml` holds user preferences only. It is parsed into typed structs
 //! for reading, and edited through [`toml_edit`] so that comments and unknown
-//! keys written by a newer version of the app survive a `foxai config set`.
+//! keys written by a newer version of the app survive a `finalclues config set`.
 //!
 //! Keys are addressed as dotted paths (`voice.capture_mic`) and are checked
 //! against the schema in [`KEYS`] before anything is written.
@@ -22,9 +22,9 @@ pub const DEFAULT_API_BASE_URL: &str = "https://api.finalclues.com";
 /// Production fox-realtime WebSocket URL (the contracts' `wss://rt.<domain>/ws`).
 pub const DEFAULT_REALTIME_URL: &str = "wss://rt.finalclues.com/ws";
 /// Base URL that serves `releases/latest.json` and the release tarballs for
-/// `foxai update` (the contracts' download host, `https://dl.<domain>`).
+/// `finalclues update` (the contracts' download host, `https://dl.<domain>`).
 pub const DEFAULT_DOWNLOAD_URL: &str = "https://dl.finalclues.com";
-/// Base URL of the Fox AI website (`<SITE_URL>` in the contracts), used for the
+/// Base URL of the FinalClues website (`<SITE_URL>` in the contracts), used for the
 /// `/account/` page and for buying minutes. Override with `account.site_url`.
 pub const DEFAULT_SITE_URL: &str = "https://finalclues.com";
 
@@ -172,7 +172,7 @@ pub struct KeySpec {
     pub path: &'static str,
     /// Type of the value.
     pub kind: ValueKind,
-    /// One-line description shown by `foxai config list` and docs.
+    /// One-line description shown by `finalclues config list` and docs.
     pub description: &'static str,
 }
 
@@ -191,7 +191,7 @@ pub const KEYS: &[KeySpec] = &[
     KeySpec {
         path: "account.download_url",
         kind: ValueKind::String,
-        description: "base URL serving releases/latest.json for `foxai update`",
+        description: "base URL serving releases/latest.json for `finalclues update`",
     },
     KeySpec {
         path: "account.site_url",
@@ -206,7 +206,7 @@ pub const KEYS: &[KeySpec] = &[
     KeySpec {
         path: "account.email",
         kind: ValueKind::String,
-        description: "email cached at login for `foxai status`",
+        description: "email cached at login for `finalclues status`",
     },
     KeySpec {
         path: "voice.capture_mic",
@@ -221,7 +221,7 @@ pub const KEYS: &[KeySpec] = &[
     KeySpec {
         path: "voice.auto_screenshot",
         kind: ValueKind::Bool,
-        description: "allow Fox AI to take screenshots when a question refers to the screen",
+        description: "allow FinalClues to take screenshots when a question refers to the screen",
     },
     KeySpec {
         path: "voice.stt_keyterms",
@@ -231,7 +231,7 @@ pub const KEYS: &[KeySpec] = &[
     KeySpec {
         path: "project.workspace_dir",
         kind: ValueKind::String,
-        description: "project folder to share with Fox AI (empty disables project mode)",
+        description: "project folder to share with FinalClues (empty disables project mode)",
     },
     KeySpec {
         path: "profile.resume_path",
@@ -284,14 +284,14 @@ pub struct AccountConfig {
     pub api_base_url: String,
     /// WebSocket URL of fox-realtime.
     pub realtime_url: String,
-    /// Base URL serving the release manifest and tarballs for `foxai update`.
+    /// Base URL serving the release manifest and tarballs for `finalclues update`.
     pub download_url: String,
-    /// Base URL of the Fox AI website (`<SITE_URL>`), used for the account
+    /// Base URL of the FinalClues website (`<SITE_URL>`), used for the account
     /// page and buying minutes.
     pub site_url: String,
     /// Device id assigned by fox-api at login. Not a secret.
     pub device_id: String,
-    /// Last email returned by fox-api, used by `foxai status`.
+    /// Last email returned by fox-api, used by `finalclues status`.
     pub email: String,
 }
 
@@ -316,7 +316,7 @@ pub struct VoiceConfig {
     pub capture_mic: bool,
     /// Preferred programming language for answers.
     pub programming_language: String,
-    /// Allow Fox AI to take screenshots when the other side refers to the screen.
+    /// Allow FinalClues to take screenshots when the other side refers to the screen.
     pub auto_screenshot: bool,
     /// Terms passed to the speech-to-text provider to improve recognition.
     pub stt_keyterms: Vec<String>,
@@ -494,7 +494,7 @@ pub fn key_spec(key: &str) -> Option<KeySpec> {
     KEYS.iter().copied().find(|spec| spec.path == key)
 }
 
-/// Every key accepted by `foxai config set`, sorted.
+/// Every key accepted by `finalclues config set`, sorted.
 pub fn valid_keys() -> Vec<String> {
     let mut keys: Vec<String> = KEYS.iter().map(|spec| spec.path.to_owned()).collect();
     keys.extend(shortcut_specs().map(|spec| spec.path.to_owned()));
@@ -679,22 +679,22 @@ fn format_value(value: &toml::Value) -> String {
 
 /// The default file written when no configuration exists yet. Keeping this as
 /// text (instead of serializing [`Config`]) gives new files useful comments.
-const DEFAULT_CONFIG: &str = r#"# Fox AI configuration.
+const DEFAULT_CONFIG: &str = r#"# FinalClues configuration.
 # The refresh token is stored in the OS keychain, never in this file.
-# `foxai config set <key> <value>` edits this file without losing comments.
+# `finalclues config set <key> <value>` edits this file without losing comments.
 
 [account]
 # Base URL of fox-api.
 api_base_url = "https://api.finalclues.com"
 # WebSocket URL of fox-realtime.
 realtime_url = "wss://rt.finalclues.com/ws"
-# Base URL serving releases/latest.json and the tarballs for `foxai update`.
+# Base URL serving releases/latest.json and the tarballs for `finalclues update`.
 download_url = "https://dl.finalclues.com"
-# Website base URL (the account page and `foxai buy`).
+# Website base URL (the account page and `finalclues buy`).
 site_url = "https://finalclues.com"
-# Set automatically by `foxai login`.
+# Set automatically by `finalclues login`.
 device_id = ""
-# Set automatically by `foxai login`; shown by `foxai status`.
+# Set automatically by `finalclues login`; shown by `finalclues status`.
 email = ""
 
 [voice]

@@ -1,4 +1,4 @@
-//! Audio and screen capture plus the workspace scanner for Fox AI.
+//! Audio and screen capture plus the workspace scanner for FinalClues.
 //!
 //! - [`audio`] runs the macOS `macos-audio-tap` sidecar and produces 32 ms
 //!   PCM frames for system audio and the microphone.

@@ -1,9 +1,9 @@
-//! Cross-platform locations used by Fox AI.
+//! Cross-platform locations used by FinalClues.
 //!
-//! The configuration lives in `~/.config/foxai/config.toml` on macOS (not
+//! The configuration lives in `~/.config/finalclues/config.toml` on macOS (not
 //! `~/Library/Application Support`, so that the path documented to users stays
-//! the same on every Unix), `%APPDATA%\foxai\config.toml` on Windows and
-//! `$XDG_CONFIG_HOME/foxai/config.toml` elsewhere.
+//! the same on every Unix), `%APPDATA%\finalclues\config.toml` on Windows and
+//! `$XDG_CONFIG_HOME/finalclues/config.toml` elsewhere.
 //!
 //! Two environment variables exist mainly for tests and development:
 //!
@@ -36,7 +36,7 @@ fn env_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Directory holding the Fox AI configuration.
+/// Directory holding the FinalClues configuration.
 pub fn config_dir() -> Result<PathBuf, PathError> {
     if let Some(dir) = env_path("FOXAI_CONFIG_DIR") {
         return Ok(dir);
@@ -45,12 +45,14 @@ pub fn config_dir() -> Result<PathBuf, PathError> {
     #[cfg(target_os = "macos")]
     {
         let home = dirs::home_dir().ok_or(PathError::Home)?;
-        Ok(home.join(".config").join("foxai"))
+        Ok(home.join(".config").join("finalclues"))
     }
 
     #[cfg(not(target_os = "macos"))]
     {
-        Ok(dirs::config_dir().ok_or(PathError::Config)?.join("foxai"))
+        Ok(dirs::config_dir()
+            .ok_or(PathError::Config)?
+            .join("finalclues"))
     }
 }
 
@@ -64,7 +66,9 @@ pub fn data_dir() -> Result<PathBuf, PathError> {
     if let Some(dir) = env_path("FOXAI_DATA_DIR") {
         return Ok(dir);
     }
-    Ok(dirs::data_local_dir().ok_or(PathError::Data)?.join("foxai"))
+    Ok(dirs::data_local_dir()
+        .ok_or(PathError::Data)?
+        .join("finalclues"))
 }
 
 /// Directory holding application logs.
@@ -79,7 +83,7 @@ pub fn app_log_file() -> Result<PathBuf, PathError> {
 
 /// Pidfile of the GUI process.
 pub fn pid_file() -> Result<PathBuf, PathError> {
-    Ok(data_dir()?.join("foxai.pid"))
+    Ok(data_dir()?.join("finalclues.pid"))
 }
 
 /// Create the parent directory of `path`, if there is one.

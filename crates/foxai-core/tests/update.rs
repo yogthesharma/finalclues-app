@@ -26,7 +26,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Build a `.tar.gz` with `foxai` and `FoxAI.app` at the archive root.
+/// Build a `.tar.gz` with `finalclues` and `FinalClues.app` at the archive root.
 fn build_tarball(binary: &[u8], plist: &str) -> Vec<u8> {
     let mut builder = tar::Builder::new(Vec::new());
 
@@ -35,8 +35,8 @@ fn build_tarball(binary: &[u8], plist: &str) -> Vec<u8> {
     binary_header.set_mode(0o755);
     binary_header.set_cksum();
     builder
-        .append_data(&mut binary_header, "foxai", binary)
-        .expect("append foxai");
+        .append_data(&mut binary_header, "finalclues", binary)
+        .expect("append finalclues");
 
     let mut plist_header = tar::Header::new_gnu();
     plist_header.set_size(plist.len() as u64);
@@ -45,7 +45,7 @@ fn build_tarball(binary: &[u8], plist: &str) -> Vec<u8> {
     builder
         .append_data(
             &mut plist_header,
-            "FoxAI.app/Contents/Info.plist",
+            "FinalClues.app/Contents/Info.plist",
             plist.as_bytes(),
         )
         .expect("append app");
@@ -70,7 +70,7 @@ async fn serve_release(
     tarball: &[u8],
     sha256: &str,
 ) -> LatestManifest {
-    let artifact_path = format!("/releases/{version}/foxai-{version}-{platform}.tar.gz");
+    let artifact_path = format!("/releases/{version}/finalclues-{version}-{platform}.tar.gz");
     let artifact_url = format!("{}{artifact_path}", server.uri());
 
     Mock::given(method("GET"))
@@ -96,11 +96,11 @@ async fn serve_release(
 }
 
 fn sample_paths(root: &Path) -> (InstallPaths, std::path::PathBuf) {
-    let binary = root.join("bin").join("foxai");
+    let binary = root.join("bin").join("finalclues");
     fs::create_dir_all(binary.parent().expect("bin dir")).expect("create bin");
     fs::write(&binary, b"old-binary").expect("old binary");
 
-    let app = root.join("Applications").join("FoxAI.app");
+    let app = root.join("Applications").join("FinalClues.app");
     fs::create_dir_all(app.join("Contents")).expect("create app");
     fs::write(app.join("Contents/Info.plist"), "old-plist").expect("old plist");
 
@@ -250,7 +250,7 @@ async fn newer_version_installs_binary_and_app() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with(".FoxAI.app")
+                .starts_with(".FinalClues.app")
         })
         .collect();
     assert!(leftovers.is_empty(), "leftover backups: {leftovers:?}");

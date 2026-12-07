@@ -25,7 +25,7 @@
   // ── Account (C8 §6) ──
   // Signing in runs the C2 device flow in Rust; this page only shows the user
   // code and the progress events. The balance wording comes from
-  // `foxai_core::balance` (via account_status), so the app and `foxai status`
+  // `foxai_core::balance` (via account_status), so the app and `finalclues status`
   // agree.
   let signInCode = null;
   let signingIn = false;
@@ -76,7 +76,7 @@
     el.innerHTML = "";
     const note = document.createElement("div");
     note.className = "muted";
-    note.textContent = "Waiting for approval… Enter this code on the Fox AI website:";
+    note.textContent = "Waiting for approval… Enter this code on the FinalClues website:";
     el.appendChild(note);
 
     const userCode = document.createElement("div");

@@ -40,7 +40,7 @@ pub fn user_agent() -> String {
 }
 
 /// A human-readable device name for the C2 device-code request: the machine
-/// hostname when the platform exposes one, otherwise a generic name. `foxai
+/// hostname when the platform exposes one, otherwise a generic name. `finalclues
 /// login` and the settings window both use it so the website's approval page
 /// shows the same device either way.
 pub fn device_name() -> String {
@@ -60,7 +60,7 @@ pub fn device_name() -> String {
         }
     }
 
-    format!("Fox AI on {}", platform())
+    format!("FinalClues on {}", platform())
 }
 
 #[cfg(test)]

@@ -2,9 +2,9 @@
 
 use clap::{Parser, Subcommand};
 
-/// Fox AI desktop client.
+/// FinalClues desktop client.
 #[derive(Debug, Parser)]
-#[command(name = "foxai", version, about = "Fox AI desktop client")]
+#[command(name = "finalclues", version, about = "FinalClues desktop client")]
 pub struct Cli {
     /// Subcommand to run.
     #[command(subcommand)]
@@ -34,9 +34,9 @@ pub enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
-    /// Launch the Fox AI app in the background.
+    /// Launch the FinalClues app in the background.
     Start,
-    /// Stop the running Fox AI app.
+    /// Stop the running FinalClues app.
     Stop,
     /// Show whether the app is running, who is signed in and the balance.
     Status,
@@ -49,9 +49,9 @@ pub enum Command {
         #[arg(short = 'n', long = "lines", default_value_t = 50)]
         lines: usize,
     },
-    /// Open the Fox AI settings window.
+    /// Open the FinalClues settings window.
     Settings,
-    /// Check for and install a newer Fox AI release.
+    /// Check for and install a newer FinalClues release.
     Update {
         /// Only report whether a newer version exists; do not install it.
         #[arg(long)]

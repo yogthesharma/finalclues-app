@@ -109,7 +109,7 @@ pub const SIGNED_OUT_CLOSE_REASON: &str = "This device was signed out.";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FatalReason {
-    /// No usable login; the user must run `foxai login`.
+    /// No usable login; the user must run `finalclues login`.
     NeedsLogin,
     /// The device (or its user) was signed out elsewhere; fox-realtime closed
     /// the session with `4401` and C3 says not to refresh (C8 §4).

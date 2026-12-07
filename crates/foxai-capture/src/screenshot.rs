@@ -52,7 +52,7 @@ pub enum CaptureError {
     /// macOS denied Screen Recording permission.
     #[error(
         "screen recording permission was denied: {detail}. \
-         Grant Fox AI access in System Settings > Privacy & Security > Screen Recording, \
+         Grant FinalClues access in System Settings > Privacy & Security > Screen Recording, \
          then restart."
     )]
     PermissionDenied {
@@ -128,7 +128,7 @@ fn map_capture_error(error: xcap::XCapError) -> CaptureError {
     classify_capture_failure(detail, screen_recording_allowed)
 }
 
-/// True when macOS says Fox AI may record the screen. When it is false, a
+/// True when macOS says FinalClues may record the screen. When it is false, a
 /// failed capture is a permission problem; when it is true, the failure is
 /// something else and must be reported as-is.
 #[cfg(target_os = "macos")]
