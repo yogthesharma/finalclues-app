@@ -2,7 +2,7 @@
 # Regenerate the FinalClues app icons from the shared brand logo.
 #
 # The logo (contracts/brand/logo.svg, a single path drawn with currentColor) is
-# composed in the brand primary #c96442, centred on a transparent square canvas
+# composed in the brand primary #644a40, centred on a transparent square canvas
 # with ~12% padding, then rasterised to the sizes referenced by
 # crates/foxai-app/tauri.conf.json.
 #
@@ -31,7 +31,7 @@ if [ ! -f "$SVG_SRC" ]; then
   cat > "$SVG_SRC" <<'SVG'
 <svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
   <g transform="translate(61.44 89.2343) scale(6.948571)">
-    <path d="M56 11.8L46.4 0H21.8L31.4 11.8L21.8 23.6L12.2 11.8L21.8 0H9.59999L0 11.8L9.59999 23.6L0 35.4L9.59999 47.2H34.3L24.6 35.4L34.3 23.6L43.9 35.4L34.3 47.2H46.4L56 35.4L46.4 23.6L56 11.8Z" fill="#c96442"/>
+    <path d="M56 11.8L46.4 0H21.8L31.4 11.8L21.8 23.6L12.2 11.8L21.8 0H9.59999L0 11.8L9.59999 23.6L0 35.4L9.59999 47.2H34.3L24.6 35.4L34.3 23.6L43.9 35.4L34.3 47.2H46.4L56 35.4L46.4 23.6L56 11.8Z" fill="#644a40"/>
   </g>
 </svg>
 SVG
