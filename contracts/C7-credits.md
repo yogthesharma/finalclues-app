@@ -1,6 +1,6 @@
 # C7 — Prepaid credits (v2)
 
-Fox AI has no subscription. Like OpenRouter, users keep a **USD balance**, top
+FinalClues has no subscription. Like OpenRouter, users keep a **USD balance**, top
 it up with any amount from **$5**, and live sessions spend it.
 
 ## Pricing (fox-api settings, never hard-coded in clients)

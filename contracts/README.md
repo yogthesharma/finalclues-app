@@ -1,6 +1,6 @@
-# Fox AI contracts (v1)
+# FinalClues contracts (v1)
 
-Interfaces between the four Fox AI projects. Every project keeps an identical
+Interfaces between the four FinalClues projects. Every project keeps an identical
 copy of this folder in `contracts/`. A change is made here first, the version
 in the changed file is bumped, and the copy is updated in every project that
 uses it in the same release.

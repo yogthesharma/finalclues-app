@@ -1,4 +1,4 @@
-# C2 — Device login for `foxai login` (v1)
+# C2 — Device login for `finalclues login` (v1)
 
 OAuth 2.0 Device Authorization Grant (RFC 8628), JSON instead of form bodies.
 
@@ -46,7 +46,7 @@ current notice (C5) the page shows it first.
 | `400` | `{"error": "authorization_pending"}` | keep polling |
 | `400` | `{"error": "slow_down"}` | add 5 s to the interval |
 | `400` | `{"error": "access_denied"}` | stop, "Login was denied" |
-| `400` | `{"error": "expired_token"}` | stop, "Code expired, run foxai login again" |
+| `400` | `{"error": "expired_token"}` | stop, "Code expired, run finalclues login again" |
 | `200` | see below | store tokens, done |
 
 `200`:
@@ -72,4 +72,4 @@ All need `Authorization: Bearer <access token>`.
 | `GET /api/me` | `{"id","email","plan","mins_left","balance_cents","cents_per_minute","notice_version","devices":[…]}` |
 | `POST /api/device/revoke` `{"device_id": "…"}` | revokes that device's refresh tokens; own device = logout |
 
-`foxai logout` calls revoke for its own device, then deletes the keychain entry.
+`finalclues logout` calls revoke for its own device, then deletes the keychain entry.

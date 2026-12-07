@@ -9,7 +9,7 @@ The notice is versioned with an integer `N`, starting at `1`.
 | fox-site | Publishes the text at `https://finalclues.com/notice/v<N>` (HTML) and `https://finalclues.com/notice/v<N>.md` (plain markdown for the CLI). Older versions stay online. |
 | fox-api | Setting `CURRENT_NOTICE_VERSION`. Stores acceptances. Puts the user's accepted version in the token (`ver`, C1). |
 | fox-realtime | Setting `MIN_NOTICE_VERSION`. Refuses `hello` with code `notice` when `ver` is lower (C3). |
-| fox-app | Shows the notice and records acceptance in `foxai setup`, on `foxai login`, and in the settings window. |
+| fox-app | Shows the notice and records acceptance in `finalclues setup`, on `finalclues login`, and in the settings window. |
 
 ## Accepting
 
@@ -29,7 +29,7 @@ the account exists.
 
 ## Flow in fox-app
 
-1. `foxai setup` / `foxai login` fetch `GET /api/notice`, download the
+1. `finalclues setup` / `finalclues login` fetch `GET /api/notice`, download the
    markdown, show it in the terminal, and ask "Accept? (y/N)". Declining stops
    setup; nothing is sent to the server except the decline being logged locally.
 2. On `hello.error` code `notice` the app opens the settings window on the
@@ -42,7 +42,7 @@ the account exists.
 - What is captured: screen (screenshots on request or when the other side
   refers to the screen), system audio, microphone, files in a chosen project
   folder, an uploaded résumé or profile.
-- Where it goes: Fox AI's servers, the speech-to-text provider and the AI model
+- Where it goes: FinalClues's servers, the speech-to-text provider and the AI model
   providers, only to produce answers; nothing is stored after the session
   except usage counts.
 - The user's duty to follow recording-consent laws and to tell or get consent

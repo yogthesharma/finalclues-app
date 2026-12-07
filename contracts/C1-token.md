@@ -43,7 +43,7 @@ starts signing with it, and keeps the old key published for 2 hours after.
   new refresh token and invalidates the old one.
 - Reuse of an already-rotated refresh token revokes the device (all its
   tokens) and returns `401 token_reused`.
-- fox-app stores it in the OS keychain (service `foxai`, account `refresh_token`),
+- fox-app stores it in the OS keychain (service `finalclues`, account `refresh_token`),
   never in `config.toml` or logs. The access token is kept in memory only.
 
 ## Refresh
@@ -61,7 +61,7 @@ starts signing with it, and keeps the old key published for 2 hours after.
 
 Errors: `401 invalid_token`, `401 token_reused`, `401 device_revoked`.
 On any 401 fox-app deletes the stored refresh token and asks the user to run
-`foxai login`.
+`finalclues login`.
 
 fox-app refreshes when the access token has less than 5 minutes left, and on
 `hello.error` with code `auth` (C3) once before giving up.

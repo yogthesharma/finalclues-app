@@ -53,7 +53,7 @@ it. The provider's verified email is the account email; an existing account
 with the same email is joined, not duplicated (`SOCIALACCOUNT_EMAIL_AUTHENTICATION`).
 `callback_url` must be on `SITE_URL` (checked by the adapter).
 
-## 3. Device approval (`foxai login`, C2 §2)
+## 3. Device approval (`finalclues login`, C2 §2)
 
 `verification_uri` becomes `<SITE_URL>/device` and
 `verification_uri_complete` `<SITE_URL>/device?code=WDJB-MJHT`. The site page
@@ -70,7 +70,7 @@ old `/device` page redirects to `<SITE_URL>/device` keeping `?code=`.
 
 ## 4. Revocation reaches live sessions
 
-When a device is revoked (dashboard, `foxai logout`, refresh-token reuse,
+When a device is revoked (dashboard, `finalclues logout`, refresh-token reuse,
 logout-everywhere, account deletion), fox-api sends, from the background
 worker with retries for 1 h:
 
@@ -101,6 +101,6 @@ admin log. The balance is forfeited; the confirmation screen says so.
 The settings window has an **Account** section: signed out → "Sign in" runs
 the C2 flow (opens the browser at `verification_uri_complete`, polls in the
 background, shows the code); signed in → email, balance (C7) and "Sign out"
-(= `foxai logout`). Signed-out start shows "Sign in to start" instead of an
+(= `finalclues logout`). Signed-out start shows "Sign in to start" instead of an
 error. A `4401` with the revoked message clears stored tokens and shows the
 signed-out state.

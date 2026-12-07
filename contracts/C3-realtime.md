@@ -145,10 +145,10 @@ changes; the server keeps an in-memory workspace with the same `files()`,
 | `1000` | normal | — |
 | `1001` / `1006` / `1011` | going away, network drop, server error | reconnect with resume |
 | `4400` | protocol error | log, reconnect without resume |
-| `4401` | auth | refresh token, reconnect; if refresh fails, ask for `foxai login` |
+| `4401` | auth | refresh token, reconnect; if refresh fails, ask for `finalclues login` |
 | `4403` | notice / plan / limit | show the reason; no automatic reconnect |
 | `4409` | replaced by another connection of this device | do not reconnect |
-| `4426` | client too old | tell the user to run `foxai update` |
+| `4426` | client too old | tell the user to run `finalclues update` |
 
 ## Session end
 

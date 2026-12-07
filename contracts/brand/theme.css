@@ -1,4 +1,4 @@
-/* Fox AI design tokens (shared by fox-site, fox-app, fox-api pages).
+/* FinalClues design tokens (shared by fox-site, fox-app, fox-api pages).
    Light is :root; dark is .dark (or prefers-color-scheme where a page has no
    toggle). Tailwind v4 projects also add the @theme inline block. */
 :root {
