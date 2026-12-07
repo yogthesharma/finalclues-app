@@ -1,6 +1,6 @@
 [package]
 name = "foxai-app"
-description = "The Fox AI desktop application (Tauri v2)"
+description = "The FinalClues desktop application (Tauri v2)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

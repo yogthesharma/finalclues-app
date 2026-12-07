@@ -1,4 +1,4 @@
-//! Audio capture through the macOS `foxai-audio-tap` helper sidecar.
+//! Audio capture through the macOS `finalclues-audio-tap` helper sidecar.
 //!
 //! The helper (see `native/macos-audio-tap/`) writes 16 kHz mono PCM16
 //! little-endian to stdout: system audio by default, or the microphone with
@@ -41,7 +41,7 @@ pub struct AudioFrame {
 pub struct AudioOptions {
     /// Spawn a second helper for the microphone (`--mic`).
     pub capture_mic: bool,
-    /// Path to the built `foxai-audio-tap` helper.
+    /// Path to the built `finalclues-audio-tap` helper.
     pub helper_path: PathBuf,
 }
 
@@ -57,7 +57,7 @@ pub enum AudioError {
     /// macOS refused system audio or microphone access.
     #[error(
         "recording permission was denied (channel {channel}): {detail}. \
-         Grant Fox AI access in System Settings > Privacy & Security, then restart."
+         Grant FinalClues access in System Settings > Privacy & Security, then restart."
     )]
     PermissionDenied {
         /// Channel that failed.
@@ -757,7 +757,7 @@ mod tests {
     fn missing_helper_is_reported_before_spawning() {
         let error = AudioCapture::start(AudioOptions {
             capture_mic: true,
-            helper_path: PathBuf::from("/definitely/not/here/foxai-audio-tap"),
+            helper_path: PathBuf::from("/definitely/not/here/finalclues-audio-tap"),
         })
         .expect_err("must fail");
         assert!(matches!(error, AudioError::HelperMissing(_)));
@@ -768,7 +768,7 @@ mod tests {
     fn windows_start_is_unsupported() {
         let error = AudioCapture::start(AudioOptions {
             capture_mic: true,
-            helper_path: PathBuf::from("C:/foxai-audio-tap.exe"),
+            helper_path: PathBuf::from("C:/finalclues-audio-tap.exe"),
         })
         .expect_err("must fail");
         assert!(matches!(error, AudioError::Unsupported));

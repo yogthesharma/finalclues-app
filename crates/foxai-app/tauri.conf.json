@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "FoxAI",
+  "productName": "FinalClues",
   "version": "0.1.0",
-  "identifier": "ai.fox.app",
+  "identifier": "com.finalclues.app",
   "build": {
     "frontendDist": "ui"
   },

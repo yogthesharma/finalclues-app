@@ -1,7 +1,7 @@
 //! Tauri commands used by the settings window.
 //!
 //! Configuration reads and writes go through [`foxai_core::config`] so the
-//! settings page edits exactly the same file as `foxai config`. Account status
+//! settings page edits exactly the same file as `finalclues config`. Account status
 //! and the privacy notice use the `foxai_core` auth/API clients.
 
 use std::path::{Path, PathBuf};
@@ -165,7 +165,7 @@ fn emit_settings(app: &tauri::AppHandle, event: &str, payload: Value) {
     }
 }
 
-/// Save the account fields exactly as `foxai login` does.
+/// Save the account fields exactly as `finalclues login` does.
 fn store_account(response: &DeviceTokenResponse) -> Result<(), String> {
     let path = config_path()?;
     let mut file = ConfigFile::load(&path).map_err(|error| error.to_string())?;
@@ -176,7 +176,7 @@ fn store_account(response: &DeviceTokenResponse) -> Result<(), String> {
     file.save().map_err(|error| error.to_string())
 }
 
-/// Every configurable key, with its current value, for `foxai config list`.
+/// Every configurable key, with its current value, for `finalclues config list`.
 #[tauri::command]
 pub fn config_list() -> Result<Vec<ConfigEntry>, String> {
     let file = load_config_file()?;
@@ -255,7 +255,7 @@ pub async fn account_status() -> Result<AccountStatus, String> {
 pub fn open_buy_page() -> Result<(), String> {
     let (_, config) = load_config()?;
     let url = foxai_core::config::account_url(&config.account.site_url)
-        .ok_or_else(|| "Set `account.site_url` to your Fox AI website URL first".to_owned())?;
+        .ok_or_else(|| "Set `account.site_url` to your FinalClues website URL first".to_owned())?;
     open::that(&url).map_err(|error| error.to_string())
 }
 
@@ -431,7 +431,7 @@ pub fn open_settings_account(app: tauri::AppHandle) {
     );
 }
 
-/// Sign out exactly like `foxai logout`: revoke this device, delete the stored
+/// Sign out exactly like `finalclues logout`: revoke this device, delete the stored
 /// refresh token, clear the cached account fields and show the signed-out
 /// state.
 #[tauri::command]
@@ -536,8 +536,8 @@ mod tests {
 
     #[test]
     fn diagram_path_defaults_to_data_dir() {
-        let path = diagram_path(None, Path::new("/data/foxai"), Path::new("/work"));
-        assert_eq!(path, PathBuf::from("/data/foxai/diagram.md"));
+        let path = diagram_path(None, Path::new("/data/finalclues"), Path::new("/work"));
+        assert_eq!(path, PathBuf::from("/data/finalclues/diagram.md"));
     }
 
     #[test]

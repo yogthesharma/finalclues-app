@@ -1,6 +1,6 @@
 //! File logging for the GUI.
 //!
-//! Writes to the same `app.log` that `foxai logs` tails, using
+//! Writes to the same `app.log` that `finalclues logs` tails, using
 //! [`foxai_core::paths`] for the location.
 
 use foxai_core::paths;

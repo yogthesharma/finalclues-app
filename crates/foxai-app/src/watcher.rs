@@ -106,22 +106,24 @@ mod tests {
 
     #[test]
     fn config_events_cover_atomic_saves_and_directory_events() {
-        let config = Path::new("/home/u/.config/foxai/config.toml");
+        let config = Path::new("/home/u/.config/finalclues/config.toml");
 
         // The exact path.
         assert!(paths_touch_config(&[config.to_path_buf()], config));
         // Atomic write-then-rename temp files in the same directory.
         assert!(paths_touch_config(
-            &[PathBuf::from("/home/u/.config/foxai/config.toml.tmp")],
+            &[PathBuf::from("/home/u/.config/finalclues/config.toml.tmp")],
             config
         ));
         assert!(paths_touch_config(
-            &[PathBuf::from("/home/u/.config/foxai/.goutputstream-abc")],
+            &[PathBuf::from(
+                "/home/u/.config/finalclues/.goutputstream-abc"
+            )],
             config
         ));
         // A parent-directory event.
         assert!(paths_touch_config(
-            &[PathBuf::from("/home/u/.config/foxai")],
+            &[PathBuf::from("/home/u/.config/finalclues")],
             config
         ));
         // Unrelated paths are ignored.

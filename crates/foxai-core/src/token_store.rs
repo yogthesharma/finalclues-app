@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use thiserror::Error;
 
 /// Keychain service name required by C1.
-pub const KEYRING_SERVICE: &str = "foxai";
+pub const KEYRING_SERVICE: &str = "finalclues";
 /// Keychain account name required by C1.
 pub const KEYRING_ACCOUNT: &str = "refresh_token";
 

@@ -1,4 +1,4 @@
-// foxai-audio-tap: captures system audio on macOS 14.2+ with a Core Audio
+// finalclues-audio-tap: captures system audio on macOS 14.2+ with a Core Audio
 // process tap and writes 16 kHz mono signed 16-bit little-endian PCM to stdout.
 //
 // Contract (see docs/protocol.md, "Capture helper"):
@@ -315,7 +315,7 @@ func cleanupAndExit(_ code: Int32) -> Never {
 
 let tapDescription = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
 tapDescription.uuid = UUID()
-tapDescription.name = "Fox AI system audio"
+tapDescription.name = "FinalClues system audio"
 tapDescription.isPrivate = true
 tapDescription.muteBehavior = .unmuted
 
@@ -340,7 +340,7 @@ guard let outputUID = defaultOutputDeviceUID() else {
 }
 
 let aggregateDescription: [String: Any] = [
-    kAudioAggregateDeviceNameKey: "Fox AI Tap",
+    kAudioAggregateDeviceNameKey: "FinalClues Tap",
     kAudioAggregateDeviceUIDKey: UUID().uuidString,
     kAudioAggregateDeviceMainSubDeviceKey: outputUID,
     kAudioAggregateDeviceIsPrivateKey: true,
@@ -478,7 +478,7 @@ func handle(_ inputData: UnsafePointer<AudioBufferList>) {
     }
 }
 
-let ioQueue = DispatchQueue(label: "foxai.audio-tap.io", qos: .userInteractive)
+let ioQueue = DispatchQueue(label: "finalclues.audio-tap.io", qos: .userInteractive)
 status = AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggregateID, ioQueue) { _, inputData, _, _, _ in
     handle(inputData)
 }

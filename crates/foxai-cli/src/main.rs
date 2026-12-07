@@ -1,4 +1,4 @@
-//! The `foxai` command line client.
+//! The `finalclues` command line client.
 
 mod app;
 mod cli;

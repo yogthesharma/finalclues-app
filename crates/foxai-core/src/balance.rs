@@ -1,6 +1,6 @@
 //! USD balance and prepaid minutes formatting (C7).
 //!
-//! Shared by `foxai status`/`foxai whoami`/`foxai login` and the settings
+//! Shared by `finalclues status`/`finalclues whoami`/`finalclues login` and the settings
 //! window so the CLI and the app print the balance the same way. fox-api
 //! reports the prepaid balance in integer US cents (it may be negative after
 //! the last session's overrun) and `mins_left` in voice minutes (`-1` means
@@ -18,8 +18,8 @@ pub fn format_dollars(cents: i64) -> String {
     format!("${}.{:02}", cents / 100, cents % 100)
 }
 
-/// The full one-line balance shown by `foxai status`, `foxai whoami` and after
-/// `foxai login`.
+/// The full one-line balance shown by `finalclues status`, `finalclues whoami` and after
+/// `finalclues login`.
 ///
 /// `mins_left` is `-1` for unlimited and `0` when the balance buys no minutes;
 /// in that case the line says how to top up, linking the website account page
@@ -31,7 +31,7 @@ pub fn balance_line(balance_cents: i64, mins_left: i64, account_url: Option<&str
         let balance = format_dollars(balance_cents);
         match account_url {
             Some(url) => format!("Balance: {balance} — top up from $5: {url}"),
-            None => format!("Balance: {balance} — top up from $5 — run `foxai buy`."),
+            None => format!("Balance: {balance} — top up from $5 — run `finalclues buy`."),
         }
     } else {
         format!(
@@ -71,7 +71,7 @@ mod tests {
             "Balance: $0.00 — top up from $5: https://fox.example/account/"
         );
         assert!(balance_line(0, 0, None).starts_with("Balance: $0.00 — top up from $5"));
-        assert!(balance_line(0, 0, None).contains("`foxai buy`"));
+        assert!(balance_line(0, 0, None).contains("`finalclues buy`"));
         // A negative balance prints as $0.00, not "-$0.05".
         assert!(balance_line(-5, 0, None).contains("Balance: $0.00"));
     }

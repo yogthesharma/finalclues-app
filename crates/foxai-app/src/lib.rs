@@ -1,9 +1,9 @@
-//! The Fox AI desktop application (`foxai-app`).
+//! The FinalClues desktop application (`foxai-app`).
 //!
 //! A Tauri v2 GUI with three windows — `overlay` (the answer panel), `diagram`
 //! and `settings` — no Node/npm build step (the UI is static HTML/JS/CSS served
-//! from `ui/`). The `foxai` CLI launches this binary; `foxai start` opens the
-//! overlay, `foxai settings` opens the settings window.
+//! from `ui/`). The `finalclues` CLI launches this binary; `finalclues start` opens the
+//! overlay, `finalclues settings` opens the settings window.
 //!
 //! Server frames (contract C3) are parsed by [`frames`], routed to windows by
 //! [`router`], and delivered by [`backend`]. [`session`] owns the live realtime
@@ -40,7 +40,7 @@ use crate::session::Session;
 
 /// Command-line arguments for `foxai-app`.
 #[derive(Debug, clap::Parser)]
-#[command(name = "foxai-app", about = "Fox AI desktop application")]
+#[command(name = "foxai-app", about = "FinalClues desktop application")]
 struct Args {
     /// Open only the settings window.
     #[arg(long)]

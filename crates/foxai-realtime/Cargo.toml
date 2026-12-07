@@ -1,6 +1,6 @@
 [package]
 name = "foxai-realtime"
-description = "fox-realtime WebSocket client for Fox AI (contract C3)"
+description = "fox-realtime WebSocket client for FinalClues (contract C3)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

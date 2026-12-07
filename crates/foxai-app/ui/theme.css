@@ -1,4 +1,4 @@
-/* Fox AI design tokens (shared by fox-site, fox-app, fox-api pages).
+/* FinalClues design tokens (shared by fox-site, fox-app, fox-api pages).
    Copied verbatim from contracts/brand/theme.css. Light is :root; dark
    follows the operating system via prefers-color-scheme and can be forced
    on a window with the .dark class (used by the always-on-top overlays).

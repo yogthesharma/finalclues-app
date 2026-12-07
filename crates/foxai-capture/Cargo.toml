@@ -1,6 +1,6 @@
 [package]
 name = "foxai-capture"
-description = "Audio and screen capture plus the workspace scanner for Fox AI"
+description = "Audio and screen capture plus the workspace scanner for FinalClues"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

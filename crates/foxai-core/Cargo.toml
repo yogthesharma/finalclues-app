@@ -1,6 +1,6 @@
 [package]
 name = "foxai-core"
-description = "Shared configuration, authentication and API client for Fox AI"
+description = "Shared configuration, authentication and API client for FinalClues"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

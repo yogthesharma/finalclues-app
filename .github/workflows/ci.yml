@@ -49,21 +49,21 @@ jobs:
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          printf 'arm' > "$tmp/foxai-1.2.3-macos-arm64.tar.gz"
-          printf 'x64' > "$tmp/foxai-1.2.3-macos-x64.tar.gz"
+          printf 'arm' > "$tmp/finalclues-1.2.3-macos-arm64.tar.gz"
+          printf 'x64' > "$tmp/finalclues-1.2.3-macos-x64.tar.gz"
 
           scripts/make-latest-json.sh 1.2.3 https://dl.finalclues.com "$tmp"
           jq -e '
             .version == "1.2.3"
             and (.released_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))
             and (.platforms | keys == ["macos-arm64", "macos-x64"])
-            and (.platforms["macos-arm64"].url == "https://dl.finalclues.com/releases/1.2.3/foxai-1.2.3-macos-arm64.tar.gz")
+            and (.platforms["macos-arm64"].url == "https://dl.finalclues.com/releases/1.2.3/finalclues-1.2.3-macos-arm64.tar.gz")
             and (.platforms["macos-arm64"].sha256 | test("^[0-9a-f]{64}$"))
-            and (.platforms["macos-x64"].url == "https://dl.finalclues.com/releases/1.2.3/foxai-1.2.3-macos-x64.tar.gz")
+            and (.platforms["macos-x64"].url == "https://dl.finalclues.com/releases/1.2.3/finalclues-1.2.3-macos-x64.tar.gz")
           ' "$tmp/latest.json"
 
           # A platform without an artifact is omitted.
-          rm "$tmp/foxai-1.2.3-macos-arm64.tar.gz"
+          rm "$tmp/finalclues-1.2.3-macos-arm64.tar.gz"
           scripts/make-latest-json.sh 1.2.3 https://dl.finalclues.com "$tmp"
           jq -e '.platforms | keys == ["macos-x64"]' "$tmp/latest.json"
 

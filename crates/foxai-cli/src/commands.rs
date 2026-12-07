@@ -46,8 +46,8 @@ async fn update_command(check_only: bool) -> Result<()> {
     {
         let _ = check_only;
         bail!(
-            "`foxai update` is not available on Windows yet. \
-             Download the latest Fox AI installer from the website instead."
+            "`finalclues update` is not available on Windows yet. \
+             Download the latest FinalClues installer from the website instead."
         );
     }
 
@@ -64,20 +64,20 @@ async fn update_command(check_only: bool) -> Result<()> {
         let Some(latest) = update::available_update(&current, &manifest)
             .context("could not read the release version")?
         else {
-            println!("Fox AI is up to date ({current}).");
+            println!("FinalClues is up to date ({current}).");
             return Ok(());
         };
 
         if check_only {
-            println!("Fox AI {latest} is available (you have {current}).");
-            println!("Run `foxai update` to install it.");
+            println!("FinalClues {latest} is available (you have {current}).");
+            println!("Run `finalclues update` to install it.");
             return Ok(());
         }
 
         // Download and verify before touching anything, so a failed download or
         // checksum leaves the installed files untouched.
-        println!("Downloading Fox AI {latest}...");
-        let work_dir = env::temp_dir().join(format!("foxai-update-{}", std::process::id()));
+        println!("Downloading FinalClues {latest}...");
+        let work_dir = env::temp_dir().join(format!("finalclues-update-{}", std::process::id()));
         let prepared = update::prepare(&http, &manifest, platform::platform(), &work_dir)
             .await
             .context("could not download the update")?;
@@ -95,19 +95,26 @@ async fn update_command(check_only: bool) -> Result<()> {
         if was_running {
             match gui::launch(false) {
                 Ok(()) => {}
-                Err(err) => eprintln!("warning: could not restart Fox AI: {err:#}"),
+                Err(err) => eprintln!("warning: could not restart FinalClues: {err:#}"),
             }
         }
         prepared.cleanup();
         applied.context("could not install the update")?;
 
-        println!("Updated Fox AI from {current} to {}.", prepared.version());
+        println!(
+            "Updated FinalClues from {current} to {}.",
+            prepared.version()
+        );
         Ok(())
     }
 }
 
 fn print_version() {
-    println!("foxai {} ({})", platform::version(), platform::platform());
+    println!(
+        "finalclues {} ({})",
+        platform::version(),
+        platform::platform()
+    );
     println!("client: {}", platform::client_string());
 }
 
@@ -169,7 +176,7 @@ async fn setup() -> Result<()> {
 
     println!();
     println!("Configuration saved to {}.", app.config_path().display());
-    println!("Run `foxai start` to launch Fox AI.");
+    println!("Run `finalclues start` to launch FinalClues.");
     Ok(())
 }
 
@@ -211,7 +218,7 @@ async fn perform_login(app: &mut App, no_browser: bool, check_notice: bool) -> R
         .context("could not start the device login")?;
 
     println!();
-    println!("Sign in to Fox AI:");
+    println!("Sign in to FinalClues:");
     println!("  1. Open {}", code.verification_uri);
     println!("  2. Enter this code: {}", code.user_code);
     println!();
@@ -282,7 +289,7 @@ async fn offer_notice_if_needed(app: &mut App) -> Result<()> {
 
     println!();
     println!(
-        "Fox AI has an updated privacy and usage notice (you accepted v{}, current is v{}).",
+        "FinalClues has an updated privacy and usage notice (you accepted v{}, current is v{}).",
         me.notice_version, notice.version
     );
     print_notice(app, &notice).await;
@@ -293,7 +300,7 @@ async fn offer_notice_if_needed(app: &mut App) -> Result<()> {
         .prompt()
         .context("could not read the answer")?;
     if !accepted {
-        println!("The notice was not accepted. Run `foxai setup` to accept it later.");
+        println!("The notice was not accepted. Run `finalclues setup` to accept it later.");
         return Ok(());
     }
 
@@ -311,7 +318,7 @@ async fn offer_notice_if_needed(app: &mut App) -> Result<()> {
 
 async fn print_notice(app: &App, notice: &NoticeResponse) {
     println!(
-        "Fox AI privacy and usage notice, version {}",
+        "FinalClues privacy and usage notice, version {}",
         notice.version
     );
     match app.auth.api().download_markdown(&notice.markdown_url).await {
@@ -389,9 +396,9 @@ fn buy() -> Result<()> {
             println!("Opening {url} to add credits.");
         }
         None => {
-            println!("No website URL is configured, so `foxai buy` has nowhere to go.");
+            println!("No website URL is configured, so `finalclues buy` has nowhere to go.");
             println!("Set it with:");
-            println!("  foxai config set account.site_url https://<your-domain>");
+            println!("  finalclues config set account.site_url https://<your-domain>");
         }
     }
     Ok(())

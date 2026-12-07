@@ -32,7 +32,7 @@ pub enum ApiError {
 
 impl ApiError {
     /// True for any `401`, which C1 says means the stored refresh token must
-    /// be deleted and the user must run `foxai login` again.
+    /// be deleted and the user must run `finalclues login` again.
     pub fn is_unauthorized(&self) -> bool {
         matches!(self, Self::Status { status: 401, .. })
     }

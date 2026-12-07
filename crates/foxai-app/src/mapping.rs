@@ -271,19 +271,19 @@ pub fn next_language(current: &str) -> String {
     PROGRAMMING_LANGUAGES[index].to_owned()
 }
 
-/// Candidate `foxai-audio-tap` helper paths for the executable's directory, in
+/// Candidate `finalclues-audio-tap` helper paths for the executable's directory, in
 /// priority order: next to the binary, then the in-repo dev build.
 pub fn helper_candidates(exe_dir: &Path) -> Vec<PathBuf> {
     vec![
-        exe_dir.join("foxai-audio-tap"),
-        exe_dir.join("foxai-audio-tap.exe"),
+        exe_dir.join("finalclues-audio-tap"),
+        exe_dir.join("finalclues-audio-tap.exe"),
         exe_dir
             .join("..")
             .join("..")
             .join("native")
             .join("macos-audio-tap")
             .join(".build")
-            .join("foxai-audio-tap"),
+            .join("finalclues-audio-tap"),
     ]
 }
 
@@ -413,13 +413,13 @@ pub fn fatal_action(reason: &FatalReason, site_url: &str) -> FatalAction {
             stop: false,
         },
         FatalReason::Replaced => FatalAction::Overlay {
-            message: "Fox AI was opened on another device for this account.".to_owned(),
+            message: "FinalClues was opened on another device for this account.".to_owned(),
             link: None,
             stop: true,
         },
         FatalReason::UpgradeRequired { minimum } => FatalAction::Overlay {
             message: format!(
-                "Fox AI is out of date (needs at least {minimum}). Run `foxai update`."
+                "FinalClues is out of date (needs at least {minimum}). Run `finalclues update`."
             ),
             link: None,
             stop: false,
@@ -432,7 +432,7 @@ pub fn fatal_action(reason: &FatalReason, site_url: &str) -> FatalAction {
         // `FatalReason` is non-exhaustive: a future reason is surfaced as a
         // generic overlay message rather than crashing.
         _ => FatalAction::Overlay {
-            message: "The session ended for an unknown reason. Restart Fox AI.".to_owned(),
+            message: "The session ended for an unknown reason. Restart FinalClues.".to_owned(),
             link: None,
             stop: true,
         },
@@ -691,12 +691,15 @@ mod tests {
         assert_eq!(resolved, Some(override_path));
 
         let candidates = helper_candidates(exe_dir);
-        assert_eq!(candidates[0], PathBuf::from("/app/bin/foxai-audio-tap"));
+        assert_eq!(
+            candidates[0],
+            PathBuf::from("/app/bin/finalclues-audio-tap")
+        );
         assert!(candidates[2].ends_with(PathBuf::from(
-            "native/macos-audio-tap/.build/foxai-audio-tap"
+            "native/macos-audio-tap/.build/finalclues-audio-tap"
         )));
 
-        let sibling = PathBuf::from("/app/bin/foxai-audio-tap");
+        let sibling = PathBuf::from("/app/bin/finalclues-audio-tap");
         let resolved = resolve_helper_path(exe_dir, None, |path| path == sibling);
         assert_eq!(resolved, Some(sibling));
 
@@ -844,7 +847,7 @@ mod tests {
             site,
         ) {
             FatalAction::Overlay { message, .. } => {
-                assert!(message.contains("foxai update"));
+                assert!(message.contains("finalclues update"));
                 assert!(message.contains("0.2.0"));
             }
             other => panic!("expected overlay, got {other:?}"),

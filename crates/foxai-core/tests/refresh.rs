@@ -53,7 +53,7 @@ async fn refresh_401_deletes_the_token_and_asks_for_login() {
 
     let error = auth.refresh_access_token().await.expect_err("must fail");
     assert!(matches!(error, AuthError::SessionExpired));
-    assert!(error.to_string().contains("foxai login"));
+    assert!(error.to_string().contains("finalclues login"));
     assert_eq!(store.token(), None, "the rejected token must be deleted");
 }
 

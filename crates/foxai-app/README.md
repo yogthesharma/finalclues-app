@@ -1,11 +1,11 @@
 # foxai-app
 
-The Fox AI desktop application: a Tauri v2 GUI with three windows, built with
+The FinalClues desktop application: a Tauri v2 GUI with three windows, built with
 **no Node/npm step**. The UI is static HTML/CSS/JS under `ui/`, served through
 `frontendDist`, and talks to Rust through Tauri commands and events.
 
-The `foxai` CLI launches this binary (`foxai start` opens the overlay,
-`foxai settings` opens the settings window). The interfaces with fox-api and
+The `finalclues` CLI launches this binary (`finalclues start` opens the overlay,
+`finalclues settings` opens the settings window). The interfaces with fox-api and
 fox-realtime are fixed by `contracts/` (C1–C8); server frames follow
 `contracts/C3-realtime.md` and `contracts/protocol-types.json`.
 
@@ -30,20 +30,20 @@ cargo run -p foxai-app
 
 ### Dev setup for audio capture
 
-`foxai-audio-tap` is the macOS sidecar that produces system-audio and
+`finalclues-audio-tap` is the macOS sidecar that produces system-audio and
 microphone PCM (see `native/macos-audio-tap/`). `native/macos-audio-tap/build.sh`
-builds it and copies the result to `target/debug/foxai-audio-tap`, right next to
+builds it and copies the result to `target/debug/finalclues-audio-tap`, right next to
 the `cargo run` binary. Run it **after** the first `cargo build`, or set
 `CARGO_TARGET_DIR` to match your build directory:
 
 ```sh
 cargo build -p foxai-app
-native/macos-audio-tap/build.sh        # -> target/debug/foxai-audio-tap
+native/macos-audio-tap/build.sh        # -> target/debug/finalclues-audio-tap
 ```
 
 `foxai-app` resolves the helper in this order: `FOXAI_AUDIO_TAP` (an explicit
-override), `foxai-audio-tap` next to the executable (also the `.app` bundle's
-`Contents/MacOS`), then `<repo>/native/macos-audio-tap/.build/foxai-audio-tap`.
+override), `finalclues-audio-tap` next to the executable (also the `.app` bundle's
+`Contents/MacOS`), then `<repo>/native/macos-audio-tap/.build/finalclues-audio-tap`.
 The first run needs Screen Recording (screenshots) and Microphone / System Audio
 Recording permissions; a denied permission is surfaced as an overlay message.
 
@@ -53,7 +53,7 @@ field on a line replays that frame at its original offset from the start of the
 session, so a recorded session plays back with the original pacing. Lines
 starting with `#` and blank lines are ignored.
 
-Logs go to `<data>/logs/app.log` — the file `foxai logs` tails — via `tracing`.
+Logs go to `<data>/logs/app.log` — the file `finalclues logs` tails — via `tracing`.
 
 ## Windows
 
@@ -61,7 +61,7 @@ Logs go to `<data>/logs/app.log` — the file `foxai logs` tails — via `tracin
 |---|---|---|
 | `overlay` | `llm-response.html` | The answer panel. Transparent, undecorated, always on top, skipped from the taskbar, shown on all workspaces, hidden from screen capture (`content_protected`), not focusable, and click-through by default (like the legacy overlay). Set `ui.click_through = false` to interact with it. Renderers: marked + Mermaid + math, fit-to-window. |
 | `diagram` | `diagram.html` | The diagram panel (same stealth flags as the overlay, but it takes the mouse wheel). Sourced from `DIAGRAM_FILE` or `<data>/diagram.md`; re-read every time it is shown. Toggled with the overlay by `toggle_overlay`. |
-| `settings` | `settings.html` | Edits `config.toml` (the same file as `foxai config`), has an Account section (device-flow sign-in with the user code and Cancel, email, USD balance, Sign out, Add credits; C8 §6), and shows the privacy/usage notice with an Accept button. The only focusable window. |
+| `settings` | `settings.html` | Edits `config.toml` (the same file as `finalclues config`), has an Account section (device-flow sign-in with the user code and Cancel, email, USD balance, Sign out, Add credits; C8 §6), and shows the privacy/usage notice with an Accept button. The only focusable window. |
 
 On macOS the app runs with the **Accessory** activation policy (no Dock icon).
 Transparent windows use Tauri's `macOSPrivateApi`.
@@ -123,13 +123,13 @@ The legacy renderer assets (`llm-response.*`, `diagram.*`, `dom-helpers.js`,
    - The diagram node `C` gets the green focus outline when `window.focus`
      plays.
 2. `cargo run -p foxai-app -- --settings`
-   - The configuration list matches `foxai config list`.
+   - The configuration list matches `finalclues config list`.
    - Editing a value and pressing **Save** writes `config.toml`; running
-     `foxai config get <key>` in a terminal shows the new value.
+     `finalclues config get <key>` in a terminal shows the new value.
    - The Account section shows the signed-in email and USD balance, with an Add credits button that opens `<account.site_url>/account/` and a Sign out button.
    - Signed out, the Account section has a **Sign in** button that shows the device code, opens the browser and polls until approved (Cancel stops it).
    - The Notice section shows the current markdown and Accept records it.
-3. With the app running, edit `~/.config/foxai/config.toml` (or
+3. With the app running, edit `~/.config/finalclues/config.toml` (or
    `FOXAI_CONFIG_DIR`) and confirm `ui.opacity` and `ui.click_through` apply
    without a restart.
 4. Press the `[shortcuts]` accelerators: `toggle_overlay` / `toggle_visibility`

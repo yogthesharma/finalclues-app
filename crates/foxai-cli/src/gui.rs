@@ -1,13 +1,13 @@
-//! Launching, stopping and inspecting the Fox AI GUI process.
+//! Launching, stopping and inspecting the FinalClues GUI process.
 //!
 //! The GUI is located in this order:
 //!
 //! 1. `$FOXAI_APP_BIN`, an explicit path for tests and development;
-//! 2. the executable inside `~/Applications/FoxAI.app`, the bundle installed by
+//! 2. the executable inside `~/Applications/FinalClues.app`, the bundle installed by
 //!    the release tarball. The binary in `Contents/MacOS` is started directly
-//!    (not through `open`) so the CLI keeps the child pid and `foxai stop` and
-//!    `foxai status` keep working;
-//! 3. `foxai-app` (`foxai-app.exe` on Windows) next to the `foxai` binary, used
+//!    (not through `open`) so the CLI keeps the child pid and `finalclues stop` and
+//!    `finalclues status` keep working;
+//! 3. `foxai-app` (`foxai-app.exe` on Windows) next to the `finalclues` binary, used
 //!    by development builds.
 //!
 //! When none exists the CLI prints a clear message instead of failing
@@ -35,7 +35,8 @@ fn app_binary_candidates(
 
     let mut candidates = Vec::new();
     if let Some(home) = home
-        && let Some(executable) = bundle_executable(&home.join("Applications").join("FoxAI.app"))
+        && let Some(executable) =
+            bundle_executable(&home.join("Applications").join("FinalClues.app"))
     {
         candidates.push(executable);
     }
@@ -74,7 +75,7 @@ fn app_binary() -> PathBuf {
     let current_exe = env::current_exe().ok();
 
     resolve_app_binary(env_override, home.as_deref(), current_exe.as_deref()).unwrap_or_else(|| {
-        let mut path = env::current_exe().unwrap_or_else(|_| PathBuf::from("foxai"));
+        let mut path = env::current_exe().unwrap_or_else(|_| PathBuf::from("finalclues"));
         path.set_file_name(if cfg!(windows) {
             "foxai-app.exe"
         } else {
@@ -84,7 +85,7 @@ fn app_binary() -> PathBuf {
     })
 }
 
-/// The main executable inside a `FoxAI.app` bundle.
+/// The main executable inside a `FinalClues.app` bundle.
 fn bundle_executable(app: &Path) -> Option<PathBuf> {
     let macos = app.join("Contents").join("MacOS");
     if let Some(name) = plist_bundle_executable(&app.join("Contents").join("Info.plist")) {
@@ -93,9 +94,9 @@ fn bundle_executable(app: &Path) -> Option<PathBuf> {
             return Some(candidate);
         }
     }
-    // `FoxAI` is the bundle's product name; `foxai-app` is the crate binary
-    // name and `Fox AI` an older product name.
-    for name in ["foxai-app", "FoxAI", "Fox AI"] {
+    // `FinalClues` is the bundle's product name; `foxai-app` is the crate
+    // binary name used by development builds.
+    for name in ["foxai-app", "FinalClues"] {
         let candidate = macos.join(name);
         if candidate.is_file() {
             return Some(candidate);
@@ -185,13 +186,13 @@ fn write_pid(pid: u32) -> Result<()> {
 /// Launch the GUI detached from the terminal, with its output in `app.log`.
 pub fn launch(settings: bool) -> Result<()> {
     if let Some(pid) = running_pid()? {
-        bail!("Fox AI is already running (pid {pid}). Run `foxai stop` first.");
+        bail!("FinalClues is already running (pid {pid}). Run `finalclues stop` first.");
     }
 
     let binary = app_binary();
     if !binary.is_file() {
         bail!(
-            "GUI not installed yet: expected the app binary at `{}`. This build ships the CLI only; a later Fox AI release adds the app window.",
+            "GUI not installed yet: expected the app binary at `{}`. This build ships the CLI only; a later FinalClues release adds the app window.",
             binary.display()
         );
     }
@@ -228,7 +229,7 @@ pub fn launch(settings: bool) -> Result<()> {
         .with_context(|| format!("could not launch {}", binary.display()))?;
     write_pid(child.id())?;
 
-    println!("Started Fox AI (pid {}).", child.id());
+    println!("Started FinalClues (pid {}).", child.id());
     println!("Logs: {}", log_path.display());
     Ok(())
 }
@@ -269,14 +270,14 @@ fn terminate(pid: u32) -> Result<()> {
 /// Stop the running app, waiting briefly for a graceful exit.
 pub fn stop() -> Result<()> {
     let Some(pid) = read_pid_file()? else {
-        println!("Fox AI is not running.");
+        println!("FinalClues is not running.");
         return Ok(());
     };
 
     let pid_path = paths::pid_file()?;
     if !process_alive(pid) {
         let _ = fs::remove_file(&pid_path);
-        println!("Fox AI is not running (removed a stale pidfile).");
+        println!("FinalClues is not running (removed a stale pidfile).");
         return Ok(());
     }
 
@@ -289,9 +290,9 @@ pub fn stop() -> Result<()> {
 
     let _ = fs::remove_file(&pid_path);
     if process_alive(pid) {
-        println!("Asked Fox AI (pid {pid}) to stop, but it is still running.");
+        println!("Asked FinalClues (pid {pid}) to stop, but it is still running.");
     } else {
-        println!("Stopped Fox AI (pid {pid}).");
+        println!("Stopped FinalClues (pid {pid}).");
     }
     Ok(())
 }
@@ -314,7 +315,7 @@ pub async fn show_logs(follow: bool, lines: usize) -> Result<()> {
         print_tail(&path, lines)?
     } else {
         println!(
-            "No app log yet at {}. Start Fox AI with `foxai start`.",
+            "No app log yet at {}. Start FinalClues with `finalclues start`.",
             path.display()
         );
         if !follow {
@@ -364,9 +365,9 @@ mod tests {
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>ai.foxai.app</string>
+	<string>com.finalclues.app</string>
 	<key>CFBundleExecutable</key>
-	<string>Fox AI</string>
+	<string>FinalClues</string>
 </dict>
 </plist>
 "#;
@@ -380,12 +381,12 @@ mod tests {
     fn lookup_prefers_env_then_bundle_then_sibling() {
         let dir = tempfile::tempdir().expect("tempdir");
         let home = dir.path().join("home");
-        let bundle = home.join("Applications").join("FoxAI.app");
+        let bundle = home.join("Applications").join("FinalClues.app");
         write(&bundle.join("Contents").join("Info.plist"), PLIST);
-        let bundle_executable = bundle.join("Contents").join("MacOS").join("Fox AI");
+        let bundle_executable = bundle.join("Contents").join("MacOS").join("FinalClues");
         write(&bundle_executable, "app");
 
-        let cli = dir.path().join("bin").join("foxai");
+        let cli = dir.path().join("bin").join("finalclues");
         write(&cli, "cli");
         let sibling = dir.path().join("bin").join("foxai-app");
         write(&sibling, "dev");
@@ -430,7 +431,7 @@ mod tests {
     #[test]
     fn bundle_without_plist_falls_back_to_known_names() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let bundle = dir.path().join("FoxAI.app");
+        let bundle = dir.path().join("FinalClues.app");
         let executable = bundle.join("Contents").join("MacOS").join("foxai-app");
         write(&executable, "app");
         assert_eq!(bundle_executable(&bundle), Some(executable));
@@ -440,10 +441,14 @@ mod tests {
     fn bundle_without_executable_is_skipped_for_the_sibling() {
         let dir = tempfile::tempdir().expect("tempdir");
         let home = dir.path().join("home");
-        fs::create_dir_all(home.join("Applications").join("FoxAI.app").join("Contents"))
-            .expect("empty bundle");
+        fs::create_dir_all(
+            home.join("Applications")
+                .join("FinalClues.app")
+                .join("Contents"),
+        )
+        .expect("empty bundle");
 
-        let cli = dir.path().join("bin").join("foxai");
+        let cli = dir.path().join("bin").join("finalclues");
         write(&cli, "cli");
         let sibling = dir.path().join("bin").join("foxai-app");
         write(&sibling, "dev");

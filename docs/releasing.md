@@ -1,10 +1,10 @@
-# Releasing Fox AI
+# Releasing FinalClues
 
-This document describes how macOS releases of the Fox AI desktop client are
+This document describes how macOS releases of the FinalClues desktop client are
 built and published, and how to configure the CI secrets and variables.
 
 > **Windows is not released yet.** The pipeline only builds and publishes
-> macOS (`arm64` and `x64`) artifacts, and `foxai update` refuses to run on
+> macOS (`arm64` and `x64`) artifacts, and `finalclues update` refuses to run on
 > Windows with a clear message. Windows support will be added later.
 
 ## Overview
@@ -38,7 +38,7 @@ git push origin v0.2.0
      attached (or uploads them with `--clobber` when the release already
      exists).
 
-The website's `install.sh` and `foxai update` both read
+The website's `install.sh` and `finalclues update` both read
 `<DOWNLOAD_BASE_URL>/releases/latest.json`.
 
 The build job uses a per-tag `concurrency` group, so re-pushing one tag does
@@ -50,8 +50,8 @@ with `--clobber` if it already exists. Every third-party action is pinned to a
 full commit SHA (with the human-readable version in a comment), because the
 publish job holds signing and R2 credentials.
 
-`crates/foxai-app/tauri.conf.json` sets `productName` to `FoxAI` (so the bundle
-is `FoxAI.app` without a rename), `identifier` to `ai.fox.app`, and
+`crates/foxai-app/tauri.conf.json` sets `productName` to `FinalClues` (so the bundle
+is `FinalClues.app` without a rename), `identifier` to `com.finalclues.app`, and
 `bundle.macOS.minimumSystemVersion` to `12.0`.
 
 ## Scripts
@@ -64,19 +64,19 @@ generates `latest.json` from fixture tarballs and checks the JSON with `jq`.
 
 `<version>` has no leading `v` (`0.2.0`); `<arch>` is `arm64` or `x64`. It:
 
-- builds `foxai` for `aarch64-apple-darwin` / `x86_64-apple-darwin`;
-- builds `FoxAI.app` with `cargo tauri build --bundles app --target <triple>`,
+- builds `finalclues` for `aarch64-apple-darwin` / `x86_64-apple-darwin`;
+- builds `FinalClues.app` with `cargo tauri build --bundles app --target <triple>`,
   run from `crates/foxai-app` so tauri-cli finds `tauri.conf.json` (the
   workspace target directory stays at the repository root);
 - builds the Swift audio helper for the target architecture and copies it to
-  `FoxAI.app/Contents/MacOS/foxai-audio-tap`. Both arches target macOS 14.2
+  `FinalClues.app/Contents/MacOS/finalclues-audio-tap`. Both arches target macOS 14.2
   because the helper uses the 14.2 Core Audio process-tap API, which does not
   compile with a lower deployment target;
-- signs `FoxAI.app` and `foxai` with `MACOS_SIGN_IDENTITY` when it is set,
+- signs `FinalClues.app` and `finalclues` with `MACOS_SIGN_IDENTITY` when it is set,
   otherwise ad-hoc signs (`--sign -`) and warns that macOS will reset
   Screen Recording and Microphone permissions on every update;
-- writes `dist/foxai-<version>-macos-<arch>.tar.gz` (containing `foxai` and
-  `FoxAI.app` at the archive root) and `dist/....sha256`.
+- writes `dist/finalclues-<version>-macos-<arch>.tar.gz` (containing `finalclues` and
+  `FinalClues.app` at the archive root) and `dist/....sha256`.
 
 If `tauri-cli` is missing it prints how to install it
 (`cargo install tauri-cli --locked`) and exits.
@@ -93,7 +93,7 @@ Writes `dist/latest.json` in exactly this shape (this is what the website's
 `install.sh` parses):
 
 ```json
-{"version": "0.1.0", "released_at": "2026-01-01T00:00:00Z", "platforms": {"macos-arm64": {"url": "<base_url>/releases/<version>/foxai-<version>-macos-arm64.tar.gz", "sha256": "<hex>"}, "macos-x64": {"url": "...", "sha256": "<hex>"}}}
+{"version": "0.1.0", "released_at": "2026-01-01T00:00:00Z", "platforms": {"macos-arm64": {"url": "<base_url>/releases/<version>/finalclues-<version>-macos-arm64.tar.gz", "sha256": "<hex>"}, "macos-x64": {"url": "...", "sha256": "<hex>"}}}
 ```
 
 Only platforms whose tarball exists in `<dist_dir>` are included. A trailing
@@ -109,7 +109,7 @@ Configure these under **Settings → Secrets and variables → Actions**.
 |---|---|
 | `MACOS_CERT_P12_BASE64` | Base64 of the code-signing certificate `.p12`. When absent the build is ad-hoc signed. |
 | `MACOS_CERT_PASSWORD` | Password used when exporting the `.p12`. |
-| `MACOS_SIGN_IDENTITY` | The `codesign` identity name, for example `Fox AI Self-Signed`. Passed to `package-macos.sh` as `MACOS_SIGN_IDENTITY`. |
+| `MACOS_SIGN_IDENTITY` | The `codesign` identity name, for example `FinalClues Self-Signed`. Passed to `package-macos.sh` as `MACOS_SIGN_IDENTITY`. |
 | `R2_ACCOUNT_ID` | Cloudflare R2 account id; the S3 endpoint is `https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com`. |
 | `R2_ACCESS_KEY_ID` | R2 S3 API access key id. |
 | `R2_SECRET_ACCESS_KEY` | R2 S3 API secret access key. |
@@ -133,7 +133,7 @@ certificate before a public release.
 
 1. Open **Keychain Access**.
 2. **Keychain Access → Certificate Assistant → Create a Certificate…**
-3. Name it (for example `Fox AI Self-Signed`), choose **Code Signing** as the
+3. Name it (for example `FinalClues Self-Signed`), choose **Code Signing** as the
    certificate type, and create it in the **login** keychain.
 4. Select the new certificate, then **File → Export Items…**, choose the
    `.p12` format and set a password.
@@ -156,10 +156,10 @@ step.
 
 ```
 releases/latest.json                     # Cache-Control: no-cache
-releases/<version>/foxai-<version>-macos-arm64.tar.gz
-releases/<version>/foxai-<version>-macos-arm64.tar.gz.sha256
-releases/<version>/foxai-<version>-macos-x64.tar.gz
-releases/<version>/foxai-<version>-macos-x64.tar.gz.sha256
+releases/<version>/finalclues-<version>-macos-arm64.tar.gz
+releases/<version>/finalclues-<version>-macos-arm64.tar.gz.sha256
+releases/<version>/finalclues-<version>-macos-x64.tar.gz
+releases/<version>/finalclues-<version>-macos-x64.tar.gz.sha256
 ```
 
 `latest.json` always points at the newest release's tarballs, so the download
@@ -167,11 +167,11 @@ base URL is stable.
 
 ## Client update
 
-`foxai update` (see the README) fetches `<account.download_url>/releases/latest.json`,
+`finalclues update` (see the README) fetches `<account.download_url>/releases/latest.json`,
 compares it with the running version using semver, downloads and verifies the
-tarball's SHA-256, then stops the app, replaces the `foxai` binary and
-`~/Applications/FoxAI.app`, and restarts the app if it had been running.
-`foxai update --check` only reports whether a newer version exists.
+tarball's SHA-256, then stops the app, replaces the `finalclues` binary and
+`~/Applications/FinalClues.app`, and restarts the app if it had been running.
+`finalclues update --check` only reports whether a newer version exists.
 
 Set `account.download_url` to the same value as `DOWNLOAD_BASE_URL` before
 shipping a build, so installed clients find the manifest.

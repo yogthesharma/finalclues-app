@@ -3,7 +3,7 @@
 #
 # Usage: scripts/make-latest-json.sh <version> <base_url> <dist_dir>
 #
-# The website's install.sh reads this file, and so does `foxai update`. Only
+# The website's install.sh reads this file, and so does `finalclues update`. Only
 # platforms whose tarball exists in <dist_dir> are included.
 #
 # The output format is exactly:
@@ -49,13 +49,13 @@ sha256_of() {
 
 platforms=""
 for arch in arm64 x64; do
-  tarball="$dist_dir/foxai-$version-macos-$arch.tar.gz"
+  tarball="$dist_dir/finalclues-$version-macos-$arch.tar.gz"
   if [ ! -f "$tarball" ]; then
     echo "skipping macos-$arch: no artifact at $tarball" >&2
     continue
   fi
   sha="$(sha256_of "$tarball")"
-  url="$base_url/releases/$version/foxai-$version-macos-$arch.tar.gz"
+  url="$base_url/releases/$version/finalclues-$version-macos-$arch.tar.gz"
   entry="\"macos-$arch\": {\"url\": \"$url\", \"sha256\": \"$sha\"}"
   if [ -n "$platforms" ]; then
     platforms="$platforms, $entry"

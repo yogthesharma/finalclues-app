@@ -1,6 +1,6 @@
-//! Shared Fox AI client library.
+//! Shared FinalClues client library.
 //!
-//! This crate contains everything the `foxai` CLI needs and the future Tauri
+//! This crate contains everything the `finalclues` CLI needs and the future Tauri
 //! application will reuse: the configuration file, platform paths, the OS
 //! keychain token store, and the typed fox-api client for the C1, C2 and C5
 //! contracts.
@@ -24,5 +24,5 @@ pub use device_flow::{CancelToken, DeviceFlowProgress};
 pub use token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
 pub use update::{HttpClient, InstallPaths, LatestManifest, ReqwestHttp, UpdateError};
 
-/// The Fox AI client version from the crate metadata.
+/// The FinalClues client version from the crate metadata.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

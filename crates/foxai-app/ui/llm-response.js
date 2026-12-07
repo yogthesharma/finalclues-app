@@ -289,7 +289,7 @@
         }
 
         function mermaidToken(index) {
-            return 'FOXAIMERMAIDTOKEN' + index + 'END';
+            return 'FINALCLUESMERMAIDTOKEN' + index + 'END';
         }
 
         // Pull fenced mermaid blocks out of the source before markdown parsing
