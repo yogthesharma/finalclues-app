@@ -73,8 +73,9 @@ Unix systems. A macOS install deliberately uses `~/.config` rather than
 keychain (service `foxai`, account `refresh_token`). The access token is kept
 in memory for the lifetime of one command only.
 
-The default API URLs use the placeholder `<domain>` from the contracts until the
-production domain is chosen. Replace them in `[account]` before signing in.
+The default URLs point at the production domain, `finalclues.com` (the
+contracts spell these as `api.<domain>`, `rt.<domain>`, `dl.<domain>` and
+`<SITE_URL>`). Override them in `[account]` for staging or self-hosted setups.
 
 ### Schema
 
@@ -83,10 +84,10 @@ the file only contains some of them.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `account.api_base_url` | string | `https://api.<domain>` | fox-api base URL |
-| `account.realtime_url` | string | `wss://rt.<domain>/ws` | fox-realtime WebSocket URL |
-| `account.download_url` | string | `https://dl.example.com` | base URL serving `releases/latest.json` for `foxai update` |
-| `account.site_url` | string | `""` | website base URL for the account page and `foxai buy` |
+| `account.api_base_url` | string | `https://api.finalclues.com` | fox-api base URL |
+| `account.realtime_url` | string | `wss://rt.finalclues.com/ws` | fox-realtime WebSocket URL |
+| `account.download_url` | string | `https://dl.finalclues.com` | base URL serving `releases/latest.json` for `foxai update` |
+| `account.site_url` | string | `https://finalclues.com` | website base URL for the account page and `foxai buy` |
 | `account.device_id` | string | `""` | device id assigned at login (written automatically) |
 | `account.email` | string | `""` | email cached at login for `foxai status` |
 | `voice.capture_mic` | bool | `true` | capture the microphone as well as system audio |

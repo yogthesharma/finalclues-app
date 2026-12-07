@@ -139,6 +139,12 @@ fn status_reports_not_running_and_not_logged_in() {
 #[test]
 fn buy_without_a_site_url_explains_how_to_set_it() {
     let env = TestEnv::new();
+    // The default now points at the production site, so blank it out to reach
+    // the "not configured" path.
+    env.foxai()
+        .args(["config", "set", "account.site_url", ""])
+        .assert()
+        .success();
     env.foxai()
         .arg("buy")
         .assert()

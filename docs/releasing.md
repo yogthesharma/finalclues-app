@@ -121,7 +121,7 @@ Release.
 
 | Variable | Purpose |
 |---|---|
-| `DOWNLOAD_BASE_URL` | Public base URL that serves the release files, for example `https://dl.foxai.example`. It is embedded in `latest.json` and must match `account.download_url` on installed clients. |
+| `DOWNLOAD_BASE_URL` | Public base URL that serves the release files, for example `https://dl.finalclues.com`. It is embedded in `latest.json` and must match `account.download_url` on installed clients. |
 | `R2_BUCKET` | R2 bucket that holds `releases/`. |
 
 ### Creating the self-signed code-signing certificate

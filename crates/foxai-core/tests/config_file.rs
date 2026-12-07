@@ -12,7 +12,10 @@ fn missing_file_loads_documented_defaults() {
     let config = file.config().expect("config");
 
     assert_eq!(config, Config::default());
-    assert_eq!(config.account.api_base_url, "https://api.<domain>");
+    assert_eq!(config.account.api_base_url, "https://api.finalclues.com");
+    assert_eq!(config.account.realtime_url, "wss://rt.finalclues.com/ws");
+    assert_eq!(config.account.download_url, "https://dl.finalclues.com");
+    assert_eq!(config.account.site_url, "https://finalclues.com");
     assert_eq!(config.voice.programming_language, "python");
     assert!(config.voice.capture_mic);
     assert_eq!(config.ui.opacity, 0.95);

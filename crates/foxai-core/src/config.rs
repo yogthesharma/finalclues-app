@@ -16,18 +16,17 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use toml_edit::{DocumentMut, Item, Table, Value};
 
-/// Placeholder used until the production domain is chosen (contracts use
-/// `https://api.<domain>`). Set `account.api_base_url` to the real API.
-pub const DEFAULT_API_BASE_URL: &str = "https://api.<domain>";
-/// Placeholder used until the production domain is chosen.
-pub const DEFAULT_REALTIME_URL: &str = "wss://rt.<domain>/ws";
+/// Production fox-api base URL (the contracts' `https://api.<domain>`, with the
+/// production domain substituted). Override with `account.api_base_url`.
+pub const DEFAULT_API_BASE_URL: &str = "https://api.finalclues.com";
+/// Production fox-realtime WebSocket URL (the contracts' `wss://rt.<domain>/ws`).
+pub const DEFAULT_REALTIME_URL: &str = "wss://rt.finalclues.com/ws";
 /// Base URL that serves `releases/latest.json` and the release tarballs for
-/// `foxai update`. Set `account.download_url` to the real download host.
-pub const DEFAULT_DOWNLOAD_URL: &str = "https://dl.example.com";
+/// `foxai update` (the contracts' download host, `https://dl.<domain>`).
+pub const DEFAULT_DOWNLOAD_URL: &str = "https://dl.finalclues.com";
 /// Base URL of the Fox AI website (`<SITE_URL>` in the contracts), used for the
-/// `/account/` page and for buying minutes. Empty by default: set
-/// `account.site_url` to the real site before buying.
-pub const DEFAULT_SITE_URL: &str = "";
+/// `/account/` page and for buying minutes. Override with `account.site_url`.
+pub const DEFAULT_SITE_URL: &str = "https://finalclues.com";
 
 /// The values in `[shortcuts]`: full key path, default accelerator, description.
 ///
@@ -288,7 +287,7 @@ pub struct AccountConfig {
     /// Base URL serving the release manifest and tarballs for `foxai update`.
     pub download_url: String,
     /// Base URL of the Fox AI website (`<SITE_URL>`), used for the account
-    /// page and buying minutes. Empty until the user sets it.
+    /// page and buying minutes.
     pub site_url: String,
     /// Device id assigned by fox-api at login. Not a secret.
     pub device_id: String,
@@ -685,14 +684,14 @@ const DEFAULT_CONFIG: &str = r#"# Fox AI configuration.
 # `foxai config set <key> <value>` edits this file without losing comments.
 
 [account]
-# Base URL of fox-api. Replace <domain> with the Fox AI domain.
-api_base_url = "https://api.<domain>"
+# Base URL of fox-api.
+api_base_url = "https://api.finalclues.com"
 # WebSocket URL of fox-realtime.
-realtime_url = "wss://rt.<domain>/ws"
+realtime_url = "wss://rt.finalclues.com/ws"
 # Base URL serving releases/latest.json and the tarballs for `foxai update`.
-download_url = "https://dl.example.com"
-# Website base URL (the account page and `foxai buy`). Empty until you set it.
-site_url = ""
+download_url = "https://dl.finalclues.com"
+# Website base URL (the account page and `foxai buy`).
+site_url = "https://finalclues.com"
 # Set automatically by `foxai login`.
 device_id = ""
 # Set automatically by `foxai login`; shown by `foxai status`.
@@ -987,7 +986,11 @@ mod tests {
     }
 
     #[test]
-    fn site_url_defaults_to_empty() {
-        assert_eq!(Config::default().account.site_url, "");
+    fn site_url_defaults_to_the_production_site() {
+        assert_eq!(Config::default().account.site_url, "https://finalclues.com");
+        assert_eq!(
+            account_url(DEFAULT_SITE_URL),
+            Some("https://finalclues.com/account/".to_owned())
+        );
     }
 }
