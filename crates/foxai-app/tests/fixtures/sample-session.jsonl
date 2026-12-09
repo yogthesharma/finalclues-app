@@ -1,12 +1,25 @@
+# A short realistic session for `cargo run -p foxai-app -- --replay <this file>`.
+# It exercises the overlay end to end: the live transcript ("Heard"), the
+# spoken answer from the chat.answer frames ("Say"), and one primary panel
+# answer per detail tab (Design = workflow, Code = code/project, Notes = qa).
 {"t_ms":0,"type":"hello.ok","session_id":"s_demo","resumed":false,"server_version":"0.1.0","mins_left":512,"token_expires_at":1796000000}
-{"t_ms":300,"type":"status","state":"connected","message":"Session open"}
-{"t_ms":600,"type":"transcript.segment","turn_id":"t1","text":"Can you explain how binary search works and give me a Python example?"}
+{"t_ms":250,"type":"status","state":"connected","message":"Session open"}
+{"t_ms":500,"type":"transcript.partial","turn_id":"t1","text":"Can you explain how binary"}
+{"t_ms":700,"type":"transcript.segment","turn_id":"t1","text":"Can you explain how binary search works and give me a Python example?"}
 {"t_ms":900,"type":"chat.answer.delta","turn_id":"t1","delta":"Binary search halves the search space on every step.\n\n"}
-{"t_ms":1100,"type":"chat.answer.delta","turn_id":"t1","delta":"```python\ndef binary_search(xs, target):\n    lo, hi = 0, len(xs) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if xs[mid] == target:\n            return mid\n        lo, hi = (mid + 1, hi) if xs[mid] < target else (lo, mid - 1)\n    return -1\n```"}
+{"t_ms":1150,"type":"chat.answer.delta","turn_id":"t1","delta":"```python\ndef binary_search(xs, target):\n    lo, hi = 0, len(xs) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if xs[mid] == target:\n            return mid\n        lo, hi = (mid + 1, hi) if xs[mid] < target else (lo, mid - 1)\n    return -1\n```"}
 {"t_ms":1400,"type":"chat.answer.done","turn_id":"t1","text":"**Binary search** runs in `O(log n)` time.\n\n```python\ndef binary_search(xs, target):\n    lo, hi = 0, len(xs) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if xs[mid] == target:\n            return mid\n        lo, hi = (mid + 1, hi) if xs[mid] < target else (lo, mid - 1)\n    return -1\n```","model":"demo-model","used_fallback":false,"latency_ms":820}
-{"t_ms":2000,"type":"transcript.segment","turn_id":"t2","text":"Now show me that algorithm as a flowchart."}
-{"t_ms":2200,"type":"window.start","window":"primary","action":"replace","view":"answer","turn_id":"t2","title":"Binary search flow"}
-{"t_ms":2400,"type":"window.delta","window":"primary","turn_id":"t2","delta":"Here is the flow:\n\n```mermaid\nflowchart TD\n    A[Start] --> B{lo <= hi}\n    B -- yes --> C[Compare xs[mid]]\n    B -- no --> F[Return -1]\n    C -- equal --> D[Return mid]\n    C -- less --> E[lo = mid + 1]\n    E --> B\n    C -- greater --> G[hi = mid - 1]\n    G --> B\n```"}
-{"t_ms":2800,"type":"window.done","window":"primary","turn_id":"t2","title":"Binary search flow","markdown":"## Binary search, step by step\n\n```mermaid\nflowchart TD\n    A[Start] --> B{lo <= hi}\n    B -- yes --> C[Compare xs[mid]]\n    B -- no --> F[Return -1]\n    C -- equal --> D[Return mid]\n    C -- less --> E[lo = mid + 1]\n    E --> B\n    C -- greater --> G[hi = mid - 1]\n    G --> B\n```\n\nEach loop iteration discards half the array, so it runs at most log2(n) times."}
-{"t_ms":3000,"type":"window.focus","node":"C"}
-{"t_ms":3300,"type":"job.result","id":"demo-job","result":{"ok":true}}
+{"t_ms":1700,"type":"transcript.segment","turn_id":"t2","text":"Now show me that algorithm as a flowchart."}
+{"t_ms":1900,"type":"window.start","window":"primary","action":"replace","view":"workflow","turn_id":"t2","title":"Binary search flow"}
+{"t_ms":2100,"type":"window.delta","window":"primary","turn_id":"t2","delta":"Here is the flow:\n\n```mermaid\nflowchart TD\n    A[Start] --> B{lo <= hi}\n    B -- yes --> C[Compare xs[mid]]\n    B -- no --> F[Return -1]\n    C -- equal --> D[Return mid]\n    C -- less --> E[lo = mid + 1]\n    E --> B\n    C -- greater --> G[hi = mid - 1]\n    G --> B\n```"}
+{"t_ms":2400,"type":"window.done","window":"primary","turn_id":"t2","title":"Binary search flow","markdown":"## Binary search, step by step\n\n```mermaid\nflowchart TD\n    A[Start] --> B{lo <= hi}\n    B -- yes --> C[Compare xs[mid]]\n    B -- no --> F[Return -1]\n    C -- equal --> D[Return mid]\n    C -- less --> E[lo = mid + 1]\n    E --> B\n    C -- greater --> G[hi = mid - 1]\n    G --> B\n```\n\nEach loop iteration discards half the array, so it runs at most log2(n) times."}
+{"t_ms":2600,"type":"window.focus","node":"C"}
+{"t_ms":2900,"type":"transcript.segment","turn_id":"t3","text":"Show me the code one more time."}
+{"t_ms":3100,"type":"window.start","window":"primary","action":"replace","view":"code","turn_id":"t3","title":"binary_search.py"}
+{"t_ms":3300,"type":"window.delta","window":"primary","turn_id":"t3","delta":"```python\ndef binary_search(xs, target):\n    lo, hi = 0, len(xs) - 1\n```"}
+{"t_ms":3600,"type":"window.done","window":"primary","turn_id":"t3","title":"binary_search.py","markdown":"### `binary_search.py`\n\n```python\ndef binary_search(xs, target):\n    lo, hi = 0, len(xs) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if xs[mid] == target:\n            return mid\n        lo, hi = (mid + 1, hi) if xs[mid] < target else (lo, mid - 1)\n    return -1\n```\n\nTry it with `binary_search([1, 3, 5, 7], 5)`."}
+{"t_ms":3900,"type":"transcript.segment","turn_id":"t4","text":"And summarise the trade-offs."}
+{"t_ms":4100,"type":"window.start","window":"primary","action":"replace","view":"qa","turn_id":"t4","title":"Trade-offs"}
+{"t_ms":4300,"type":"window.delta","window":"primary","turn_id":"t4","delta":"**Sorted input is required.**"}
+{"t_ms":4500,"type":"window.done","window":"primary","turn_id":"t4","title":"Trade-offs","markdown":"**Sorted input is required.**\n\n- *Access* is O(1) rather than O(log n), which wins for arrays.\n- A sorted array costs O(n log n) to build and O(n) to keep in order on insert.\n- For frequent inserts, a balanced tree or a skip list is a better fit."}
+{"t_ms":4800,"type":"job.result","id":"demo-job","result":{"ok":true}}

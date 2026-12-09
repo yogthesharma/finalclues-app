@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use crate::api::{
-    AcceptNoticeResponse, ApiClient, ApiError, DeviceCodeRequest, DeviceCodeResponse,
-    DeviceTokenResponse, MeResponse,
+    AcceptNoticeResponse, ApiClient, ApiError, BillingRates, CloudFolder, CloudMeeting,
+    DeviceCodeRequest, DeviceCodeResponse, DeviceTokenResponse, MeResponse,
 };
 use crate::device_flow::{self, CancelToken, DeviceFlowProgress};
 use crate::token_store::{TokenStore, TokenStoreError};
@@ -233,6 +233,64 @@ impl AuthManager {
     /// `GET /api/me`.
     pub async fn me(&self) -> Result<MeResponse, AuthError> {
         self.call_with_refresh(|token| async move { self.api.me(&token).await })
+            .await
+    }
+
+    /// `GET /api/billing/rates` (C7 v3), with token refresh.
+    pub async fn billing_rates(&self) -> Result<BillingRates, AuthError> {
+        self.call_with_refresh(|token| async move { self.api.billing_rates(&token).await })
+            .await
+    }
+
+    /// `GET /api/meetings/folders` (C9), with token refresh.
+    pub async fn cloud_folders(&self) -> Result<Vec<CloudFolder>, AuthError> {
+        let response = self
+            .call_with_refresh(|token| async move { self.api.folders(&token).await })
+            .await?;
+        Ok(response.folders)
+    }
+
+    /// `POST /api/meetings/folders` (C9), with token refresh.
+    pub async fn create_cloud_folder(&self, name: &str) -> Result<CloudFolder, AuthError> {
+        self.call_with_refresh(|token| async move { self.api.create_folder(&token, name).await })
+            .await
+    }
+
+    /// `PATCH /api/meetings/folders/{id}` (C9), with token refresh. The
+    /// optional `memory_mode` is `"on"` or `"off"`.
+    pub async fn rename_cloud_folder(
+        &self,
+        id: &str,
+        name: &str,
+        memory_mode: Option<&str>,
+    ) -> Result<CloudFolder, AuthError> {
+        self.call_with_refresh(|token| async move {
+            self.api.rename_folder(&token, id, name, memory_mode).await
+        })
+        .await
+    }
+
+    /// `DELETE /api/meetings/folders/{id}` (C9), with token refresh.
+    pub async fn delete_cloud_folder(&self, id: &str) -> Result<(), AuthError> {
+        self.call_with_refresh(|token| async move { self.api.delete_folder(&token, id).await })
+            .await
+    }
+
+    /// `POST /api/meetings/folders/{id}/save-as-folder` (C9).
+    pub async fn save_cloud_folder_as_folder(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<CloudFolder, AuthError> {
+        self.call_with_refresh(|token| async move {
+            self.api.save_folder_as_folder(&token, id, name).await
+        })
+        .await
+    }
+
+    /// `GET /api/meetings/{id}` (C9), with token refresh.
+    pub async fn cloud_meeting(&self, id: &str) -> Result<CloudMeeting, AuthError> {
+        self.call_with_refresh(|token| async move { self.api.meeting(&token, id).await })
             .await
     }
 

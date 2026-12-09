@@ -6,9 +6,17 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[lib]
+name = "foxai_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "finalclues"
 path = "src/main.rs"
+
+[[bin]]
+name = "fclues"
+path = "src/bin/fclues.rs"
 
 [dependencies]
 anyhow.workspace = true

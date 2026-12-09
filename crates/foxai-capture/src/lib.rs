@@ -6,6 +6,9 @@
 //! - [`workspace`] implements the `workspace.sync` scanning rules from C3.
 
 pub mod audio;
+mod input;
+pub mod meeting;
+pub mod permissions;
 pub mod screenshot;
 pub mod workspace;
 
@@ -20,3 +23,5 @@ pub use workspace::{
     MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, SKIP_DIRS, SOURCE_EXTENSIONS, SOURCE_NAMES,
     ScanError, WorkspaceDelta, WorkspaceFile, WorkspaceScanner,
 };
+
+pub use input::seconds_since_input;

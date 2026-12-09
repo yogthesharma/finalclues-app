@@ -20,6 +20,7 @@ use foxai_realtime::RealtimeHandle;
 use serde_json::Value;
 
 use crate::frames::ServerFrame;
+use crate::overlay::{self, OverlayStore};
 use crate::router::{FrameRouter, WindowEmitter};
 
 /// A destination for parsed server frames.
@@ -60,17 +61,23 @@ impl Backend for RealtimeHandle {
 }
 
 /// The production inbound sink: parse a frame and route it to the windows.
+///
+/// With an [`OverlayStore`] the sink also folds every frame into the overlay
+/// state (the notice, plan, sign-in and connection cards), which is what makes
+/// `--replay` show the same cards as a live session.
 pub struct AppSink {
     router: Mutex<FrameRouter>,
     emitter: Arc<dyn WindowEmitter>,
+    state: Option<Arc<OverlayStore>>,
 }
 
 impl AppSink {
     /// Create a sink that routes frames through a fresh router.
-    pub fn new(emitter: Arc<dyn WindowEmitter>) -> Self {
+    pub fn new(emitter: Arc<dyn WindowEmitter>, state: Option<Arc<OverlayStore>>) -> Self {
         Self {
             router: Mutex::new(FrameRouter::new()),
             emitter,
+            state,
         }
     }
 }
@@ -82,6 +89,31 @@ impl FrameSink for AppSink {
             .lock()
             .expect("frame router mutex is not poisoned")
             .route(&parsed, self.emitter.as_ref());
+        if let ServerFrame::VoiceStatus(voice) = &parsed
+            && let Some((engine, live)) = overlay::speech_engine(voice)
+        {
+            remember_speech_engine(engine, live);
+        }
+        if let Some(state) = &self.state
+            && state.observe_frame(&parsed).is_some()
+        {
+            overlay::publish(self.emitter.as_ref(), state);
+        }
+    }
+}
+
+/// Keep the engine where `fclues status` (another process) can read it.
+fn remember_speech_engine(engine: &str, live: bool) {
+    let note = if live {
+        ""
+    } else {
+        " (slow: words appear after each pause)"
+    };
+    tracing::info!(engine, live, "speech-to-text engine");
+    if let Ok(dir) = foxai_core::paths::data_dir()
+        && let Err(error) = std::fs::write(dir.join("speech-engine"), format!("{engine}{note}"))
+    {
+        tracing::debug!(error = %error, "could not record the speech engine");
     }
 }
 
@@ -296,7 +328,7 @@ mod tests {
     #[test]
     fn app_sink_routes_through_the_router() {
         let emitter = Arc::new(FlagEmitter::default());
-        let sink = AppSink::new(emitter.clone());
+        let sink = AppSink::new(emitter.clone(), None);
         sink.send(
             json!({"type": "window.done", "window": "primary", "turn_id": "t1",
                          "markdown": "# A"}),
@@ -305,5 +337,27 @@ mod tests {
         let events = emitter.events.lock().unwrap().clone();
         assert!(events.contains(&"display-llm-response".to_owned()));
         assert!(events.contains(&"transcription-received".to_owned()));
+    }
+
+    #[test]
+    fn app_sink_publishes_overlay_state_only_when_it_changes() {
+        let emitter = Arc::new(FlagEmitter::default());
+        let store = Arc::new(OverlayStore::new(true, "me@example.com", "Alt+R", true));
+        let sink = AppSink::new(emitter.clone(), Some(Arc::clone(&store)));
+
+        sink.send(json!({"type": "transcript.segment", "turn_id": "t1", "text": "hi"}));
+        assert!(
+            !emitter
+                .events
+                .lock()
+                .unwrap()
+                .contains(&"overlay-state".to_owned()),
+            "transcript frames do not change the cards"
+        );
+
+        sink.send(json!({"type": "hello.error", "code": "notice", "message": "accept"}));
+        let events = emitter.events.lock().unwrap().clone();
+        assert_eq!(events.iter().filter(|e| *e == "overlay-state").count(), 1);
+        assert!(store.snapshot().notice_pending);
     }
 }

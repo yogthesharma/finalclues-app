@@ -19,7 +19,7 @@ use crate::session::Session;
 /// A shortcut action, one per `[shortcuts]` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-    /// Show/hide the overlay and diagram (`toggle_overlay`).
+    /// Show/hide the overlay (`toggle_overlay`).
     ToggleOverlay,
     /// Take a screenshot (`screenshot`).
     Screenshot,
@@ -59,12 +59,28 @@ pub enum Action {
     ScrollRight,
     /// Flip `ui.click_through` (`click_through`).
     ToggleClickThrough,
+    /// `confirm`.
+    Confirm,
+    /// `dismiss`.
+    Dismiss,
+    /// `copy`.
+    Copy,
+    /// `permissions`.
+    Permissions,
+    /// `help`.
+    Help,
+    /// `quit`.
+    Quit,
+    /// Select the next tab of the overlay's detail area (`cycle_tabs`).
+    CycleTabs,
+    /// Switch the live meeting between Notes and Assist (`toggle_mode`).
+    ToggleMode,
 }
 
 /// The high-level intent of a shortcut `[shortcuts]` entry.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    /// Show/hide the overlay and diagram.
+    /// Show/hide the overlay.
     ToggleVisibility,
     /// Take a screenshot, optionally continuing the thread.
     Screenshot {
@@ -96,6 +112,17 @@ pub enum Command {
     ShowSettings,
     /// Flip `ui.click_through`.
     ToggleClickThrough,
+    /// An action the overlay page performs (confirm, dismiss, copy, help).
+    Page(&'static str),
+    /// Open the permission checklist.
+    Permissions,
+    /// Quit the app.
+    Quit,
+    /// Select the next tab of the overlay's detail area (the overlay may be
+    /// click-through, so the tabs need a global shortcut).
+    CycleTabs,
+    /// Switch the live meeting between Notes and Assist.
+    ToggleMode,
 }
 
 /// Pixels one `scroll_*` shortcut moves the overlay.
@@ -124,6 +151,14 @@ pub fn action_for(name: &str) -> Option<Action> {
         "scroll_left" => Action::ScrollLeft,
         "scroll_right" => Action::ScrollRight,
         "click_through" => Action::ToggleClickThrough,
+        "cycle_tabs" => Action::CycleTabs,
+        "toggle_mode" => Action::ToggleMode,
+        "confirm" => Action::Confirm,
+        "dismiss" => Action::Dismiss,
+        "copy" => Action::Copy,
+        "permissions" => Action::Permissions,
+        "help" => Action::Help,
+        "quit" => Action::Quit,
         _ => return None,
     })
 }
@@ -166,6 +201,14 @@ pub fn command_for(action: Action) -> Command {
             dy: 0.0,
         },
         Action::ToggleClickThrough => Command::ToggleClickThrough,
+        Action::CycleTabs => Command::CycleTabs,
+        Action::ToggleMode => Command::ToggleMode,
+        Action::Confirm => Command::Page("confirm"),
+        Action::Dismiss => Command::Page("dismiss"),
+        Action::Copy => Command::Page("copy"),
+        Action::Help => Command::Page("help"),
+        Action::Permissions => Command::Permissions,
+        Action::Quit => Command::Quit,
     }
 }
 
@@ -182,19 +225,60 @@ pub fn command_frame(command: &Command) -> Option<Value> {
     }
 }
 
+/// The configured shortcuts in registration order, skipping unknown actions
+/// and empty accelerators.
+pub fn shortcut_plan(config: &Config) -> Vec<(String, String, Action)> {
+    config
+        .shortcuts
+        .iter()
+        .filter_map(|(name, accelerator)| {
+            let action = action_for(name)?;
+            if accelerator.trim().is_empty() {
+                return None;
+            }
+            Some((name.clone(), accelerator.trim().to_owned(), action))
+        })
+        .collect()
+}
+
+/// Accelerators configured for more than one action, with every action name.
+///
+/// Registering the same accelerator twice would silently break one of the two
+/// actions, so [`register`] keeps the first (BTreeMap order) and logs the rest.
+pub fn conflicting_shortcuts(config: &Config) -> Vec<(String, Vec<String>)> {
+    let mut by_accelerator: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for (name, accelerator, _) in shortcut_plan(config) {
+        by_accelerator
+            .entry(accelerator.to_ascii_lowercase())
+            .or_default()
+            .push(name);
+    }
+    by_accelerator
+        .into_iter()
+        .filter(|(_, actions)| actions.len() > 1)
+        .collect()
+}
+
 /// Register every configured shortcut, replacing any previous registrations.
 pub fn register(app: &AppHandle, config: &Config) {
     let shortcuts = app.global_shortcut();
     let _ = shortcuts.unregister_all();
 
-    for (name, accelerator) in &config.shortcuts {
-        let Some(action) = action_for(name) else {
-            continue;
-        };
-        if accelerator.trim().is_empty() {
+    for (accelerator, actions) in conflicting_shortcuts(config) {
+        tracing::warn!(
+            accelerator,
+            actions = ?actions,
+            "shortcut accelerator is configured more than once; keeping the first"
+        );
+    }
+
+    let mut seen = std::collections::BTreeSet::new();
+    for (name, accelerator, action) in shortcut_plan(config) {
+        if !seen.insert(accelerator.to_ascii_lowercase()) {
             continue;
         }
-        if let Err(error) = register_one(app, accelerator, action) {
+        if let Err(error) = register_one(app, &accelerator, action) {
             tracing::warn!(
                 accelerator,
                 action = name,
@@ -220,7 +304,7 @@ fn register_one(app: &AppHandle, accelerator: &str, action: Action) -> Result<()
 
 fn run(app: &AppHandle, action: Action) {
     match command_for(action) {
-        Command::ToggleVisibility => crate::windows::toggle_overlay_and_diagram(app),
+        Command::ToggleVisibility => crate::windows::toggle_overlay(app),
         Command::Screenshot { continue_thread } => {
             if let Some(session) = session(app) {
                 session.screenshot(continue_thread);
@@ -264,6 +348,21 @@ fn run(app: &AppHandle, action: Action) {
         Command::Scroll { dx, dy } => crate::windows::scroll_overlay(app, dy, dx),
         Command::ShowSettings => crate::windows::show_settings(app),
         Command::ToggleClickThrough => toggle_click_through(app),
+        Command::CycleTabs => crate::windows::cycle_overlay_tab(app),
+        Command::ToggleMode => {
+            if let Some(session) = session(app)
+                && let Err(error) = session.toggle_mode()
+            {
+                tracing::info!(error, "meeting mode not switched");
+            }
+        }
+        Command::Page(name) => crate::windows::overlay_command(app, name),
+        Command::Permissions => {
+            if let Some(session) = session(app) {
+                session.show_permissions();
+            }
+        }
+        Command::Quit => app.exit(0),
     }
 }
 
@@ -278,7 +377,7 @@ fn session(app: &AppHandle) -> Option<Arc<Session>> {
 }
 
 /// Flip `ui.click_through` in the config file and apply it immediately.
-fn toggle_click_through(app: &AppHandle) {
+pub fn toggle_click_through(app: &AppHandle) {
     let path = match paths::config_file() {
         Ok(path) => path,
         Err(error) => {
@@ -336,6 +435,14 @@ mod tests {
             "scroll_left",
             "scroll_right",
             "click_through",
+            "cycle_tabs",
+            "toggle_mode",
+            "confirm",
+            "dismiss",
+            "copy",
+            "permissions",
+            "help",
+            "quit",
         ];
         // Every `[shortcuts]` config key the schema defines resolves.
         for name in names {
@@ -348,6 +455,41 @@ mod tests {
         actions.sort_by_key(|action| format!("{action:?}"));
         actions.dedup();
         assert_eq!(actions.len(), names.len(), "actions must be one-to-one");
+    }
+
+    #[test]
+    fn conflicting_accelerators_are_detected() {
+        let mut config = Config::default();
+        assert!(conflicting_shortcuts(&config).is_empty());
+        assert!(
+            shortcut_plan(&config)
+                .iter()
+                .any(|(name, accelerator, action)| name == "toggle_mode"
+                    && accelerator == "Alt+A"
+                    && *action == Action::ToggleMode)
+        );
+
+        // Two actions on one accelerator: the first is kept, the conflict is
+        // reported so the registration loop can skip the duplicate.
+        config
+            .shortcuts
+            .insert("toggle_mode".to_owned(), "Alt+R".to_owned());
+        let conflicts = conflicting_shortcuts(&config);
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].0, "alt+r");
+        assert!(
+            conflicts[0].1.contains(&"toggle_mode".to_owned())
+                && conflicts[0].1.contains(&"toggle_voice".to_owned())
+        );
+
+        // An unknown action or an empty accelerator never registers.
+        config
+            .shortcuts
+            .insert("not_real".to_owned(), "Alt+9".to_owned());
+        config.shortcuts.insert("copy".to_owned(), "   ".to_owned());
+        let plan = shortcut_plan(&config);
+        assert!(!plan.iter().any(|(name, _, _)| name == "not_real"));
+        assert!(!plan.iter().any(|(name, _, _)| name == "copy"));
     }
 
     #[test]
@@ -404,6 +546,10 @@ mod tests {
             command_for(Action::ToggleClickThrough),
             Command::ToggleClickThrough
         );
+        assert_eq!(command_for(Action::CycleTabs), Command::CycleTabs);
+        assert_eq!(command_for(Action::ToggleMode), Command::ToggleMode);
+        assert!(command_frame(&Command::ToggleMode).is_none());
+        assert!(command_frame(&Command::CycleTabs).is_none());
         assert_eq!(command_for(Action::CycleLanguage), Command::CycleLanguage);
         assert_eq!(
             command_for(Action::ToggleVisibility),

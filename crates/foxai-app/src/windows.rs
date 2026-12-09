@@ -1,10 +1,14 @@
-//! The Tauri windows (`overlay`, `diagram`, `settings`), their stealth flags,
-//! and the production [`WindowEmitter`] that delivers router events to them.
+//! The single Tauri window (`overlay`), its stealth flags, and the production
+//! [`WindowEmitter`] that delivers router events to it.
 //!
-//! Placement and sizing come from [`crate::layout`], a straight port of the
-//! legacy Electron panel layout.
+//! There is ONE overlay window with three routes: the meetings list, the live
+//! meeting overlay and settings. Settings used to be a second window; it is a
+//! view now, and the window becomes focusable only while it is open. Placement
+//! and sizing come from [`crate::layout`]: horizontally centred, near the top of
+//! the monitor under the cursor.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use foxai_core::config::Config;
 use serde_json::{Value, json};
@@ -14,17 +18,45 @@ use tauri::{
 };
 
 use crate::layout;
+use crate::overlay::{OverlayStore, Route, publish};
 use crate::router::{WindowEmitter, WindowTarget};
 
-/// Label of the answer overlay window (from `llm-response.html`).
+/// Label of the overlay window (from `overlay.html`). It is the only window.
 pub const OVERLAY: &str = "overlay";
-/// Label of the diagram window (from `diagram.html`).
-pub const DIAGRAM: &str = "diagram";
-/// Label of the settings window (from `settings.html`).
-pub const SETTINGS: &str = "settings";
+
+/// Height the page last asked for; `0` until it has measured itself.
+static CONTENT_HEIGHT: AtomicU32 = AtomicU32::new(0);
+
+/// The overlay is only as tall as its content, because the native glass fills
+/// the whole window.
+fn fitted_height(max: f64) -> f64 {
+    match CONTENT_HEIGHT.load(Ordering::Relaxed) {
+        0 => max.min(160.0),
+        height => f64::from(height).min(max),
+    }
+}
+
+/// Resize the overlay to the height of the page content.
+pub fn fit_overlay(app: &AppHandle, height: f64) {
+    if !height.is_finite() || height < 1.0 {
+        return;
+    }
+    CONTENT_HEIGHT.store(height.ceil() as u32, Ordering::Relaxed);
+    let bounds = overlay_bounds(app);
+    if bounds.width > 0.0
+        && let Some(window) = app.get_webview_window(OVERLAY)
+    {
+        let _ = window.set_size(LogicalSize::new(bounds.width, fitted_height(bounds.height)));
+    }
+}
 
 fn webview_url(path: &str) -> WebviewUrl {
     WebviewUrl::App(path.into())
+}
+
+fn store(app: &AppHandle) -> Option<Arc<OverlayStore>> {
+    app.try_state::<Arc<OverlayStore>>()
+        .map(|state| Arc::clone(state.inner()))
 }
 
 /// The work area of the display under the cursor (falling back to the primary
@@ -51,67 +83,51 @@ pub fn active_work_area(app: &AppHandle) -> layout::Rect {
     }
 }
 
-/// The context panel bounds, shared by the overlay and diagram windows.
-fn context_bounds(app: &AppHandle) -> layout::Rect {
-    layout::round_bounds(layout::compute_panel_layout(active_work_area(app)).context)
+/// The overlay bounds: centred near the top of the display under the cursor.
+pub fn overlay_bounds(app: &AppHandle) -> layout::Rect {
+    layout::round_bounds(layout::overlay_bounds(active_work_area(app)))
 }
 
-/// Whether the overlay should ignore mouse events.
-///
-/// Legacy `window.manager.js` created the overlay with
-/// `setIgnoreMouseEvents(true)` and never toggled it, so the overlay is
-/// click-through by default. `ui.click_through` is the user's override: the
-/// default config reproduces the legacy behaviour, and setting it to `false`
-/// makes the overlay interactive. The diagram panel never ignores mouse events
-/// (legacy called `setIgnoreMouseEvents(false)` on it).
-pub fn overlay_ignores_cursor_events(click_through: bool) -> bool {
-    click_through
-}
-
-/// Recompute the overlay and diagram bounds from the monitor under the cursor.
+/// Recompute the overlay bounds from the monitor under the cursor.
 ///
 /// Legacy `showOnCurrentDesktop` re-applied the fixed panel layout on every
-/// show, so the panels follow the active display and recover if their previous
-/// monitor was disconnected. Called from every show path.
-pub fn reposition_panels(app: &AppHandle) {
+/// show, so the overlay follows the active display and recovers if its
+/// previous monitor was disconnected. Called from every show path.
+pub fn reposition_overlay(app: &AppHandle) {
     let area = active_work_area(app);
     if area.width <= 0.0 || area.height <= 0.0 {
-        // No monitor could be resolved: leave the windows where they are
-        // instead of moving them to a meaningless position.
+        // No monitor could be resolved: leave the window where it is instead
+        // of moving it to a meaningless position.
         return;
     }
-    let bounds = layout::round_bounds(layout::compute_panel_layout(area).context);
-    for label in [OVERLAY, DIAGRAM] {
-        let Some(window) = app.get_webview_window(label) else {
-            continue;
-        };
-        let _ = window.set_size(LogicalSize::new(bounds.width, bounds.height));
-        let _ = window.set_position(LogicalPosition::new(bounds.x, bounds.y));
+    let bounds = overlay_bounds(app);
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        let _ = window.set_size(LogicalSize::new(bounds.width, fitted_height(bounds.height)));
+        if !crate::pointer::was_dragged() {
+            let _ = window.set_position(LogicalPosition::new(bounds.x, bounds.y));
+        }
     }
 }
 
-/// Create the windows. With `settings_only` (from `--settings`) only the
-/// settings window is created, and it is shown immediately.
+/// Create the single overlay window. `settings_only` (from `--settings`) only
+/// changes the initial route: the same window shows the settings view.
 pub fn create_all(app: &AppHandle, config: &Config, settings_only: bool) -> tauri::Result<()> {
-    if settings_only {
-        create_settings(app, true)?;
-        return Ok(());
-    }
     create_overlay(app, config)?;
-    create_diagram(app)?;
-    create_settings(app, false)?;
+    if settings_only {
+        navigate(app, Route::Settings, None);
+    }
     Ok(())
 }
 
-/// Create the answer overlay.
+/// Create the overlay window.
 pub fn create_overlay(app: &AppHandle, config: &Config) -> tauri::Result<WebviewWindow> {
     if let Some(window) = app.get_webview_window(OVERLAY) {
         return Ok(window);
     }
-    let bounds = context_bounds(app);
+    let bounds = overlay_bounds(app);
     let opacity = config.ui.opacity.clamp(0.1, 1.0);
-    let window = WebviewWindowBuilder::new(app, OVERLAY, webview_url("llm-response.html"))
-        .title("AI Response")
+    let window = WebviewWindowBuilder::new(app, OVERLAY, webview_url("overlay.html"))
+        .title("FinalClues")
         .inner_size(bounds.width, bounds.height)
         .position(bounds.x, bounds.y)
         .transparent(true)
@@ -120,137 +136,153 @@ pub fn create_overlay(app: &AppHandle, config: &Config) -> tauri::Result<Webview
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .content_protected(true)
-        .focusable(false)
+        // No native blur material: it reads as a solid slab. The page paints a
+        // light tint, so what is behind the window stays visible.
+        .theme(Some(tauri::Theme::Dark))
+        // The meetings list and settings take the keyboard; the live meeting
+        // view is non-focusable so shortcuts keep driving it.
+        .focusable(true)
         .resizable(false)
         .shadow(false)
         .visible(false)
-        // The renderer installs its listener after the page loads, so apply
-        // the configured alpha once loading finishes.
+        // The page applies the configured alpha and asks for the current
+        // state once it loads; this only covers a reload that misses it.
         .on_page_load(move |window, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let _ = window.emit("panel-opacity", json!({ "alpha": opacity }));
             }
         })
         .build()?;
-    window.set_ignore_cursor_events(overlay_ignores_cursor_events(config.ui.click_through))?;
+    // The pointer loop takes the mouse back over the controls.
+    window.set_ignore_cursor_events(true)?;
     Ok(window)
 }
 
-/// Create the diagram overlay.
-pub fn create_diagram(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    if let Some(window) = app.get_webview_window(DIAGRAM) {
-        return Ok(window);
-    }
-    let bounds = context_bounds(app);
-    let window = WebviewWindowBuilder::new(app, DIAGRAM, webview_url("diagram.html"))
-        .title("Diagram")
-        .inner_size(bounds.width, bounds.height)
-        .position(bounds.x, bounds.y)
-        .transparent(true)
-        .decorations(false)
-        .always_on_top(true)
-        .visible_on_all_workspaces(true)
-        .skip_taskbar(true)
-        .content_protected(true)
-        .focusable(false)
-        .resizable(false)
-        .shadow(false)
-        .visible(false)
-        .build()?;
-    // The diagram panel takes the mouse wheel (it is non-focusable, so
-    // scrolling it never moves keyboard focus off the user's app).
-    window.set_ignore_cursor_events(false)?;
-    Ok(window)
-}
-
-/// Create the settings window. Settings is the only window the user types into,
-/// so it stays focusable.
-pub fn create_settings(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
-    if let Some(window) = app.get_webview_window(SETTINGS) {
-        return Ok(window);
-    }
-    let area = active_work_area(app);
-    let (x, y) = layout::settings_position(area, 400.0);
-    let window = WebviewWindowBuilder::new(app, SETTINGS, webview_url("settings.html"))
-        .title("FinalClues Settings")
-        .inner_size(400.0, 380.0)
-        .position(x, y)
-        .transparent(true)
-        .decorations(false)
-        .always_on_top(true)
-        .visible_on_all_workspaces(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .shadow(false)
-        .visible(visible)
-        .build()?;
-    Ok(window)
+/// True while the overlay window is visible.
+pub fn is_overlay_visible(app: &AppHandle) -> bool {
+    app.get_webview_window(OVERLAY)
+        .and_then(|window| window.is_visible().ok())
+        .unwrap_or(false)
 }
 
 /// Show the overlay without stealing focus, recomputing its bounds first.
 pub fn show_overlay(app: &AppHandle) {
-    reposition_panels(app);
+    reposition_overlay(app);
     if let Some(window) = app.get_webview_window(OVERLAY) {
         let _ = window.show();
     }
 }
 
-/// Show and focus the settings window, re-centring it near the top of the
-/// monitor under the cursor (legacy `showSettings` re-centred on every show).
-pub fn show_settings(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(SETTINGS) else {
-        return;
-    };
-    let area = active_work_area(app);
-    if area.width > 0.0 {
-        let (x, y) = layout::settings_position(area, 400.0);
-        let _ = window.set_position(LogicalPosition::new(x, y));
-    }
-    let _ = window.show();
-    let _ = window.set_focus();
-}
-
-/// Show the diagram overlay without stealing focus.
-///
-/// Asks the renderer to re-read the markdown before the window becomes
-/// visible (legacy `showDiagram` sent `diagram-reload` first), and recomputes
-/// the bounds so the panel follows the active display.
-pub fn show_diagram(app: &AppHandle) {
-    reposition_panels(app);
-    if let Some(window) = app.get_webview_window(DIAGRAM) {
-        let _ = window.emit("diagram-reload", json!({}));
-        let _ = window.show();
-    }
-}
-
-/// Hide the diagram overlay.
-pub fn hide_diagram(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(DIAGRAM) {
+/// Hide the overlay.
+pub fn hide_overlay(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(OVERLAY) {
         let _ = window.hide();
     }
 }
 
-/// Toggle the overlay and diagram together (the `toggle_overlay` shortcut).
-pub fn toggle_overlay_and_diagram(app: &AppHandle) {
-    let overlay_visible = app
+/// Show/hide the overlay (the `toggle_overlay` / `toggle_visibility` shortcuts
+/// and the tray's Show/Hide item).
+pub fn toggle_overlay(app: &AppHandle) {
+    let visible = app
         .get_webview_window(OVERLAY)
         .and_then(|window| window.is_visible().ok())
         .unwrap_or(false);
-    if overlay_visible {
-        if let Some(window) = app.get_webview_window(OVERLAY) {
-            let _ = window.hide();
-        }
-        hide_diagram(app);
+    if visible {
+        hide_overlay(app);
     } else {
         show_overlay(app);
-        show_diagram(app);
     }
 }
 
-/// Apply the live configuration: overlay alpha, click-through and shortcuts.
+/// Switch the overlay to `route` and show it.
+///
+/// Settings, Home (the folder picker) and a saved (read-only) meeting become
+/// focusable so their fields and rows take the keyboard; they do not steal
+/// focus merely by being shown. The live meeting is non-focusable so shortcuts
+/// keep driving it (the page asks for focus while naming a folder). Every
+/// route is still one window; the page hides the routes that are not active,
+/// so panels never stack.
+pub fn navigate(app: &AppHandle, route: Route, section: Option<&str>) {
+    let live = if let Some(store) = store(app) {
+        store.set_route(route);
+        store.is_live_meeting()
+    } else {
+        false
+    };
+    // Publish the state (which carries the meeting header, including whether it
+    // is the live or a saved meeting) before the route event, so the page never
+    // paints a saved meeting as the live glass route for a frame.
+    emit_overlay_state(app);
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        if route == Route::Settings {
+            let _ = window.set_focusable(true);
+            let _ = window.show();
+            let _ = window.set_focus();
+        } else if !live {
+            // The meetings list and a saved (read-only) meeting need the
+            // keyboard (Tab between rows, naming a folder) but do not steal
+            // focus when they are merely shown.
+            let _ = window.set_focusable(true);
+        } else {
+            let _ = window.set_focusable(false);
+        }
+        let _ = window.emit(
+            "route-changed",
+            json!({ "route": route.as_str(), "section": section }),
+        );
+    }
+    show_overlay(app);
+    if let Some(section) = section
+        && let Some(window) = app.get_webview_window(OVERLAY)
+    {
+        let _ = window.emit("reveal-section", json!({ "section": section }));
+    }
+}
+
+/// Make the overlay window focusable (or not) and take focus when asked.
+///
+/// The live meeting is normally non-focusable so global shortcuts keep driving
+/// it; the "Save as folder" name field needs the keyboard for a moment.
+pub fn set_focusable(app: &AppHandle, focusable: bool) {
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        let _ = window.set_focusable(focusable);
+        if focusable {
+            let _ = window.set_focus();
+        }
+    }
+}
+
+/// Show the settings view (compatibility name used by the CLI, tray and
+/// shortcuts).
+pub fn show_settings(app: &AppHandle) {
+    navigate(app, Route::Settings, None);
+}
+
+/// Show the settings view and scroll to a section (`account`, `notice`,
+/// `permissions`, `shortcuts`).
+pub fn show_settings_section(app: &AppHandle, section: &str) {
+    navigate(app, Route::Settings, Some(section));
+}
+
+/// Apply the live configuration: overlay alpha, click-through, the idle hint's
+/// shortcut and the global shortcuts.
 pub fn apply_config(app: &AppHandle, config: &Config) {
     apply_opacity(app, config.ui.opacity);
     apply_click_through(app, config.ui.click_through);
+    if let Some(store) = store(app) {
+        let shortcut = config
+            .shortcuts
+            .get("toggle_voice")
+            .map(String::as_str)
+            .unwrap_or_default();
+        store.set_listen_shortcut(shortcut);
+        let mode_shortcut = config
+            .shortcuts
+            .get("toggle_mode")
+            .map(String::as_str)
+            .unwrap_or_default();
+        store.set_mode_shortcut(mode_shortcut);
+    }
     crate::shortcuts::register(app, config);
 }
 
@@ -262,17 +294,44 @@ pub fn apply_opacity(app: &AppHandle, opacity: f64) {
     }
 }
 
-/// Apply the click-through setting to the overlay (the diagram stays interactive).
+/// Apply the click-through setting to the overlay.
 pub fn apply_click_through(app: &AppHandle, click_through: bool) {
-    if let Some(window) = app.get_webview_window(OVERLAY) {
-        let _ = window.set_ignore_cursor_events(overlay_ignores_cursor_events(click_through));
+    if let Some(store) = store(app) {
+        store.set_click_through(click_through);
+        set_tray_listening(app, store.snapshot().listening);
     }
+    emit_overlay_state(app);
 }
 
-/// Scroll the answer overlay by `(dy, dx)` pixels (the `scroll_*` shortcuts).
+/// Push the current overlay state to the page.
+pub fn emit_overlay_state(app: &AppHandle) {
+    let Some(store) = store(app) else {
+        return;
+    };
+    publish(&TauriEmitter::new(app.clone()), &store);
+}
+
+/// Scroll the overlay by `(dy, dx)` pixels (the `scroll_*` shortcuts).
 pub fn scroll_overlay(app: &AppHandle, dy: f64, dx: f64) {
     if let Some(window) = app.get_webview_window(OVERLAY) {
         let _ = window.emit("llm-scroll", json!({ "dy": dy, "dx": dx }));
+    }
+}
+
+/// Select the next tab of the overlay's detail area (`cycle_tabs`).
+pub fn cycle_overlay_tab(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        let _ = window.emit("overlay-cycle-tab", json!({}));
+    }
+}
+
+/// Ask the page to do something a button would do.
+pub fn overlay_command(app: &AppHandle, name: &str) {
+    if name == "help" {
+        show_overlay(app);
+    }
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        let _ = window.emit("overlay-command", json!({ "name": name }));
     }
 }
 
@@ -302,7 +361,7 @@ fn build_tray_menu(
     app: &AppHandle,
     listening: bool,
 ) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{IsMenuItem, Menu, MenuItem};
+    use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem};
     let show = MenuItem::with_id(app, "show_hide", "Show/Hide overlay", true, None::<&str>)?;
     let voice = MenuItem::with_id(
         app,
@@ -318,7 +377,26 @@ fn build_tray_menu(
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let account = MenuItem::with_id(app, "account", "Account page", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![&show, &voice, &settings, &account, &quit];
+    let stealth = CheckMenuItem::with_id(
+        app,
+        "stealth",
+        "Stealth mode (clicks pass through)",
+        true,
+        store(app).is_some_and(|store| store.click_through()),
+        None::<&str>,
+    )?;
+    let permissions = MenuItem::with_id(app, "permissions", "Permissions…", true, None::<&str>)?;
+    let help = MenuItem::with_id(app, "help", "Keyboard shortcuts", true, None::<&str>)?;
+    let items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![
+        &show,
+        &voice,
+        &stealth,
+        &help,
+        &permissions,
+        &settings,
+        &account,
+        &quit,
+    ];
     Menu::with_items(app, &items)
 }
 
@@ -339,7 +417,14 @@ pub fn set_tray_listening(app: &AppHandle, listening: bool) {
 
 fn handle_tray_menu(app: &AppHandle, id: &str) {
     match id {
-        "show_hide" => toggle_overlay_and_diagram(app),
+        "show_hide" => toggle_overlay(app),
+        "stealth" => crate::shortcuts::toggle_click_through(app),
+        "help" => overlay_command(app, "help"),
+        "permissions" => {
+            if let Some(session) = app.try_state::<Arc<crate::session::Session>>() {
+                session.show_permissions();
+            }
+        }
         "voice" => {
             if let Some(session) = app.try_state::<Arc<crate::session::Session>>() {
                 session.toggle_voice();
@@ -387,9 +472,9 @@ impl TauriEmitter {
 
     fn label(target: WindowTarget) -> Option<&'static str> {
         match target {
-            WindowTarget::Overlay => Some(OVERLAY),
-            WindowTarget::Diagram => Some(DIAGRAM),
-            WindowTarget::Settings => Some(SETTINGS),
+            // There is one window now: settings events are views in the same
+            // overlay page.
+            WindowTarget::Overlay | WindowTarget::Settings => Some(OVERLAY),
             WindowTarget::All => None,
         }
     }
@@ -411,9 +496,7 @@ impl WindowEmitter for TauriEmitter {
 
     fn reveal(&self, target: WindowTarget) {
         match target {
-            WindowTarget::Overlay => show_overlay(&self.app),
-            WindowTarget::Diagram => show_diagram(&self.app),
-            WindowTarget::Settings => show_settings(&self.app),
+            WindowTarget::Overlay | WindowTarget::Settings => show_overlay(&self.app),
             WindowTarget::All => {}
         }
     }
@@ -424,18 +507,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn emitter_targets_distinct_labels() {
+    fn emitter_targets_the_single_window() {
         assert_eq!(TauriEmitter::label(WindowTarget::Overlay), Some(OVERLAY));
-        assert_eq!(TauriEmitter::label(WindowTarget::Diagram), Some(DIAGRAM));
-        assert_eq!(TauriEmitter::label(WindowTarget::Settings), Some(SETTINGS));
+        assert_eq!(
+            TauriEmitter::label(WindowTarget::Settings),
+            Some(OVERLAY),
+            "settings is a view in the overlay now"
+        );
         assert_eq!(TauriEmitter::label(WindowTarget::All), None);
     }
 
     #[test]
-    fn overlay_click_through_matches_config() {
-        // Legacy: the overlay ignored mouse events; the enabled config keeps
-        // that, and disabling it makes the overlay interactive.
-        assert!(overlay_ignores_cursor_events(true));
-        assert!(!overlay_ignores_cursor_events(false));
+    fn routes_have_stable_page_names() {
+        assert_eq!(Route::parse("home"), Route::Home);
+        assert_eq!(Route::parse("meeting"), Route::Meeting);
+        assert_eq!(Route::parse("settings"), Route::Settings);
+        assert_eq!(Route::parse("unknown"), Route::Home);
+        assert_eq!(Route::Meeting.as_str(), "meeting");
     }
 }

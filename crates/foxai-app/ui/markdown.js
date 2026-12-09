@@ -1714,6 +1714,221 @@ function merge_text_nodes( jsonml ) {
   }
 }
 
+// ── Minimal code highlighting ──────────────────────────────────────────────
+//
+// A tiny, dependency-free tokenizer for fenced code blocks. It marks only
+// comments, strings, numbers and keywords; everything else stays plain text.
+// Unknown languages return null so callers keep their original markup. It is
+// a single linear scan and never throws on partial code (an unterminated
+// string or comment simply runs to the end).
+
+var RE_DQ = '"(?:\\\\.|[^"\\\\\\n])*"?';
+var RE_SQ = "'(?:\\\\.|[^'\\\\\\n])*'?";
+var RE_BT = "`(?:\\\\.|[^`\\\\])*`?";
+var RE_CHAR = "'(?:\\\\.|[^'\\\\\\n])'";
+var RE_TRIPLE_DQ = '"""[\\s\\S]*?(?:"""|$)';
+var RE_TRIPLE_SQ = "'''[\\s\\S]*?(?:'''|$)";
+var RE_SQL_SQ = "'(?:''|\\\\.|[^'\\\\])*'?";
+var RE_SQL_DQ = '"(?:""|\\\\.|[^"\\\\])*"?';
+var RE_C_COMMENTS = "\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?(?:\\*\\/|$)";
+var RE_NUMBER = "\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.[\\d_]+)?(?:[eE][+-]?\\d+)?)\\b";
+
+function highlightKeywords( words ) {
+  return "\\b(?:" + words.join( "|" ) + ")\\b";
+}
+
+var HIGHLIGHT_SPECS = {
+  python: {
+    comments: "#[^\\n]*",
+    strings: RE_TRIPLE_DQ + "|" + RE_TRIPLE_SQ + "|" + RE_DQ + "|" + RE_SQ,
+    words: [ "False", "None", "True", "and", "as", "assert", "async", "await",
+      "break", "class", "continue", "def", "del", "elif", "else", "except",
+      "finally", "for", "from", "global", "if", "import", "in", "is", "lambda",
+      "match", "case", "nonlocal", "not", "or", "pass", "raise", "return",
+      "try", "while", "with", "yield" ]
+  },
+  javascript: {
+    comments: RE_C_COMMENTS,
+    strings: RE_DQ + "|" + RE_SQ + "|" + RE_BT,
+    words: [ "async", "await", "break", "case", "catch", "class", "const",
+      "continue", "debugger", "default", "delete", "do", "else", "export",
+      "extends", "finally", "for", "from", "function", "get", "if", "import",
+      "in", "instanceof", "let", "new", "of", "return", "set", "static",
+      "super", "switch", "this", "throw", "try", "typeof", "var", "void",
+      "while", "with", "yield" ]
+  },
+  typescript: {
+    comments: RE_C_COMMENTS,
+    strings: RE_DQ + "|" + RE_SQ + "|" + RE_BT,
+    words: [ "abstract", "any", "as", "async", "await", "bigint", "boolean",
+      "break", "case", "catch", "class", "const", "continue", "declare",
+      "default", "delete", "do", "else", "enum", "export", "extends", "false",
+      "finally", "for", "from", "function", "get", "if", "implements",
+      "import", "in", "infer", "instanceof", "interface", "keyof", "let",
+      "namespace", "never", "new", "null", "number", "object", "of", "private",
+      "protected", "public", "readonly", "return", "satisfies", "set", "static",
+      "string", "super", "switch", "symbol", "this", "throw", "true", "try",
+      "type", "typeof", "undefined", "unknown", "var", "void", "while", "with",
+      "yield" ]
+  },
+  java: {
+    comments: RE_C_COMMENTS,
+    strings: RE_TRIPLE_DQ + "|" + RE_DQ + "|" + RE_CHAR,
+    words: [ "abstract", "assert", "boolean", "break", "byte", "case", "catch",
+      "char", "class", "const", "continue", "default", "do", "double", "else",
+      "enum", "extends", "false", "final", "finally", "float", "for", "goto",
+      "if", "implements", "import", "instanceof", "int", "interface", "long",
+      "native", "new", "null", "package", "permits", "private", "protected",
+      "public", "record", "return", "sealed", "short", "static", "strictfp",
+      "super", "switch", "synchronized", "this", "throw", "throws", "transient",
+      "true", "try", "var", "void", "volatile", "while", "yield" ]
+  },
+  go: {
+    comments: RE_C_COMMENTS,
+    strings: RE_BT + "|" + RE_DQ + "|" + RE_CHAR,
+    words: [ "break", "case", "chan", "const", "continue", "default", "defer",
+      "else", "fallthrough", "false", "for", "func", "go", "goto", "if",
+      "import", "interface", "map", "nil", "package", "range", "return",
+      "select", "struct", "switch", "true", "type", "var" ]
+  },
+  rust: {
+    comments: RE_C_COMMENTS,
+    strings: RE_DQ + "|" + RE_CHAR,
+    words: [ "as", "async", "await", "break", "const", "continue", "crate",
+      "dyn", "else", "enum", "extern", "false", "fn", "for", "if", "impl",
+      "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
+      "return", "self", "Self", "static", "struct", "super", "trait", "true",
+      "type", "unsafe", "use", "where", "while", "yield" ]
+  },
+  c: {
+    comments: RE_C_COMMENTS,
+    strings: RE_DQ + "|" + RE_CHAR,
+    words: [ "auto", "break", "case", "char", "const", "continue", "default",
+      "do", "double", "else", "enum", "extern", "float", "for", "goto", "if",
+      "inline", "int", "long", "register", "restrict", "return", "short",
+      "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
+      "unsigned", "void", "volatile", "while" ]
+  },
+  cpp: {
+    comments: RE_C_COMMENTS,
+    strings: RE_DQ + "|" + RE_CHAR,
+    words: [ "alignas", "auto", "bool", "break", "case", "catch", "char",
+      "class", "const", "constexpr", "continue", "default", "delete", "do",
+      "double", "else", "enum", "explicit", "extern", "false", "float", "for",
+      "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace",
+      "new", "noexcept", "nullptr", "operator", "override", "private",
+      "protected", "public", "register", "return", "short", "signed",
+      "sizeof", "static", "struct", "switch", "template", "this", "throw",
+      "true", "try", "typedef", "typename", "union", "unsigned", "using",
+      "virtual", "void", "volatile", "while" ]
+  },
+  sql: {
+    comments: "--[^\\n]*|\\/\\*[\\s\\S]*?(?:\\*\\/|$)",
+    strings: RE_SQL_SQ + "|" + RE_SQL_DQ,
+    ignoreCase: true,
+    words: [ "add", "all", "alter", "and", "as", "asc", "between", "by",
+      "case", "column", "create", "default", "delete", "desc", "distinct",
+      "drop", "else", "end", "exists", "foreign", "from", "group", "having",
+      "in", "index", "inner", "insert", "into", "is", "join", "key", "left",
+      "like", "limit", "not", "null", "offset", "on", "or", "order", "outer",
+      "primary", "references", "right", "select", "set", "table", "then",
+      "union", "unique", "update", "values", "when", "where" ]
+  },
+  bash: {
+    comments: "#[^\\n]*",
+    strings: RE_DQ + "|" + RE_SQ,
+    words: [ "alias", "case", "cd", "coproc", "declare", "do", "done", "echo",
+      "elif", "else", "esac", "exit", "export", "fi", "for", "function", "if",
+      "in", "local", "pwd", "readonly", "return", "select", "set", "shift",
+      "source", "then", "time", "trap", "typeset", "unset", "until", "while" ]
+  },
+  json: {
+    strings: RE_DQ,
+    words: [ "false", "null", "true" ]
+  }
+};
+
+var HIGHLIGHT_ALIASES = {
+  bash: "bash", c: "c", "c++": "cpp", cc: "cpp", cpp: "cpp", cxx: "cpp",
+  go: "go", golang: "go", h: "c", hh: "cpp", hpp: "cpp", java: "java",
+  javascript: "javascript", js: "javascript", json: "json", jsonc: "json",
+  jsx: "javascript", mjs: "javascript", cjs: "javascript", py: "python",
+  python: "python", rs: "rust", rust: "rust", sh: "bash", shell: "bash",
+  sql: "sql", ts: "typescript", tsx: "typescript", typescript: "typescript",
+  zsh: "bash"
+};
+
+var highlightRegexCache = {};
+
+function highlightRegexFor( name ) {
+  if ( highlightRegexCache[ name ] ) {
+    return highlightRegexCache[ name ];
+  }
+  var spec = HIGHLIGHT_SPECS[ name ];
+  var parts = [
+    "(" + ( spec.comments || "(?!)" ) + ")",
+    "(" + ( spec.strings || "(?!)" ) + ")",
+    "(" + RE_NUMBER + ")",
+    "(" + highlightKeywords( spec.words ) + ")"
+  ];
+  var regex = new RegExp( parts.join( "|" ), "g" + ( spec.ignoreCase ? "i" : "" ) );
+  highlightRegexCache[ name ] = regex;
+  return regex;
+}
+
+function escapeCode( value ) {
+  return String( value ).replace( /[&<>"']/g, function( ch ) {
+    if ( ch === "&" ) return "&amp;";
+    if ( ch === "<" ) return "&lt;";
+    if ( ch === ">" ) return "&gt;";
+    if ( ch === '"' ) return "&quot;";
+    return "&#39;";
+  } );
+}
+
+// `text` is the raw code (not HTML). Returns escaped HTML with token spans, or
+// null when the language is unknown, the block is very large, or nothing was
+// recognised. Callers keep the plain block in that case.
+function highlightCode( text, language ) {
+  try {
+    var source = String( text == null ? "" : text );
+    if ( !source || source.length > 20000 ) {
+      return null;
+    }
+    var name = HIGHLIGHT_ALIASES[ String( language || "" ).toLowerCase() ];
+    if ( !name ) {
+      return null;
+    }
+    var regex = highlightRegexFor( name );
+    regex.lastIndex = 0;
+    var out = "";
+    var last = 0;
+    var match;
+    while ( ( match = regex.exec( source ) ) !== null ) {
+      if ( match[ 0 ].length === 0 ) {
+        regex.lastIndex += 1;
+        continue;
+      }
+      if ( match.index > last ) {
+        out += escapeCode( source.slice( last, match.index ) );
+      }
+      var type = match[ 1 ] ? "comment" : match[ 2 ] ? "string" : match[ 3 ] ? "number" : "keyword";
+      out += '<span class="tok-' + type + '">' + escapeCode( match[ 0 ] ) + "</span>";
+      last = match.index + match[ 0 ].length;
+    }
+    if ( !last ) {
+      return null;
+    }
+    out += escapeCode( source.slice( last ) );
+    return out;
+  }
+  catch ( error ) {
+    return null;
+  }
+}
+
+expose.highlightCode = highlightCode;
+
 } )( (function() {
   if ( typeof exports === "undefined" ) {
     window.markdown = {};

@@ -159,6 +159,14 @@ pub struct WindowError {
     pub extra: serde_json::Map<String, Value>,
 }
 
+/// `topic`: the AI's short name for the current discussion.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Topic {
+    /// A few words, such as "URL shortener design".
+    pub title: String,
+}
+
 /// `window.focus`: highlight one mermaid node (empty clears the highlight).
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -270,6 +278,112 @@ pub struct DictationStatus {
     pub extra: serde_json::Map<String, Value>,
 }
 
+/// `memory.used`: the server used notes from earlier meetings for this turn.///
+/// The frame is deliberately tolerant: `titles`/`dates` may be arrays or a
+/// single string, and any other fields are kept in `extra`, so an older app
+/// never drops an otherwise useful frame.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct MemoryUsed {
+    /// Turn the notes were used for.
+    pub turn_id: String,
+    /// Number of earlier meetings that contributed notes.
+    pub count: i64,
+    /// Titles of those meetings, when the server names them.
+    #[serde(deserialize_with = "deserialize_string_list")]
+    pub titles: Vec<String>,
+    /// Dates of those meetings, when the server provides them.
+    #[serde(deserialize_with = "deserialize_string_list")]
+    pub dates: Vec<String>,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Read an optional array of strings (or a single string) defensively.
+fn deserialize_string_list<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(Value::Array(items)) => items
+            .into_iter()
+            .filter_map(|item| match item {
+                Value::String(text) => Some(text),
+                Value::Object(object) => object
+                    .get("title")
+                    .or_else(|| object.get("date"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                _ => None,
+            })
+            .collect(),
+        Some(Value::String(text)) if !text.is_empty() => vec![text],
+        _ => Vec::new(),
+    })
+}
+
+/// `meeting.mode`: the server's authoritative mode after a switch.
+///
+/// The echo carries `id: null`; the ack for the switch is a plain `ack`.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct MeetingModeFrame {
+    /// `"notes"` or `"assist"`.
+    pub mode: String,
+    /// Request id on an ack-style frame; null on the server echo.
+    pub id: Option<String>,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// `chat.reply.delta`: a streamed chunk of a typed answer.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ChatReplyDelta {
+    /// Job id.
+    pub id: String,
+    /// Streamed text chunk.
+    pub delta: String,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// `chat.reply.done`: the final text of a typed answer.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ChatReplyDone {
+    /// Job id.
+    pub id: String,
+    /// Final answer markdown.
+    pub text: String,
+    /// Model that produced the answer.
+    pub model: String,
+    /// True when the fallback model was used.
+    pub used_fallback: bool,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// `chat.reply.error`: a typed answer failed; `code` may be `mode_notes`.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ChatReplyError {
+    /// Job id.
+    pub id: String,
+    /// Machine-readable code (`mode_notes`, `cancelled`, …).
+    pub code: String,
+    /// Human-readable detail.
+    pub message: String,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
 /// `status`: a generic state frame. The body is passed through unchanged.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -362,6 +476,8 @@ pub enum ServerFrame {
     WindowError(WindowError),
     /// `window.focus`
     WindowFocus(WindowFocus),
+    /// `topic`: the AI's short name for the current discussion.
+    Topic(Topic),
     /// `window.close`
     WindowClose(WindowClose),
     /// `transcript.partial`
@@ -376,6 +492,16 @@ pub enum ServerFrame {
     ScreenCapture(ScreenCapture),
     /// `dictation.status`
     DictationStatus(DictationStatus),
+    /// `memory.used`: notes from earlier meetings were used.
+    MemoryUsed(MemoryUsed),
+    /// `meeting.mode`: the server echoed the authoritative mode.
+    MeetingMode(MeetingModeFrame),
+    /// `chat.reply.delta`
+    ChatReplyDelta(ChatReplyDelta),
+    /// `chat.reply.done`
+    ChatReplyDone(ChatReplyDone),
+    /// `chat.reply.error`
+    ChatReplyError(ChatReplyError),
     /// `status`
     Status(Status),
     /// `job.delta`
@@ -420,6 +546,7 @@ impl ServerFrame {
             "window.done" => WindowDone(WindowDone),
             "window.error" => WindowError(WindowError),
             "window.focus" => WindowFocus(WindowFocus),
+            "topic" => Topic(Topic),
             "window.close" => WindowClose(WindowClose),
             "transcript.partial" => TranscriptPartial(TranscriptPartial),
             "transcript.segment" => TranscriptSegment(TranscriptSegment),
@@ -427,6 +554,11 @@ impl ServerFrame {
             "voice.status" => VoiceStatus(VoiceStatus),
             "screen.capture" => ScreenCapture(ScreenCapture),
             "dictation.status" => DictationStatus(DictationStatus),
+            "memory.used" => MemoryUsed(MemoryUsed),
+            "meeting.mode" => MeetingMode(MeetingModeFrame),
+            "chat.reply.delta" => ChatReplyDelta(ChatReplyDelta),
+            "chat.reply.done" => ChatReplyDone(ChatReplyDone),
+            "chat.reply.error" => ChatReplyError(ChatReplyError),
             "status" => Status(Status),
             "job.delta" => JobDelta(JobDelta),
             "job.result" => JobResult(JobResult),
@@ -448,6 +580,7 @@ impl ServerFrame {
             Self::WindowDone(_) => "window.done",
             Self::WindowError(_) => "window.error",
             Self::WindowFocus(_) => "window.focus",
+            Self::Topic(_) => "topic",
             Self::WindowClose(_) => "window.close",
             Self::TranscriptPartial(_) => "transcript.partial",
             Self::TranscriptSegment(_) => "transcript.segment",
@@ -455,6 +588,11 @@ impl ServerFrame {
             Self::VoiceStatus(_) => "voice.status",
             Self::ScreenCapture(_) => "screen.capture",
             Self::DictationStatus(_) => "dictation.status",
+            Self::MemoryUsed(_) => "memory.used",
+            Self::MeetingMode(_) => "meeting.mode",
+            Self::ChatReplyDelta(_) => "chat.reply.delta",
+            Self::ChatReplyDone(_) => "chat.reply.done",
+            Self::ChatReplyError(_) => "chat.reply.error",
             Self::Status(_) => "status",
             Self::JobDelta(_) => "job.delta",
             Self::JobResult(_) => "job.result",
@@ -601,6 +739,64 @@ mod tests {
     }
 
     #[test]
+    fn memory_used_parses_titles_and_dates_defensively() {
+        match parse(json!({
+            "type": "memory.used", "turn_id": "t1", "count": 2,
+            "titles": ["Weekly sync", "Design review"],
+            "dates": ["2026-12-01", "2026-12-04"],
+        })) {
+            ServerFrame::MemoryUsed(frame) => {
+                assert_eq!(frame.turn_id, "t1");
+                assert_eq!(frame.count, 2);
+                assert_eq!(frame.titles, vec!["Weekly sync", "Design review"]);
+                assert_eq!(frame.dates, vec!["2026-12-01", "2026-12-04"]);
+            }
+            other => panic!("expected memory.used, got {other:?}"),
+        }
+
+        // A single string and an unexpected shape still yield a usable frame.
+        match parse(json!({
+            "type": "memory.used", "count": 1, "titles": "Weekly sync",
+            "dates": {"unexpected": true},
+        })) {
+            ServerFrame::MemoryUsed(frame) => {
+                assert_eq!(frame.titles, vec!["Weekly sync"]);
+                assert!(frame.dates.is_empty());
+            }
+            other => panic!("expected memory.used, got {other:?}"),
+        }
+        assert!(matches!(
+            parse(json!({"type": "memory.used"})),
+            ServerFrame::MemoryUsed(_)
+        ));
+    }
+
+    #[test]
+    fn meeting_mode_and_typed_reply_frames_parse() {
+        match parse(json!({"type": "meeting.mode", "mode": "notes", "id": null})) {
+            ServerFrame::MeetingMode(frame) => {
+                assert_eq!(frame.mode, "notes");
+                assert!(frame.id.is_none());
+            }
+            other => panic!("expected meeting.mode, got {other:?}"),
+        }
+        match parse(json!({"type": "meeting.mode", "mode": "assist", "id": "mode-1"})) {
+            ServerFrame::MeetingMode(frame) => assert_eq!(frame.id.as_deref(), Some("mode-1")),
+            other => panic!("expected meeting.mode, got {other:?}"),
+        }
+        match parse(
+            json!({"type": "chat.reply.error", "id": "ask-1", "code": "mode_notes",
+                           "message": "Notes mode only transcribes."}),
+        ) {
+            ServerFrame::ChatReplyError(frame) => {
+                assert_eq!(frame.id, "ask-1");
+                assert_eq!(frame.code, "mode_notes");
+            }
+            other => panic!("expected chat.reply.error, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn status_job_and_error_frames_parse() {
         assert!(matches!(
             parse(json!({"type": "status", "state": "connected", "message": "ok", "extra": 1})),
@@ -676,6 +872,11 @@ mod tests {
             json!({"type": "voice.status"}),
             json!({"type": "screen.capture"}),
             json!({"type": "dictation.status"}),
+            json!({"type": "memory.used"}),
+            json!({"type": "meeting.mode"}),
+            json!({"type": "chat.reply.delta"}),
+            json!({"type": "chat.reply.done"}),
+            json!({"type": "chat.reply.error"}),
             json!({"type": "status"}),
             json!({"type": "job.delta"}),
             json!({"type": "job.result"}),

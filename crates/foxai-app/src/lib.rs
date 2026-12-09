@@ -1,22 +1,35 @@
 //! The FinalClues desktop application (`foxai-app`).
 //!
-//! A Tauri v2 GUI with three windows — `overlay` (the answer panel), `diagram`
-//! and `settings` — no Node/npm build step (the UI is static HTML/JS/CSS served
-//! from `ui/`). The `finalclues` CLI launches this binary; `finalclues start` opens the
-//! overlay, `finalclues settings` opens the settings window.
+//! A Tauri v2 GUI with ONE transparent, centred window (`overlay`) that holds
+//! every view: the meetings list (home), the live meeting overlay (status bar,
+//! heard transcript, spoken answer, tabbed detail area) and settings. There is
+//! no Node/npm build step (the UI is static HTML/JS/CSS served from `ui/`). The
+//! `finalclues` CLI launches this binary; `finalclues start` opens the meetings
+//! list, `finalclues settings` opens the settings view, and `finalclues listen`
+//! starts (or joins) a meeting.
 //!
 //! Server frames (contract C3) are parsed by [`frames`], routed to windows by
 //! [`router`], and delivered by [`backend`]. [`session`] owns the live realtime
 //! connection, the sticky session setup, voice capture and automatic
-//! screenshots. `--replay <file.jsonl>` feeds a recorded session through the
-//! same routing path for testing.
+//! screenshots; [`overlay`] holds the state the overlay renders (cards for the
+//! edge states, the status bar, the in-overlay sign-in).
+//! `--replay <file.jsonl>` feeds a recorded session through the same routing
+//! path for testing.
 
+pub mod action;
 pub mod backend;
+pub mod call_suggestions;
+pub mod cloud;
 pub mod commands;
+pub mod detection;
 pub mod frames;
 pub mod layout;
 pub mod logging;
 pub mod mapping;
+pub mod meetings;
+pub mod overlay;
+mod pointer;
+pub mod rates;
 pub mod router;
 pub mod session;
 pub mod shortcuts;
@@ -35,6 +48,7 @@ use foxai_core::token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
 use tauri::{Emitter as _, Manager as _, WindowEvent};
 
 use crate::backend::{AppSink, DevReplayBackend, FrameSink};
+use crate::overlay::OverlayStore;
 use crate::router::WindowEmitter;
 use crate::session::Session;
 
@@ -42,16 +56,20 @@ use crate::session::Session;
 #[derive(Debug, clap::Parser)]
 #[command(name = "foxai-app", about = "FinalClues desktop application")]
 struct Args {
-    /// Open only the settings window.
+    /// Open only the settings window (development shortcut; the CLI uses
+    /// --action settings so the app stays fully working).
     #[arg(long)]
     settings: bool,
+    /// Perform a control request forwarded by a second launch.
+    #[arg(long, value_enum, value_name = "ACTION")]
+    action: Option<action::Action>,
     /// Replay recorded server frames from a JSON-lines file.
     #[arg(long, value_name = "FILE")]
     replay: Option<PathBuf>,
 }
 
 /// Load the configuration, falling back to defaults when it cannot be read.
-fn load_config() -> Config {
+pub(crate) fn load_config() -> Config {
     paths::config_file()
         .ok()
         .and_then(|path| ConfigFile::load(&path).ok())
@@ -79,43 +97,77 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            // A second launch focuses the existing app; `--settings` opens the
-            // settings window on top.
-            if argv.iter().any(|arg| arg == "--settings") {
-                windows::show_settings(app);
-            } else {
-                // If the first instance was started with `--settings` (so the
-                // overlay/diagram were never created), create them now. This
-                // is a no-op when the windows already exist.
-                let config = load_config();
-                if let Err(error) = windows::create_all(app, &config, false) {
-                    tracing::warn!(error = %error, "could not create windows for the second launch");
-                }
-                windows::show_overlay(app);
+            // The CLI connects without arguments to see if we are listening.
+            if argv.iter().all(String::is_empty) {
+                return;
             }
+            // A second launch carries a CLI control request. Without one it is
+            // an ordinary launch: show the overlay (creating it if the first
+            // instance was settings-only). `--settings` stays supported for
+            // development.
+            let action = action::from_argv(&argv)
+                .or_else(|| {
+                    argv.iter()
+                        .any(|arg| arg == "--settings")
+                        .then_some(action::Action::Settings)
+                })
+                .unwrap_or(action::Action::Show);
+            action::perform(app, action);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::config_list,
             commands::config_set,
             commands::account_status,
+            commands::mode_rates,
             commands::account_sign_in,
             commands::account_sign_in_cancel,
             commands::account_sign_out,
             commands::open_buy_page,
-            commands::open_sign_in_page,
-            commands::open_settings_account,
+            commands::open_url,
+            commands::open_settings,
+            commands::open_privacy_settings,
             commands::notice,
             commands::notice_accept,
-            commands::get_diagram,
+            commands::overlay_state,
+            commands::overlay_retry,
+            commands::overlay_toggle_voice,
+            commands::overlay_clear_session,
+            commands::overlay_dismiss,
+            commands::quit_app,
             commands::close_window,
-            commands::resize_llm_window_for_content,
+            commands::overlay_focus,
+            commands::overlay_fit,
+            commands::overlay_regions,
+            commands::overlay_drag,
+            commands::overlay_page,
+            commands::overlay_navigate,
+            commands::copy_text,
+            commands::permissions_check,
+            commands::settings_options,
+            commands::meetings_list,
+            commands::meeting_start,
+            commands::meeting_end,
+            commands::meeting_set_mode,
+            commands::meeting_toggle_mode,
+            commands::meeting_ask,
+            commands::meeting_open,
+            commands::meeting_delete,
+            commands::meeting_rename,
+            commands::meeting_move,
+            commands::meeting_dismiss_prompt,
+            commands::meeting_save_as_folder,
+            commands::folder_create,
+            commands::folder_rename,
+            commands::folder_delete,
+            commands::folder_set_memory,
+            commands::memory_notice_accept,
         ])
         .on_window_event(|window, event| {
-            // Retry the login/account check whenever the settings window is
-            // focused, so a login done in the terminal shows up immediately.
-            if window.label() == windows::SETTINGS
-                && matches!(event, WindowEvent::Focused(true))
+            // Retry the login/account check whenever the window is focused (the
+            // settings view makes it focusable), so a login done in the terminal
+            // shows up immediately.
+            if matches!(event, WindowEvent::Focused(true))
                 && let Err(error) = window.emit("refresh-account", serde_json::json!({}))
             {
                 tracing::debug!(error = %error, "could not refresh the account view");
@@ -128,13 +180,29 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let config = load_config();
+            // The overlay state must exist before the window is built: the
+            // window's click-through mode depends on the card it shows.
+            let auth = Arc::new(build_auth(&config));
+            let overlay = Arc::new(OverlayStore::new(
+                auth.is_logged_in(),
+                &config.account.email,
+                config
+                    .shortcuts
+                    .get("toggle_voice")
+                    .map(String::as_str)
+                    .unwrap_or_default(),
+                config.ui.click_through,
+            ));
+            app.manage(Arc::clone(&overlay));
+
+            // `--action settings` on a fresh launch deliberately creates every
+            // window: the app must stay fully working for a later `start`.
             windows::create_all(&handle, &config, args.settings)?;
             windows::apply_config(&handle, &config);
 
             // The live session owns the realtime connection and the capture
             // backend; the windows talk to it through the managed state.
             let emitter: Arc<dyn WindowEmitter> = windows::TauriEmitter::shared(handle.clone());
-            let auth = Arc::new(build_auth(&config));
             let config_path = paths::config_file().unwrap_or_else(|_| PathBuf::from("config.toml"));
             let session = Arc::new(Session::new(
                 handle.clone(),
@@ -142,17 +210,30 @@ pub fn run() {
                 config,
                 config_path,
                 Arc::clone(&emitter),
+                Arc::clone(&overlay),
             ));
             app.manage(Arc::clone(&session));
             app.manage(Arc::new(commands::SignInState::default()));
 
             watcher::spawn(handle.clone());
+            pointer::spawn(handle.clone());
+            detection::spawn(handle.clone());
             if let Err(error) = windows::setup_tray(&handle) {
                 tracing::warn!(error = %error, "could not create the tray icon");
             }
 
+            // `--action` is normally handled by the single-instance callback,
+            // but a first launch can carry one too (for example `fclues
+            // settings` when nothing is running).
+            if let Some(action) = args.action {
+                action::perform(&handle, action);
+            }
+
             if let Some(path) = args.replay.clone() {
-                let sink: Arc<dyn FrameSink> = Arc::new(AppSink::new(emitter));
+                // Replay goes through the same sink as the live connection,
+                // including the overlay state (cards, status bar).
+                let sink: Arc<dyn FrameSink> =
+                    Arc::new(AppSink::new(emitter, Some(Arc::clone(&overlay))));
                 let replay = DevReplayBackend::new(sink);
                 std::thread::spawn(move || {
                     tracing::info!(file = %path.display(), "replaying recorded server frames");
@@ -163,6 +244,8 @@ pub fn run() {
                 });
             } else {
                 session::spawn_workspace_loop(Arc::clone(&session));
+                session::spawn_cloud_loop(Arc::clone(&session));
+                tauri::async_runtime::spawn(session::watch_credits(Arc::clone(&session)));
                 tauri::async_runtime::spawn(session::supervise(session));
             }
             Ok(())

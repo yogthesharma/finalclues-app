@@ -1,12 +1,15 @@
-//! Tauri commands used by the settings window.
+//! Tauri commands used by the overlay and the settings window.
 //!
 //! Configuration reads and writes go through [`foxai_core::config`] so the
-//! settings page edits exactly the same file as `finalclues config`. Account status
-//! and the privacy notice use the `foxai_core` auth/API clients.
+//! settings page edits exactly the same file as `finalclues config`. Account
+//! status, the device login and the privacy notice use the `foxai_core`
+//! auth/API clients. The overlay's own state (cards, status bar, sign-in
+//! progress) lives in [`crate::overlay`].
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use foxai_capture::permissions::{self, Permission};
 use foxai_core::api::{ApiClient, DeviceCodeRequest, DeviceTokenResponse};
 use foxai_core::auth::{AuthError, AuthManager, PollTiming};
 use foxai_core::balance::balance_summary;
@@ -16,9 +19,9 @@ use foxai_core::paths;
 use foxai_core::platform;
 use foxai_core::token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
 use serde::Serialize;
-use serde_json::Value;
 use tauri::{Emitter as _, Manager as _};
 
+use crate::overlay::{OverlayState, OverlayStore, SignInInfo, SignInPhase};
 use crate::session::Session;
 use crate::windows;
 
@@ -72,20 +75,6 @@ pub struct NoticeView {
     pub markdown: String,
 }
 
-/// Contents of the diagram file, for the diagram window.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DiagramView {
-    /// True when a diagram was loaded.
-    pub ok: bool,
-    /// Path of the diagram file.
-    pub path: String,
-    /// Markdown source.
-    pub content: String,
-    /// Human-readable error, when loading failed.
-    pub error: String,
-}
-
 fn kind_name(kind: ValueKind) -> &'static str {
     match kind {
         ValueKind::Bool => "bool",
@@ -122,10 +111,13 @@ fn build_auth(config: &Config) -> AuthManager {
     AuthManager::new(api, store)
 }
 
-/// The one in-flight device login started from the settings window.
+/// The one in-flight device login started from the overlay or the settings
+/// window.
 ///
 /// Managed by Tauri next to [`Session`]; a new Sign in cancels any previous
-/// flow, and the Cancel button cancels the current one.
+/// flow, and the Cancel button cancels the current one. The user code and the
+/// progress are kept in the [`OverlayStore`], so the overlay can show the flow
+/// after a page reload.
 #[derive(Default)]
 pub struct SignInState {
     cancel: Mutex<Option<Arc<CancelToken>>>,
@@ -155,9 +147,10 @@ impl SignInState {
     }
 }
 
-fn emit_settings(app: &tauri::AppHandle, event: &str, payload: Value) {
+fn emit_settings(app: &tauri::AppHandle, event: &str, payload: serde_json::Value) {
+    // Settings is a view in the single overlay window now.
     if let Err(error) = app.emit_to(
-        tauri::EventTarget::webview_window(windows::SETTINGS),
+        tauri::EventTarget::webview_window(windows::OVERLAY),
         event,
         payload,
     ) {
@@ -250,6 +243,19 @@ pub async fn account_status() -> Result<AccountStatus, String> {
     })
 }
 
+/// The published per-mode rates for the mode button's tooltip (C7 v3).
+///
+/// Never fails the tooltip: a signed-out app, an older server (`404`), `401`
+/// or a malformed body all fall back to "no rate text". The session caches the
+/// read for five minutes and drops it when a meeting ends or a top-up is
+/// detected.
+#[tauri::command]
+pub async fn mode_rates(
+    session: tauri::State<'_, Arc<Session>>,
+) -> Result<crate::rates::ModeRates, String> {
+    Ok(session.mode_rates().await)
+}
+
 /// Open the website account page in the browser so the user can add credits.
 #[tauri::command]
 pub fn open_buy_page() -> Result<(), String> {
@@ -278,7 +284,11 @@ pub async fn notice() -> Result<NoticeView, String> {
 
 /// Record acceptance of the notice and store the accepted version (C5).
 #[tauri::command]
-pub async fn notice_accept(version: i64) -> Result<i64, String> {
+pub async fn notice_accept(
+    app: tauri::AppHandle,
+    overlay: tauri::State<'_, Arc<OverlayStore>>,
+    version: i64,
+) -> Result<i64, String> {
     let (mut file, config) = load_config()?;
     let auth = build_auth(&config);
     let response = auth
@@ -288,16 +298,20 @@ pub async fn notice_accept(version: i64) -> Result<i64, String> {
     file.set_int("notice.accepted_version", response.version)
         .map_err(|error| error.to_string())?;
     file.save().map_err(|error| error.to_string())?;
+    // The notice card disappears as soon as the server-side version is stored.
+    overlay.set_notice_pending(false);
+    windows::emit_overlay_state(&app);
     Ok(response.version)
 }
 
-/// Start the C2 device login from the settings window: open the browser at
-/// `verification_uri_complete`, show the user code, then poll in a background
-/// task and emit progress/result events to the window.
+/// Start the C2 device login: open the browser at
+/// `verification_uri_complete`, show the user code in the overlay (and the
+/// settings window), then poll in a background task and publish the progress.
 #[tauri::command]
 pub async fn account_sign_in(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<SignInState>>,
+    overlay: tauri::State<'_, Arc<OverlayStore>>,
 ) -> Result<(), String> {
     let (_, config) = load_config()?;
     let auth = Arc::new(build_auth(&config));
@@ -309,12 +323,27 @@ pub async fn account_sign_in(
     // Register the cancel token first so Cancel pressed while the code request
     // is in flight still stops the flow.
     let cancel = state.begin();
-    let code = auth
-        .start_device_login(&request)
-        .await
-        .map_err(|error| error.to_string())?;
+    overlay.set_sign_in(Some(SignInInfo::starting()));
+    windows::show_overlay(&app);
+    windows::emit_overlay_state(&app);
+
+    let code = match auth.start_device_login(&request).await {
+        Ok(code) => code,
+        Err(error) => {
+            overlay.set_sign_in(Some(SignInInfo::failed(&error)));
+            windows::emit_overlay_state(&app);
+            emit_settings(
+                &app,
+                "signin-result",
+                serde_json::json!({ "ok": false, "error": "could not start sign in" }),
+            );
+            return Err("could not start sign in".to_owned());
+        }
+    };
 
     if cancel.is_cancelled() {
+        overlay.set_sign_in(Some(SignInInfo::failed(&AuthError::Cancelled)));
+        windows::emit_overlay_state(&app);
         emit_settings(
             &app,
             "signin-result",
@@ -327,6 +356,12 @@ pub async fn account_sign_in(
         return Ok(());
     }
 
+    overlay.set_sign_in(Some(SignInInfo::with_code(
+        &code.user_code,
+        &code.verification_uri,
+        &code.verification_uri_complete,
+    )));
+    windows::emit_overlay_state(&app);
     emit_settings(
         &app,
         "signin-code",
@@ -343,6 +378,8 @@ pub async fn account_sign_in(
 
     let result_app = app.clone();
     let progress_app = app.clone();
+    let result_overlay = Arc::clone(overlay.inner());
+    let progress_overlay = Arc::clone(&result_overlay);
     tauri::async_runtime::spawn(async move {
         let result = auth
             .wait_for_device_login_cancellable(
@@ -350,14 +387,22 @@ pub async fn account_sign_in(
                 PollTiming::default(),
                 &cancel,
                 move |progress| {
-                    let state = match progress {
-                        DeviceFlowProgress::Pending => "waiting",
-                        DeviceFlowProgress::SlowDown => "slow_down",
+                    let phase = match progress {
+                        DeviceFlowProgress::Pending => SignInPhase::Waiting,
+                        DeviceFlowProgress::SlowDown => SignInPhase::SlowDown,
                     };
+                    progress_overlay.set_sign_in_phase(phase);
+                    windows::emit_overlay_state(&progress_app);
                     emit_settings(
                         &progress_app,
                         "signin-status",
-                        serde_json::json!({ "state": state }),
+                        serde_json::json!({
+                            "state": if matches!(phase, SignInPhase::SlowDown) {
+                                "slow_down"
+                            } else {
+                                "waiting"
+                            },
+                        }),
                     );
                 },
             )
@@ -370,31 +415,40 @@ pub async fn account_sign_in(
                 }
                 // Keep the live session's in-memory configuration in step so it
                 // connects without waiting for a restart.
-                if let Some(session) = result_app.try_state::<Arc<Session>>()
-                    && let Ok((_, config)) = load_config()
-                {
-                    session.on_config_changed(config);
+                if let Some(session) = result_app.try_state::<Arc<Session>>() {
+                    if let Ok((_, config)) = load_config() {
+                        session.on_config_changed(config);
+                    }
+                    session.invalidate_mode_rates();
+                    session.request_reconnect();
                 }
+                result_overlay.sign_in_succeeded(&response.user.email);
+                windows::emit_overlay_state(&result_app);
                 emit_settings(
                     &result_app,
                     "signin-result",
                     serde_json::json!({ "ok": true, "email": response.user.email }),
                 );
             }
-            Err(AuthError::Cancelled) => emit_settings(
-                &result_app,
-                "signin-result",
-                serde_json::json!({
-                    "ok": false,
-                    "cancelled": true,
-                    "error": AuthError::Cancelled.to_string(),
-                }),
-            ),
-            Err(error) => emit_settings(
-                &result_app,
-                "signin-result",
-                serde_json::json!({ "ok": false, "error": error.to_string() }),
-            ),
+            Err(error) => {
+                let cancelled = matches!(error, AuthError::Cancelled);
+                result_overlay.set_sign_in(Some(SignInInfo::failed(&error)));
+                windows::emit_overlay_state(&result_app);
+                // The connection loop may have been waiting on the signed-out
+                // card; let it try again once the account is stored.
+                if !cancelled && let Some(session) = result_app.try_state::<Arc<Session>>() {
+                    session.refresh_account();
+                }
+                emit_settings(
+                    &result_app,
+                    "signin-result",
+                    serde_json::json!({
+                        "ok": false,
+                        "cancelled": cancelled,
+                        "error": error.to_string(),
+                    }),
+                );
+            }
         }
     });
 
@@ -402,33 +456,27 @@ pub async fn account_sign_in(
 }
 
 /// Stop the device login that is polling in the background (the Cancel
-/// button). The polling task then emits a cancelled `signin-result`.
+/// button). The polling task then reports a cancelled sign-in.
 #[tauri::command]
-pub fn account_sign_in_cancel(state: tauri::State<'_, Arc<SignInState>>) {
+pub fn account_sign_in_cancel(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<SignInState>>,
+    overlay: tauri::State<'_, Arc<OverlayStore>>,
+) {
     state.cancel();
+    overlay.set_sign_in(None);
+    windows::emit_overlay_state(&app);
 }
 
-/// Open the server-issued sign-in page again, in case the automatic browser
-/// launch failed. Only web URLs are accepted.
+/// Open a web page in the browser (the sign-in page, the privacy notice).
+/// Only http(s) URLs are accepted.
 #[tauri::command]
-pub fn open_sign_in_page(url: String) -> Result<(), String> {
+pub fn open_url(url: String) -> Result<(), String> {
     let url = url.trim();
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("refusing to open a non-web URL".to_owned());
     }
     open::that_detached(url).map_err(|error| error.to_string())
-}
-
-/// Show the settings window on the Account section (the overlay's Sign in
-/// button, C8 §6).
-#[tauri::command]
-pub fn open_settings_account(app: tauri::AppHandle) {
-    windows::show_settings(&app);
-    emit_settings(
-        &app,
-        "reveal-section",
-        serde_json::json!({ "section": "account" }),
-    );
 }
 
 /// Sign out exactly like `finalclues logout`: revoke this device, delete the stored
@@ -438,6 +486,7 @@ pub fn open_settings_account(app: tauri::AppHandle) {
 pub async fn account_sign_out(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<SignInState>>,
+    overlay: tauri::State<'_, Arc<OverlayStore>>,
 ) -> Result<(), String> {
     // A pending approval must not sign the account back in after the logout.
     state.cancel();
@@ -455,79 +504,425 @@ pub async fn account_sign_out(
     file.set_string("account.email", "")
         .map_err(|error| error.to_string())?;
     file.save().map_err(|error| error.to_string())?;
+    overlay.set_sign_in(None);
+    overlay.set_account(false, "");
+    windows::emit_overlay_state(&app);
     if let Some(session) = session {
         session.on_signed_out();
     }
     Ok(())
 }
 
-/// Resolve the diagram markdown path.
-///
-/// Mirrors the legacy `get-diagram` handler: `DIAGRAM_FILE` (relative paths are
-/// resolved against `cwd`) or `<data>/diagram.md`.
-pub fn diagram_path(configured: Option<&str>, data_dir: &Path, cwd: &Path) -> PathBuf {
-    match configured.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(value) => {
-            let path = PathBuf::from(value);
-            if path.is_absolute() {
-                path
-            } else {
-                cwd.join(path)
-            }
-        }
-        None => data_dir.join("diagram.md"),
-    }
-}
-
-/// The diagram markdown the diagram window renders. The file is read fresh on
-/// every request so edits show up the next time the overlay is toggled.
+/// The current overlay state, for the page to render on load (an event sent
+/// while the page was still loading would otherwise be lost).
 #[tauri::command]
-pub fn get_diagram() -> DiagramView {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let data_dir = paths::data_dir().unwrap_or_else(|_| cwd.clone());
-    let configured = std::env::var("DIAGRAM_FILE").ok();
-    let path = diagram_path(configured.as_deref(), &data_dir, &cwd);
-    let display = path.display().to_string();
+pub fn overlay_state(overlay: tauri::State<'_, Arc<OverlayStore>>) -> OverlayState {
+    overlay.snapshot()
+}
 
-    if !path.exists() {
-        let content = format!(
-            "# Diagram not found\n\nCreate this file and add a Mermaid fenced code block:\n\n`{display}`\n\nSet `DIAGRAM_FILE` to use a different path."
-        );
-        return DiagramView {
-            ok: false,
-            path: display,
-            content,
-            error: "Diagram file not found".to_owned(),
-        };
+/// Ask the session to reconnect now (the Retry button on the offline,
+/// reconnecting and problem cards).
+#[tauri::command]
+pub fn overlay_retry(app: tauri::AppHandle) {
+    if let Some(session) = app.try_state::<Arc<Session>>() {
+        session.refresh_account();
+        session.request_reconnect();
     }
+    windows::emit_overlay_state(&app);
+}
 
-    match std::fs::read_to_string(&path) {
-        Ok(content) => DiagramView {
-            ok: true,
-            path: display,
-            content,
-            error: String::new(),
-        },
-        Err(error) => DiagramView {
-            ok: false,
-            path: display.clone(),
-            content: format!("# Could not read diagram\n\n`{display}`\n\n{error}"),
-            error: error.to_string(),
-        },
+/// Start/stop listening (the status bar's microphone button).
+#[tauri::command]
+pub fn overlay_toggle_voice(app: tauri::AppHandle) {
+    if let Some(session) = app.try_state::<Arc<Session>>() {
+        session.toggle_voice();
     }
 }
 
-/// Hide the calling window (the overlay close button).
+/// Dismiss the capture/problem card without retrying (the user fixed the
+/// permission or does not need the screenshot).
+#[tauri::command]
+pub fn overlay_dismiss(app: tauri::AppHandle, overlay: tauri::State<'_, Arc<OverlayStore>>) {
+    overlay.set_permissions(false);
+    overlay.clear_capture_card();
+    windows::emit_overlay_state(&app);
+}
+
+/// Clear the session memory (the status bar's trash button).
+#[tauri::command]
+pub fn overlay_clear_session(app: tauri::AppHandle) {
+    if let Some(session) = app.try_state::<Arc<Session>>() {
+        session.clear_session();
+    }
+}
+
+/// Open the settings view, optionally scrolled to a section.
+#[tauri::command]
+pub fn open_settings(app: tauri::AppHandle, section: Option<String>) {
+    open_settings_section(&app, section.as_deref());
+}
+
+fn open_settings_section(app: &tauri::AppHandle, section: Option<&str>) {
+    match section {
+        Some(section) => windows::show_settings_section(app, section),
+        None => windows::show_settings(app),
+    }
+}
+
+/// Navigate the single window to a route (`home`, `meeting`, `settings`).
+#[tauri::command]
+pub fn overlay_navigate(app: tauri::AppHandle, route: String, section: Option<String>) {
+    windows::navigate(
+        &app,
+        crate::overlay::Route::parse(&route),
+        section.as_deref(),
+    );
+}
+
+/// The macOS Privacy & Security pane for a permission the app needs.
+pub fn privacy_settings_url(kind: &str) -> Option<&'static str> {
+    match kind {
+        "microphone" => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+        }
+        "screen" => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        }
+        _ => None,
+    }
+}
+
+/// Open the Privacy & Security pane for the denied permission.
+#[tauri::command]
+pub fn open_privacy_settings(kind: String) -> Result<(), String> {
+    let url = privacy_settings_url(&kind)
+        .ok_or_else(|| format!("no privacy settings pane for `{kind}`"))?;
+    open::that(url).map_err(|error| error.to_string())
+}
+
+/// The three permissions as the checklist shows them.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionList {
+    microphone: Permission,
+    screen: Permission,
+    system_audio: Permission,
+}
+
+/// Read, ask for or test permissions. `request` names the one the user clicked.
+#[tauri::command]
+pub async fn permissions_check(
+    app: tauri::AppHandle,
+    request: Option<String>,
+) -> Result<PermissionList, String> {
+    let helper = app
+        .try_state::<Arc<Session>>()
+        .ok_or("the session is not ready")?
+        .helper_path();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut system_audio = Permission::Unknown;
+        match request.as_deref() {
+            Some("microphone") => {
+                permissions::request_microphone(&helper);
+            }
+            Some("screen") => {
+                permissions::request_screen();
+            }
+            Some("system-audio") => system_audio = permissions::test_system_audio(&helper),
+            _ => {}
+        }
+        PermissionList {
+            microphone: permissions::microphone_status(&helper),
+            screen: permissions::screen_status(),
+            system_audio,
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Copy to the clipboard. The overlay never has focus, so the page cannot.
+#[tauri::command]
+pub fn copy_text(text: String) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut child = std::process::Command::new("pbcopy")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    child.wait().map(|_| ()).map_err(|error| error.to_string())
+}
+
+/// Quit the app (the "another device took over" card).
+#[tauri::command]
+pub fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+/// The page's clickable areas; everywhere else clicks pass through.
+#[tauri::command]
+pub fn overlay_regions(regions: Vec<[f64; 4]>) {
+    crate::pointer::set_regions(regions);
+}
+
+/// Step to the next or previous section of a paged answer.
+#[tauri::command]
+pub fn overlay_page(
+    session: tauri::State<'_, std::sync::Arc<crate::session::Session>>,
+    next: bool,
+) {
+    session.project_view(if next { "next_file" } else { "prev_file" });
+}
+
+/// Move the overlay with the mouse.
+#[tauri::command]
+pub fn overlay_drag(app: tauri::AppHandle) {
+    crate::pointer::start_drag(&app);
+}
+
+/// Resize the overlay window to fit the page content.
+#[tauri::command]
+pub fn overlay_fit(app: tauri::AppHandle, height: f64) {
+    windows::fit_overlay(&app, height);
+}
+
+/// Hide the calling window (the overlay's hide button).
 #[tauri::command]
 pub fn close_window(window: tauri::WebviewWindow) {
     let _ = window.hide();
 }
 
-/// The overlay panels have a fixed size now, so this is a no-op kept for the
-/// renderer's fit-to-content call.
+/// Make the overlay focusable (or not) for a short text input.
+///
+/// The live meeting is normally non-focusable so global shortcuts keep driving
+/// it; naming a folder needs the keyboard for a moment.
 #[tauri::command]
-pub fn resize_llm_window_for_content(_content_metrics: Option<Value>) -> bool {
-    true
+pub fn overlay_focus(app: tauri::AppHandle, focusable: bool) {
+    windows::set_focusable(&app, focusable);
+}
+
+/// One editable shortcut row in Settings.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutOption {
+    /// Full config key (`shortcuts.toggle_voice`).
+    pub key: String,
+    /// Action name.
+    pub action: String,
+    /// Current accelerator.
+    pub accelerator: String,
+    /// Human description.
+    pub description: String,
+}
+
+/// Values the Settings view needs beyond `config_list`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsOptions {
+    /// Answer languages offered by the Meeting group.
+    pub languages: Vec<String>,
+    /// Every configurable shortcut, in the app's order.
+    pub shortcuts: Vec<ShortcutOption>,
+}
+
+/// The language list and the shortcut table for Settings.
+#[tauri::command]
+pub fn settings_options() -> Result<SettingsOptions, String> {
+    let (_, config) = load_config()?;
+    let shortcuts = foxai_core::config::SHORTCUTS
+        .iter()
+        .map(|(path, _, description)| {
+            let action = foxai_core::config::shortcut_action(path).to_owned();
+            ShortcutOption {
+                key: (*path).to_owned(),
+                accelerator: config.shortcuts.get(&action).cloned().unwrap_or_default(),
+                action,
+                description: (*description).to_owned(),
+            }
+        })
+        .collect();
+    Ok(SettingsOptions {
+        languages: crate::mapping::PROGRAMMING_LANGUAGES
+            .iter()
+            .map(|language| (*language).to_owned())
+            .collect(),
+        shortcuts,
+    })
+}
+
+/// Every meeting and folder for the home route.
+#[tauri::command]
+pub fn meetings_list(
+    session: tauri::State<'_, Arc<Session>>,
+) -> Result<crate::meetings::MeetingsView, String> {
+    session.meetings_view()
+}
+
+/// Start a new meeting in `folder` (a folder id), or a quick meeting in its
+/// own hidden auto folder when `folder` is `None`; clear the server session,
+/// send `meeting.start` and listen.
+///
+/// A folder meeting whose folder has no cloud id yet gets one short create
+/// attempt; when that fails it starts without a `folder_id` and the sync queue
+/// reconciles the folder later.
+#[tauri::command]
+pub async fn meeting_start(
+    session: tauri::State<'_, Arc<Session>>,
+    title: Option<String>,
+    folder: Option<String>,
+    source_app: Option<String>,
+) -> Result<crate::meetings::Meeting, String> {
+    let session = session.inner().clone();
+    if let Some(folder_id) = folder.as_deref().filter(|id| !id.trim().is_empty())
+        && !session.memory_notice_required(folder_id)
+    {
+        session.prepare_folder_cloud(folder_id).await;
+    }
+    session.start_meeting(title, folder, source_app)
+}
+
+/// Stop listening, save the meeting and go home.
+#[tauri::command]
+pub fn meeting_end(session: tauri::State<'_, Arc<Session>>) {
+    session.inner().clone().end_meeting();
+}
+
+/// Ask the server to switch the live meeting's mode. The page updates from the
+/// server echo, not from this return value.
+#[tauri::command]
+pub fn meeting_set_mode(
+    session: tauri::State<'_, Arc<Session>>,
+    mode: String,
+) -> Result<String, String> {
+    let normalized = mode.trim().to_ascii_lowercase();
+    if normalized != "notes" && normalized != "assist" {
+        return Err("Mode must be `notes` or `assist`.".to_owned());
+    }
+    let mode = crate::mapping::MeetingMode::parse(&normalized);
+    session
+        .inner()
+        .request_mode(mode)
+        .map(|mode| mode.as_str().to_owned())
+}
+
+/// Toggle the live meeting between Notes and Assist (`toggle_mode` shortcut).
+#[tauri::command]
+pub fn meeting_toggle_mode(session: tauri::State<'_, Arc<Session>>) -> Result<String, String> {
+    session
+        .inner()
+        .toggle_mode()
+        .map(|mode| mode.as_str().to_owned())
+}
+
+/// Send a typed question (`chat.ask`). Notes mode returns `mode_notes` so the
+/// page can show the switch toast instead of an error.
+#[tauri::command]
+pub fn meeting_ask(session: tauri::State<'_, Arc<Session>>, text: String) -> Result<(), String> {
+    session.inner().ask_question(&text)
+}
+
+/// Open a saved meeting read-only.
+#[tauri::command]
+pub fn meeting_open(
+    session: tauri::State<'_, Arc<Session>>,
+    id: String,
+) -> Result<crate::meetings::Meeting, String> {
+    session.open_meeting(&id)
+}
+
+/// Delete a meeting and return the refreshed home list.
+#[tauri::command]
+pub fn meeting_delete(
+    session: tauri::State<'_, Arc<Session>>,
+    id: String,
+) -> Result<crate::meetings::MeetingsView, String> {
+    session.delete_meeting(&id)
+}
+
+/// Rename a meeting.
+#[tauri::command]
+pub fn meeting_rename(
+    session: tauri::State<'_, Arc<Session>>,
+    id: String,
+    title: String,
+) -> Result<crate::meetings::MeetingsView, String> {
+    session.rename_meeting(&id, &title)
+}
+
+/// Move a meeting into a folder by id (`None` gives it a hidden auto folder).
+#[tauri::command]
+pub fn meeting_move(
+    session: tauri::State<'_, Arc<Session>>,
+    id: String,
+    folder: Option<String>,
+) -> Result<crate::meetings::MeetingsView, String> {
+    session.move_meeting(&id, folder)
+}
+
+/// Create a folder.
+#[tauri::command]
+pub fn folder_create(
+    session: tauri::State<'_, Arc<Session>>,
+    name: String,
+) -> Result<crate::meetings::MeetingsView, String> {
+    session.create_folder(&name)
+}
+
+/// Rename a folder by id (its meetings follow it).
+#[tauri::command]
+pub fn folder_rename(
+    session: tauri::State<'_, Arc<Session>>,
+    id: String,
+    to: String,
+) -> Result<crate::meetings::MeetingsView, String> {
+    session.rename_folder(&id, &to)
+}
+
+/// Delete a folder by id; its meetings get new hidden auto folders.
+#[tauri::command]
+pub fn folder_delete(
+    session: tauri::State<'_, Arc<Session>>,
+    id: String,
+) -> Result<crate::meetings::MeetingsView, String> {
+    session.delete_folder(&id)
+}
+
+/// Set the per-folder "Remember this folder's meetings" switch.
+#[tauri::command]
+pub fn folder_set_memory(
+    session: tauri::State<'_, Arc<Session>>,
+    id: String,
+    memory: bool,
+) -> Result<crate::meetings::MeetingsView, String> {
+    session.set_folder_memory(&id, memory)
+}
+
+/// Record "I understand" for the first-run cloud-memory notice.
+#[tauri::command]
+pub fn memory_notice_accept(session: tauri::State<'_, Arc<Session>>) -> Result<(), String> {
+    session.acknowledge_memory_notice()
+}
+
+/// "Save as folder": name a meeting's auto folder and make it visible.
+#[tauri::command]
+pub fn meeting_save_as_folder(
+    session: tauri::State<'_, Arc<Session>>,
+    id: String,
+    name: String,
+) -> Result<crate::meetings::MeetingsView, String> {
+    session.save_meeting_as_folder(&id, &name)
+}
+
+/// Dismiss the detected-call prompt without starting anything.
+///
+/// The session records the dismissal so the same call is not offered again.
+#[tauri::command]
+pub fn meeting_dismiss_prompt(session: tauri::State<'_, Arc<Session>>) {
+    session.dismiss_call();
 }
 
 #[cfg(test)]
@@ -535,27 +930,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn diagram_path_defaults_to_data_dir() {
-        let path = diagram_path(None, Path::new("/data/finalclues"), Path::new("/work"));
-        assert_eq!(path, PathBuf::from("/data/finalclues/diagram.md"));
-    }
-
-    #[test]
-    fn diagram_path_honours_env_and_resolves_relative() {
-        let path = diagram_path(
-            Some("  ./diagrams/x.md  "),
-            Path::new("/data"),
-            Path::new("/work"),
+    fn privacy_panes_cover_the_two_permissions() {
+        assert!(
+            privacy_settings_url("microphone")
+                .unwrap()
+                .contains("Privacy_Microphone")
         );
-        assert_eq!(path, PathBuf::from("/work/./diagrams/x.md"));
-
-        let path = diagram_path(Some("/abs/d.md"), Path::new("/data"), Path::new("/work"));
-        assert_eq!(path, PathBuf::from("/abs/d.md"));
-    }
-
-    #[test]
-    fn blank_env_override_falls_back_to_default() {
-        let path = diagram_path(Some("   "), Path::new("/data"), Path::new("/work"));
-        assert_eq!(path, PathBuf::from("/data/diagram.md"));
+        assert!(
+            privacy_settings_url("screen")
+                .unwrap()
+                .contains("Privacy_ScreenCapture")
+        );
+        assert_eq!(privacy_settings_url("camera"), None);
     }
 }

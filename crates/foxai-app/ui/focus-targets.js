@@ -1,6 +1,6 @@
 // Pure helper for the in-place diagram focus highlight (classic renderer
-// script, loaded before llm-response.js). The backend sends a mermaid node id
-// in `window.focus`; this decides whether a rendered flowchart `g.node` is that
+// script, loaded before overlay.js). The backend sends a mermaid node id in
+// `window.focus`; this decides whether a rendered flowchart `g.node` is that
 // node, without touching the DOM itself.
 /* exported mermaidNodeMatches */
 

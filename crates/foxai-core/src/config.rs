@@ -130,6 +130,34 @@ pub const SHORTCUTS: &[(&str, &str, &str)] = &[
         "CmdOrCtrl+Shift+I",
         "Let mouse clicks pass through the answer overlay",
     ),
+    (
+        "shortcuts.cycle_tabs",
+        "Alt+T",
+        "Select the next tab (Design, Code, Notes) in the answer overlay",
+    ),
+    (
+        "shortcuts.toggle_mode",
+        "Alt+A",
+        "Switch the meeting between Notes (transcribing) and Assist (live answers)",
+    ),
+    (
+        "shortcuts.confirm",
+        "CmdOrCtrl+Shift+Enter",
+        "Press the main button on the overlay card",
+    ),
+    (
+        "shortcuts.dismiss",
+        "CmdOrCtrl+Shift+Backspace",
+        "Close the overlay card or shortcut list",
+    ),
+    ("shortcuts.copy", "Alt+C", "Copy the code or the answer"),
+    (
+        "shortcuts.permissions",
+        "Alt+P",
+        "Open the permission checklist",
+    ),
+    ("shortcuts.help", "Alt+H", "Show all shortcuts"),
+    ("shortcuts.quit", "CmdOrCtrl+Alt+Q", "Quit FinalClues"),
 ];
 
 /// The `[shortcuts]` action name (the path without its `shortcuts.` prefix).
@@ -209,6 +237,16 @@ pub const KEYS: &[KeySpec] = &[
         description: "email cached at login for `finalclues status`",
     },
     KeySpec {
+        path: "meeting.folder_mode",
+        kind: ValueKind::String,
+        description: "default mode for Folder meetings (`notes` or `assist`)",
+    },
+    KeySpec {
+        path: "meeting.quick_mode",
+        kind: ValueKind::String,
+        description: "default mode for Quick meetings (`notes` or `assist`)",
+    },
+    KeySpec {
         path: "voice.capture_mic",
         kind: ValueKind::Bool,
         description: "capture the microphone in addition to system audio",
@@ -254,9 +292,24 @@ pub const KEYS: &[KeySpec] = &[
         description: "let mouse clicks pass through the overlay (default true, matching the legacy overlay)",
     },
     KeySpec {
+        path: "ui.detect_calls",
+        kind: ValueKind::Bool,
+        description: "offer to start a meeting when a call is detected (never records automatically)",
+    },
+    KeySpec {
+        path: "ui.suggest_folders",
+        kind: ValueKind::Bool,
+        description: "suggest the folder last used for a detected meeting app",
+    },
+    KeySpec {
         path: "notice.accepted_version",
         kind: ValueKind::Int,
         description: "privacy and usage notice version the user accepted",
+    },
+    KeySpec {
+        path: "memory.acknowledged",
+        kind: ValueKind::Bool,
+        description: "the user accepted that folder meetings are stored in their account",
     },
 ];
 
@@ -304,6 +357,25 @@ impl Default for AccountConfig {
             site_url: DEFAULT_SITE_URL.to_owned(),
             device_id: String::new(),
             email: String::new(),
+        }
+    }
+}
+
+/// `[meeting]` settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MeetingConfig {
+    /// Default mode for Folder meetings: `"notes"` or `"assist"`.
+    pub folder_mode: String,
+    /// Default mode for Quick meetings: `"notes"` or `"assist"`.
+    pub quick_mode: String,
+}
+
+impl Default for MeetingConfig {
+    fn default() -> Self {
+        Self {
+            folder_mode: "notes".to_owned(),
+            quick_mode: "assist".to_owned(),
         }
     }
 }
@@ -361,6 +433,11 @@ pub struct UiConfig {
     /// matches the legacy overlay (it always ignored mouse events); set to
     /// `false` to make the overlay interactive.
     pub click_through: bool,
+    /// Offer to start a meeting when a call is detected (macOS). The app never
+    /// starts recording on its own.
+    pub detect_calls: bool,
+    /// Suggest the folder last used for the detected meeting app.
+    pub suggest_folders: bool,
 }
 
 impl Default for UiConfig {
@@ -369,7 +446,9 @@ impl Default for UiConfig {
             opacity: 0.95,
             // The legacy overlay always ignored mouse events; the user can
             // override it through this key.
-            click_through: true,
+            click_through: false,
+            detect_calls: true,
+            suggest_folders: true,
         }
     }
 }
@@ -382,12 +461,23 @@ pub struct NoticeConfig {
     pub accepted_version: i64,
 }
 
+/// `[memory]` settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct MemoryConfig {
+    /// True after the user explicitly accepted the cloud-memory first-run
+    /// notice. Folder meetings wait for this acknowledgement.
+    pub acknowledged: bool,
+}
+
 /// The complete typed configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// `[account]`
     pub account: AccountConfig,
+    /// `[meeting]`
+    pub meeting: MeetingConfig,
     /// `[voice]`
     pub voice: VoiceConfig,
     /// `[project]`
@@ -400,18 +490,22 @@ pub struct Config {
     pub ui: UiConfig,
     /// `[notice]`
     pub notice: NoticeConfig,
+    /// `[memory]`
+    pub memory: MemoryConfig,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             account: AccountConfig::default(),
+            meeting: MeetingConfig::default(),
             voice: VoiceConfig::default(),
             project: ProjectConfig::default(),
             profile: ProfileConfig::default(),
             shortcuts: shortcut_defaults(),
             ui: UiConfig::default(),
             notice: NoticeConfig::default(),
+            memory: MemoryConfig::default(),
         }
     }
 }
@@ -588,7 +682,22 @@ fn validate_value(key: &str, kind: ValueKind, raw: &str) -> Result<Value, Config
             }
             Ok(Value::from(number))
         }
-        ValueKind::String => Ok(Value::from(raw.to_owned())),
+        ValueKind::String => {
+            // The two meeting-mode keys are enums; accepting anything else
+            // would silently fall back to a default the user did not choose.
+            if key.starts_with("meeting.") && key.ends_with("_mode") {
+                let mode = raw.trim().to_ascii_lowercase();
+                if mode != "notes" && mode != "assist" {
+                    return Err(ConfigError::InvalidValue {
+                        key: key.to_owned(),
+                        expected: "`notes` or `assist`",
+                        value: raw.to_owned(),
+                    });
+                }
+                return Ok(Value::from(mode));
+            }
+            Ok(Value::from(raw.to_owned()))
+        }
         ValueKind::StringList => {
             let list = parse_string_list(key, raw)?;
             Ok(Value::from(toml_edit::Array::from_iter(
@@ -697,6 +806,12 @@ device_id = ""
 # Set automatically by `finalclues login`; shown by `finalclues status`.
 email = ""
 
+[meeting]
+# Default mode for Folder meetings: "notes" transcribes only, "assist" answers live.
+folder_mode = "notes"
+# Default mode for Quick meetings; switch mid-meeting with the toggle_mode shortcut.
+quick_mode = "assist"
+
 [voice]
 # Capture the microphone as well as system audio.
 capture_mic = true
@@ -738,17 +853,32 @@ scroll_down = "CmdOrCtrl+Down"
 scroll_left = "CmdOrCtrl+Left"
 scroll_right = "CmdOrCtrl+Right"
 click_through = "CmdOrCtrl+Shift+I"
+cycle_tabs = "Alt+T"
+toggle_mode = "Alt+A"
+confirm = "CmdOrCtrl+Shift+Enter"
+dismiss = "CmdOrCtrl+Shift+Backspace"
+copy = "Alt+C"
+permissions = "Alt+P"
+help = "Alt+H"
+quit = "CmdOrCtrl+Alt+Q"
 
 [ui]
 # Answer overlay opacity, between 0.0 and 1.0.
 opacity = 0.95
-# Let mouse clicks pass through the overlay (legacy behaviour). Set to false
-# to interact with the overlay directly.
-click_through = true
+# Stealth mode: mouse clicks pass through the overlay; use the shortcuts.
+click_through = false
+# Offer to start a meeting when a call is detected (never records automatically).
+detect_calls = true
+# Suggest the folder last used for a detected meeting app.
+suggest_folders = true
 
 [notice]
 # Privacy and usage notice version accepted by the user; 0 means none.
 accepted_version = 0
+
+[memory]
+# Set once the user accepted the first-run cloud-memory notice.
+acknowledged = false
 "#;
 
 /// A configuration file backed by a format-preserving TOML document.
@@ -928,12 +1058,13 @@ mod tests {
     }
 
     #[test]
-    fn click_through_defaults_match_the_legacy_overlay() {
+    fn the_overlay_is_clickable_by_default() {
         let file = ConfigFile::from_text("config.toml", DEFAULT_CONFIG).expect("template parses");
         let config = file.config().expect("defaults");
         // The legacy overlay ignored mouse events (click-through); the config
         // default keeps that so it is only ever a user override.
-        assert!(config.ui.click_through);
+        assert!(!config.ui.click_through);
+        assert!(config.ui.suggest_folders, "folder suggestions default on");
         assert_eq!(
             file.get("shortcuts.click_through").expect("get"),
             "CmdOrCtrl+Shift+I"
@@ -969,6 +1100,36 @@ mod tests {
             .set("notice.accepted_version", "one")
             .expect_err("must fail");
         assert!(error.to_string().contains("an integer"));
+    }
+
+    #[test]
+    fn meeting_mode_defaults_are_notes_for_folders_and_assist_for_quick() {
+        let file = ConfigFile::from_text("config.toml", DEFAULT_CONFIG).expect("template parses");
+        let config = file.config().expect("defaults");
+        assert_eq!(config.meeting.folder_mode, "notes");
+        assert_eq!(config.meeting.quick_mode, "assist");
+        assert_eq!(file.get("meeting.folder_mode").expect("get"), "notes");
+        assert_eq!(file.get("meeting.quick_mode").expect("get"), "assist");
+
+        let mut file = ConfigFile::from_text("config.toml", "").expect("parse");
+        file.set("meeting.quick_mode", "Notes").expect("case folds");
+        assert_eq!(file.get("meeting.quick_mode").expect("get"), "notes");
+        assert!(file.set("meeting.quick_mode", "always").is_err());
+    }
+
+    #[test]
+    fn every_default_shortcut_has_a_unique_accelerator() {
+        let mut seen = std::collections::BTreeSet::new();
+        for (path, accelerator, _) in SHORTCUTS {
+            assert!(
+                seen.insert(*accelerator),
+                "{path} reuses the accelerator {accelerator}"
+            );
+        }
+        assert_eq!(
+            shortcut_defaults().get("toggle_mode").map(String::as_str),
+            Some("Alt+A")
+        );
     }
 
     #[test]

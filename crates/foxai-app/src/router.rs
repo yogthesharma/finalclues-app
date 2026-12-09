@@ -5,9 +5,16 @@
 //! renderers used to receive over Electron IPC. The presentation layer is
 //! abstracted behind [`WindowEmitter`] so the routing decisions are unit tested
 //! without a windowing system.
+//!
+//! A primary panel answer carries a `view` (`window.start`); the router maps it
+//! to the overlay tab the content belongs to and forwards both with every
+//! [`window-delta`](FrameRouter::window_delta) and
+//! [`display-llm-response`](FrameRouter::window_done), so the page never has to
+//! guess where a chunk of markdown goes.
 
 use std::collections::{HashMap, VecDeque};
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::frames::ServerFrame;
@@ -16,14 +23,44 @@ use crate::mapping;
 /// A window (or all windows) an event can be delivered to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WindowTarget {
-    /// The answer overlay (`llm-response.html`).
+    /// The overlay (`overlay.html`).
     Overlay,
-    /// The diagram window (`diagram.html`).
-    Diagram,
-    /// The settings window (`settings.html`).
+    /// The settings/account view in the single overlay window.
     Settings,
     /// Every open window.
     All,
+}
+
+/// The tab of the overlay's detail area a primary answer belongs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tab {
+    /// `workflow`: diagrams.
+    Design,
+    /// `code` and `project`: code.
+    Code,
+    /// `qa`, `mcq`, `intro`, `story` and everything unknown: notes.
+    Notes,
+}
+
+impl Tab {
+    /// The `data-tab` value the page uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Tab::Design => "design",
+            Tab::Code => "code",
+            Tab::Notes => "notes",
+        }
+    }
+}
+
+/// The tab a `window.start` view lands in.
+pub fn tab_for_view(view: &str) -> Tab {
+    match view.trim().to_ascii_lowercase().as_str() {
+        "workflow" => Tab::Design,
+        "code" | "project" => Tab::Code,
+        _ => Tab::Notes,
+    }
 }
 
 /// The presentation layer the router talks to.
@@ -87,10 +124,44 @@ impl FrameRouter {
             ServerFrame::ChatAnswerDelta(frame) => self.answer_delta(frame, emitter),
             ServerFrame::ChatAnswerDone(frame) => self.answer_done(frame, emitter),
             ServerFrame::ChatAnswerError(frame) => self.answer_error(frame, emitter),
+            ServerFrame::ChatReplyDelta(frame) => self.reply_delta(frame, emitter),
+            ServerFrame::ChatReplyDone(frame) => self.reply_done(frame, emitter),
+            ServerFrame::ChatReplyError(frame) => self.reply_error(frame, emitter),
             ServerFrame::WindowStart(frame) => self.window_start(frame, emitter),
             ServerFrame::WindowDelta(frame) => self.window_delta(frame, emitter),
             ServerFrame::WindowDone(frame) => self.window_done(frame, emitter),
             ServerFrame::WindowError(frame) => self.window_error(frame, emitter),
+            ServerFrame::MeetingMode(frame) => {
+                emitter.emit(
+                    WindowTarget::Overlay,
+                    "meeting-mode",
+                    json!({ "mode": frame.mode }),
+                );
+            }
+            ServerFrame::MemoryUsed(frame) => {
+                let count = if frame.count > 0 {
+                    frame.count
+                } else {
+                    frame.titles.len() as i64
+                };
+                emitter.emit(
+                    WindowTarget::Overlay,
+                    "memory-used",
+                    json!({
+                        "turn_id": frame.turn_id,
+                        "count": count,
+                        "titles": frame.titles,
+                        "dates": frame.dates,
+                    }),
+                );
+            }
+            ServerFrame::Topic(frame) => {
+                emitter.emit(
+                    WindowTarget::Overlay,
+                    "topic",
+                    json!({ "title": frame.title }),
+                );
+            }
             ServerFrame::WindowFocus(frame) => {
                 emitter.emit(
                     WindowTarget::Overlay,
@@ -99,7 +170,7 @@ impl FrameRouter {
                 );
             }
             ServerFrame::WindowClose(_) => {
-                // Both panels stay open; a backend close request is ignored.
+                // The overlay stays open; a backend close request is ignored.
             }
             ServerFrame::HelloOk(frame) => {
                 emitter.emit(
@@ -114,11 +185,9 @@ impl FrameRouter {
                     "hello-error",
                     serde_json::to_value(frame).unwrap_or(Value::Null),
                 );
-                if frame.code == "notice" {
-                    // C5: an out-of-date notice opens the settings window on
-                    // the notice section so the user can accept it.
-                    emitter.reveal(WindowTarget::Settings);
-                }
+                // C5: a notice that must be accepted is shown as a card in the
+                // overlay (it can be accepted there); the settings window is
+                // never opened on the user's behalf.
             }
             ServerFrame::Status(frame) => {
                 emitter.emit(
@@ -142,6 +211,10 @@ impl FrameRouter {
                 );
             }
             ServerFrame::JobError(frame) => {
+                if frame.code == "mode_notes" {
+                    self.emit_mode_notes(emitter, &frame.message);
+                    return;
+                }
                 emitter.emit(
                     WindowTarget::Settings,
                     "job-error",
@@ -149,6 +222,10 @@ impl FrameRouter {
                 );
             }
             ServerFrame::Error(frame) => {
+                if frame.code == "mode_notes" {
+                    self.emit_mode_notes(emitter, &frame.message);
+                    return;
+                }
                 emitter.emit(
                     WindowTarget::All,
                     "error",
@@ -296,6 +373,10 @@ impl FrameRouter {
         emitter: &dyn WindowEmitter,
     ) {
         self.voice_answer_started = None;
+        if frame.code == "mode_notes" {
+            self.emit_mode_notes(emitter, &frame.message);
+            return;
+        }
         emitter.emit(
             WindowTarget::Overlay,
             "script-error",
@@ -310,6 +391,79 @@ impl FrameRouter {
         }
     }
 
+    /// A typed question (`chat.reply.*`) streams into the same Say panel as a
+    /// spoken answer, keyed by the `chat.ask` job id.
+    fn reply_delta(&mut self, frame: &crate::frames::ChatReplyDelta, emitter: &dyn WindowEmitter) {
+        if frame.id.is_empty() {
+            return;
+        }
+        if self.voice_answer_started.as_deref() != Some(frame.id.as_str()) {
+            self.voice_answer_started = Some(frame.id.clone());
+            emitter.emit(
+                WindowTarget::All,
+                "transcription-llm-response-start",
+                json!({ "messageId": frame.id }),
+            );
+        }
+        emitter.emit(
+            WindowTarget::All,
+            "transcription-llm-response-chunk",
+            json!({ "messageId": frame.id, "delta": frame.delta }),
+        );
+    }
+
+    fn reply_done(&mut self, frame: &crate::frames::ChatReplyDone, emitter: &dyn WindowEmitter) {
+        self.voice_answer_started = None;
+        emitter.emit(
+            WindowTarget::All,
+            "transcription-llm-response",
+            json!({
+                "response": frame.text,
+                "messageId": frame.id,
+                "metadata": {
+                    "model": frame.model,
+                    "usedFallback": frame.used_fallback,
+                    "typed": true,
+                },
+            }),
+        );
+    }
+
+    fn reply_error(&mut self, frame: &crate::frames::ChatReplyError, emitter: &dyn WindowEmitter) {
+        self.voice_answer_started = None;
+        if frame.code == "mode_notes" {
+            self.emit_mode_notes(emitter, &frame.message);
+            return;
+        }
+        if frame.code == "cancelled" {
+            return;
+        }
+        emitter.emit(
+            WindowTarget::Overlay,
+            "script-error",
+            json!({ "code": frame.code, "message": frame.message }),
+        );
+        emitter.emit(
+            WindowTarget::All,
+            "speech-status",
+            json!({ "status": format!("Answer failed: {}", frame.message), "available": true }),
+        );
+    }
+
+    /// `mode_notes` is a mode hint, not a failure: show the switch toast.
+    fn emit_mode_notes(&self, emitter: &dyn WindowEmitter, message: &str) {
+        let message = if message.trim().is_empty() {
+            "Notes mode only transcribes. Switch to Assist to ask."
+        } else {
+            message
+        };
+        emitter.emit(
+            WindowTarget::Overlay,
+            "mode-notes",
+            json!({ "message": message }),
+        );
+    }
+
     fn window_start(&mut self, frame: &crate::frames::WindowStart, emitter: &dyn WindowEmitter) {
         if frame.window != "primary" {
             return;
@@ -320,10 +474,28 @@ impl FrameRouter {
         self.window_turn_views
             .insert(frame.turn_id.clone(), frame.view.clone());
         self.evict_excess(&frame.turn_id);
-        if frame.view == "project" {
-            emitter.emit(WindowTarget::Overlay, "show-loading", json!({}));
-            emitter.reveal(WindowTarget::Overlay);
-        }
+        let tab = tab_for_view(&frame.view);
+        // The page selects the tab and shows its placeholder until the first
+        // delta (or the final markdown) arrives.
+        emitter.emit(
+            WindowTarget::Overlay,
+            "window-start",
+            json!({
+                "turnId": frame.turn_id,
+                "view": frame.view,
+                "tab": tab.as_str(),
+                "title": frame.title,
+            }),
+        );
+        emitter.reveal(WindowTarget::Overlay);
+    }
+
+    /// The view recorded for a turn, if it started with `window.start`.
+    fn view_of(&self, turn_id: &str) -> String {
+        self.window_turn_views
+            .get(turn_id)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Drop the oldest turn views over [`MAX_TURN_VIEWS`], never the turn that
@@ -350,23 +522,22 @@ impl FrameRouter {
         if frame.window != "primary" {
             return;
         }
+        let view = self.view_of(&frame.turn_id);
         // Project answers are rendered by the backend on window.done; their
         // deltas must not stream into the panel.
-        if self
-            .window_turn_views
-            .get(&frame.turn_id)
-            .map(String::as_str)
-            == Some("project")
-        {
+        if view == "project" {
             return;
         }
         let first = self.last_stream_turn_id.as_deref() != Some(frame.turn_id.as_str());
         self.last_stream_turn_id = Some(frame.turn_id.clone());
+        let tab = tab_for_view(&view);
         emitter.emit(
             WindowTarget::Overlay,
             "window-delta",
             json!({
                 "delta": frame.delta,
+                "view": view,
+                "tab": tab.as_str(),
                 "metadata": {
                     "turnId": frame.turn_id,
                     "action": frame.action,
@@ -384,13 +555,17 @@ impl FrameRouter {
         if frame.window != "primary" {
             return;
         }
+        let view = self.view_of(&frame.turn_id);
         self.remove_turn_view(&frame.turn_id);
         self.last_stream_turn_id = None;
+        let tab = tab_for_view(&view);
         emitter.emit(
             WindowTarget::Overlay,
             "display-llm-response",
             json!({
                 "content": frame.markdown,
+                "view": view,
+                "tab": tab.as_str(),
                 "metadata": { "turnId": frame.turn_id, "title": frame.title },
                 "final": true,
             }),
@@ -402,7 +577,12 @@ impl FrameRouter {
         if frame.window != "primary" {
             return;
         }
+        let view = self.view_of(&frame.turn_id);
         self.remove_turn_view(&frame.turn_id);
+        if frame.code == "mode_notes" {
+            self.emit_mode_notes(emitter, &frame.message);
+            return;
+        }
         if frame.code == "nothing_to_undo" || frame.code == "not_a_project" {
             return;
         }
@@ -412,11 +592,14 @@ impl FrameRouter {
                 "speech-status",
                 json!({ "status": format!("Answer failed: {}", frame.message), "available": true }),
             );
+            let tab = tab_for_view(&view);
             emitter.emit(
                 WindowTarget::Overlay,
                 "display-llm-response",
                 json!({
                     "content": format!("**Answer failed**\n\n{}", frame.message),
+                    "view": view,
+                    "tab": tab.as_str(),
                     "metadata": { "isError": true },
                     "final": true,
                 }),
@@ -469,6 +652,110 @@ mod tests {
     }
 
     #[test]
+    fn views_map_to_the_overlay_tabs() {
+        assert_eq!(tab_for_view("workflow"), Tab::Design);
+        assert_eq!(tab_for_view("code"), Tab::Code);
+        assert_eq!(tab_for_view("project"), Tab::Code);
+        assert_eq!(tab_for_view("qa"), Tab::Notes);
+        assert_eq!(tab_for_view("mcq"), Tab::Notes);
+        assert_eq!(tab_for_view("intro"), Tab::Notes);
+        assert_eq!(tab_for_view("story"), Tab::Notes);
+        // Unknown or empty views still land somewhere visible.
+        assert_eq!(tab_for_view(""), Tab::Notes);
+        assert_eq!(tab_for_view("brand-new"), Tab::Notes);
+        assert_eq!(tab_for_view(" Workflow "), Tab::Design);
+
+        assert_eq!(Tab::Design.as_str(), "design");
+        assert_eq!(Tab::Code.as_str(), "code");
+        assert_eq!(Tab::Notes.as_str(), "notes");
+    }
+
+    #[test]
+    fn window_start_announces_the_view_and_tab() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+        route(
+            json!({"type": "window.start", "window": "primary", "turn_id": "t1",
+                   "view": "workflow", "title": "Flow"}),
+            &mut router,
+            &emitter,
+        );
+        let events = emitter.events_named("window-start");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, WindowTarget::Overlay);
+        assert_eq!(events[0].2["view"], "workflow");
+        assert_eq!(events[0].2["tab"], "design");
+        assert_eq!(events[0].2["title"], "Flow");
+        assert_eq!(emitter.reveals(), vec![WindowTarget::Overlay]);
+    }
+
+    #[test]
+    fn deltas_and_done_carry_the_view_of_their_turn() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+        route(
+            json!({"type": "window.start", "window": "primary", "turn_id": "t1",
+                   "view": "code"}),
+            &mut router,
+            &emitter,
+        );
+        route(
+            json!({"type": "window.delta", "window": "primary", "turn_id": "t1",
+                   "delta": "def f(): pass"}),
+            &mut router,
+            &emitter,
+        );
+        route(
+            json!({"type": "window.done", "window": "primary", "turn_id": "t1",
+                   "markdown": "```python\ndef f(): pass\n```"}),
+            &mut router,
+            &emitter,
+        );
+
+        let delta = &emitter.events_named("window-delta")[0];
+        assert_eq!(delta.2["view"], "code");
+        assert_eq!(delta.2["tab"], "code");
+
+        let done = &emitter.events_named("display-llm-response")[0];
+        assert_eq!(done.2["view"], "code");
+        assert_eq!(done.2["tab"], "code");
+        assert_eq!(done.2["final"], true);
+    }
+
+    #[test]
+    fn each_view_lands_in_its_tab() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+        for (turn, view, tab) in [
+            ("t1", "workflow", "design"),
+            ("t2", "code", "code"),
+            ("t3", "project", "code"),
+            ("t4", "qa", "notes"),
+            ("t5", "story", "notes"),
+        ] {
+            route(
+                json!({"type": "window.start", "window": "primary", "turn_id": turn,
+                       "view": view}),
+                &mut router,
+                &emitter,
+            );
+            route(
+                json!({"type": "window.done", "window": "primary", "turn_id": turn,
+                       "markdown": "x"}),
+                &mut router,
+                &emitter,
+            );
+            let done = emitter
+                .events_named("display-llm-response")
+                .into_iter()
+                .filter(|(_, _, payload)| payload["metadata"]["turnId"] == turn)
+                .collect::<Vec<_>>();
+            assert_eq!(done.len(), 1, "one final answer per turn");
+            assert_eq!(done[0].2["tab"], tab, "view {view} routes to tab {tab}");
+        }
+    }
+
+    #[test]
     fn primary_window_delta_is_streamed_to_overlay() {
         let mut router = FrameRouter::new();
         let emitter = RecordingEmitter::default();
@@ -482,6 +769,8 @@ mod tests {
         assert_eq!(events[0].0, WindowTarget::Overlay);
         assert_eq!(events[0].2["delta"], "Hi");
         assert_eq!(events[0].2["first"], true);
+        // A delta with no window.start still gets a tab (notes).
+        assert_eq!(events[0].2["tab"], "notes");
         assert_eq!(emitter.reveals(), vec![WindowTarget::Overlay]);
 
         // A second delta of the same turn is not "first" and does not re-reveal.
@@ -509,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn project_view_suppresses_deltas_and_shows_loading() {
+    fn project_view_suppresses_deltas_and_keeps_its_tab() {
         let mut router = FrameRouter::new();
         let emitter = RecordingEmitter::default();
         route(
@@ -517,7 +806,8 @@ mod tests {
             &mut router,
             &emitter,
         );
-        assert_eq!(emitter.events_named("show-loading").len(), 1);
+        let start = &emitter.events_named("window-start")[0];
+        assert_eq!(start.2["tab"], "code");
         assert_eq!(emitter.reveals(), vec![WindowTarget::Overlay]);
 
         route(
@@ -565,6 +855,11 @@ mod tests {
         assert!(emitter.events().is_empty());
 
         route(
+            json!({"type": "window.start", "window": "primary", "turn_id": "t1", "view": "qa"}),
+            &mut router,
+            &emitter,
+        );
+        route(
             json!({"type": "window.error", "window": "primary", "turn_id": "t1",
                    "code": "boom", "message": "bad"}),
             &mut router,
@@ -579,6 +874,7 @@ mod tests {
                 .unwrap()
                 .contains("Answer failed")
         );
+        assert_eq!(events[0].2["tab"], "notes");
     }
 
     #[test]
@@ -640,10 +936,94 @@ mod tests {
                 .len(),
             2
         );
+
+        // The final answer goes to every window; the overlay renders it in Say.
+        route(
+            json!({"type": "chat.answer.done", "turn_id": "t1", "text": "done"}),
+            &mut router,
+            &emitter,
+        );
+        let done = emitter.events_named("transcription-llm-response");
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].0, WindowTarget::All);
+        assert_eq!(done[0].2["response"], "done");
     }
 
     #[test]
-    fn hello_error_notice_reveals_settings() {
+    fn answer_errors_are_reported_inline() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+        route(
+            json!({"type": "chat.answer.error", "turn_id": "t1", "code": "boom",
+                   "message": "model timed out"}),
+            &mut router,
+            &emitter,
+        );
+        let error = &emitter.events_named("script-error")[0];
+        assert_eq!(error.0, WindowTarget::Overlay);
+        assert_eq!(error.2["message"], "model timed out");
+    }
+
+    #[test]
+    fn mode_notes_is_a_toast_not_an_error() {
+        // Every frame that can carry the code maps to the same non-error event.
+        for frame in [
+            json!({"type": "chat.answer.error", "turn_id": "t1", "code": "mode_notes",
+                   "message": "Notes mode only transcribes. Switch to Assist to ask."}),
+            json!({"type": "chat.reply.error", "id": "ask-1", "code": "mode_notes",
+                   "message": "Notes mode only transcribes. Switch to Assist to ask."}),
+            json!({"type": "window.error", "window": "primary", "turn_id": "t1",
+                   "code": "mode_notes", "message": "Notes mode only transcribes."}),
+            json!({"type": "job.error", "id": "shot-1", "code": "mode_notes",
+                   "message": "Notes mode only transcribes."}),
+            json!({"type": "error", "code": "mode_notes",
+                   "message": "Notes mode only transcribes."}),
+        ] {
+            let mut router = FrameRouter::new();
+            let emitter = RecordingEmitter::default();
+            route(frame, &mut router, &emitter);
+
+            let toasts = emitter.events_named("mode-notes");
+            assert_eq!(toasts.len(), 1, "one switch toast");
+            assert_eq!(toasts[0].0, WindowTarget::Overlay);
+            // It never looks like a failed answer.
+            assert!(emitter.events_named("script-error").is_empty());
+            assert!(emitter.events_named("speech-status").is_empty());
+            assert!(emitter.events_named("error").is_empty());
+            assert!(emitter.events_named("job-error").is_empty());
+        }
+    }
+
+    #[test]
+    fn typed_replies_stream_into_the_say_panel() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+        route(
+            json!({"type": "chat.reply.delta", "id": "ask-1", "delta": "Hello "}),
+            &mut router,
+            &emitter,
+        );
+        route(
+            json!({"type": "chat.reply.done", "id": "ask-1", "text": "Hello there",
+                   "model": "m", "used_fallback": false}),
+            &mut router,
+            &emitter,
+        );
+        assert_eq!(
+            emitter.events_named("transcription-llm-response-start")[0].2["messageId"],
+            "ask-1"
+        );
+        assert_eq!(
+            emitter.events_named("transcription-llm-response-chunk")[0].2["delta"],
+            "Hello "
+        );
+        let done = emitter.events_named("transcription-llm-response");
+        assert_eq!(done[0].2["response"], "Hello there");
+        assert_eq!(done[0].2["metadata"]["typed"], true);
+    }
+
+    #[test]
+    fn hello_error_notice_never_opens_settings() {
         let mut router = FrameRouter::new();
         let emitter = RecordingEmitter::default();
         route(
@@ -652,7 +1032,44 @@ mod tests {
             &emitter,
         );
         assert_eq!(emitter.events_named("hello-error").len(), 1);
-        assert_eq!(emitter.reveals(), vec![WindowTarget::Settings]);
+        assert!(
+            emitter.reveals().is_empty(),
+            "the overlay card handles the notice"
+        );
+    }
+
+    #[test]
+    fn memory_used_reaches_the_overlay_with_titles_and_dates() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+        route(
+            json!({"type": "memory.used", "turn_id": "t1", "count": 2,
+                   "titles": ["Weekly sync", "Design review"],
+                   "dates": ["2026-12-01", "2026-12-04"]}),
+            &mut router,
+            &emitter,
+        );
+        let events = emitter.events_named("memory-used");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, WindowTarget::Overlay);
+        assert_eq!(events[0].2["turn_id"], "t1");
+        assert_eq!(events[0].2["count"], 2);
+        assert_eq!(events[0].2["titles"][0], "Weekly sync");
+        assert_eq!(events[0].2["dates"][1], "2026-12-04");
+        assert!(emitter.reveals().is_empty());
+    }
+
+    #[test]
+    fn unknown_server_frames_are_ignored() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+        route(
+            json!({"type": "future.frame", "turn_id": "t1", "payload": {"x": 1}}),
+            &mut router,
+            &emitter,
+        );
+        assert!(emitter.events().is_empty());
+        assert!(emitter.reveals().is_empty());
     }
 
     #[test]

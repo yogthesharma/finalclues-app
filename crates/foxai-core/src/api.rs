@@ -253,6 +253,164 @@ pub struct AcceptNoticeResponse {
     pub expires_in: u64,
 }
 
+/// One cloud folder in `GET /api/meetings/folders` (C9).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct CloudFolder {
+    /// Folder UUID.
+    #[serde(default)]
+    pub id: String,
+    /// Human name.
+    #[serde(default)]
+    pub name: String,
+    /// True for a hidden auto folder.
+    #[serde(default)]
+    pub auto: bool,
+    /// `"on"` or `"off"`; defaults to `"on"` on older servers.
+    #[serde(default)]
+    pub memory_mode: String,
+    /// Retention in days; `null` keeps transcripts until deleted.
+    #[serde(default)]
+    pub retention_days: Option<i64>,
+    /// Archived folders are hidden from the list by default.
+    #[serde(default)]
+    pub archived: bool,
+    /// RFC 3339 creation time.
+    #[serde(default)]
+    pub created: Option<String>,
+    /// Meetings currently in the folder.
+    #[serde(default)]
+    pub meeting_count: i64,
+    /// RFC 3339 time of the newest meeting, when there is one.
+    #[serde(default)]
+    pub last_meeting_at: Option<String>,
+}
+
+impl CloudFolder {
+    /// The memory mode the folder has (`on` when the server omits it).
+    pub fn memory_mode(&self) -> &str {
+        if self.memory_mode.is_empty() {
+            "on"
+        } else {
+            &self.memory_mode
+        }
+    }
+}
+
+/// `GET /api/meetings/folders` response (C9).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FoldersResponse {
+    /// Folders in activity order.
+    #[serde(default)]
+    pub folders: Vec<CloudFolder>,
+}
+
+/// A cloud meeting as `GET /api/meetings/{id}` returns it (C9).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CloudMeeting {
+    /// Meeting UUID.
+    #[serde(default)]
+    pub id: String,
+    /// Folder the meeting belongs to (always present).
+    #[serde(default)]
+    pub folder_id: String,
+    /// Title the app sent.
+    #[serde(default)]
+    pub title: String,
+    /// AI title from `topic` events.
+    #[serde(default)]
+    pub ai_title: String,
+    /// Detected call app, for example `zoom`.
+    #[serde(default)]
+    pub source_app: String,
+    /// `"live"` or `"ended"`.
+    #[serde(default)]
+    pub status: String,
+}
+
+#[derive(Debug, Serialize)]
+struct FolderCreateRequest<'a> {
+    name: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+struct FolderPatchRequest<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memory_mode: Option<&'a str>,
+}
+
+#[derive(Debug, Serialize)]
+struct SaveAsFolderRequest<'a> {
+    name: &'a str,
+}
+
+/// Per-mode billing rates from `GET /api/billing/rates` (C7 v3).
+///
+/// Every numeric value is optional: an older server (`404`) or a response
+/// without a published rate must lead the app to show no rate text rather than
+/// guess one. `plan` is `null` while `PLANS_ENABLED` is off.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct BillingRates {
+    /// Assist cents per minute.
+    #[serde(default)]
+    pub assist_cents_per_min: Option<i64>,
+    /// Notes cents per minute.
+    #[serde(default)]
+    pub notes_cents_per_min: Option<i64>,
+    /// Assist minutes left from the balance (`-1` unlimited).
+    #[serde(default)]
+    pub mins_left_assist: Option<i64>,
+    /// Notes minutes left from the balance (`-1` unlimited).
+    #[serde(default)]
+    pub mins_left_notes: Option<i64>,
+    /// The active plan summary, or `None` when plans are off.
+    #[serde(default)]
+    pub plan: Option<BillingPlanSummary>,
+    /// True when plans/allowances are enabled server-side.
+    #[serde(default)]
+    pub plans_enabled: bool,
+}
+
+/// `plan` in `GET /api/billing/rates` (C7 v3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct BillingPlanSummary {
+    /// Plan code, for example `daily`.
+    #[serde(default)]
+    pub code: String,
+    /// Human name.
+    #[serde(default)]
+    pub name: String,
+    /// Monthly price in integer cents.
+    #[serde(default)]
+    pub price_cents: i64,
+    /// Subscription status.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// RFC 3339 period start.
+    #[serde(default)]
+    pub period_start: Option<String>,
+    /// RFC 3339 period end.
+    #[serde(default)]
+    pub period_end: Option<String>,
+    /// Allowance seconds and agent questions left in this period.
+    #[serde(default)]
+    pub allowances_remaining: Option<BillingAllowancesRemaining>,
+}
+
+/// `allowances_remaining` in the rates `plan` (C7 v3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct BillingAllowancesRemaining {
+    /// Assist allowance seconds left.
+    #[serde(default)]
+    pub assist_seconds: i64,
+    /// Notes allowance seconds left.
+    #[serde(default)]
+    pub notes_seconds: i64,
+    /// Agent questions left.
+    #[serde(default)]
+    pub agent_questions: i64,
+}
+
 /// Async client for fox-api.
 #[derive(Debug, Clone)]
 pub struct ApiClient {
@@ -384,6 +542,18 @@ impl ApiClient {
         self.send_json(request).await
     }
 
+    /// `GET /api/billing/rates` (C7 v3, Bearer mount).
+    ///
+    /// Read-only. Callers treat any error (`404` from an older server, `401`,
+    /// a malformed body) as "no rates published" and show no hint.
+    pub async fn billing_rates(&self, access_token: &str) -> Result<BillingRates, ApiError> {
+        let request = self
+            .http
+            .get(self.endpoint("/api/billing/rates"))
+            .bearer_auth(access_token);
+        self.send_json(request).await
+    }
+
     /// `POST /api/device/revoke` (C2).
     pub async fn revoke_device(&self, access_token: &str, device_id: &str) -> Result<(), ApiError> {
         let response = self
@@ -441,5 +611,139 @@ impl ApiClient {
             .bearer_auth(access_token)
             .json(&AcceptNoticeRequest { version });
         self.send_json(request).await
+    }
+
+    /// `GET /api/meetings/folders` (C9, C1 Bearer mount). Hidden auto folders
+    /// are included so a saved-as-folder meeting can find its cloud folder.
+    pub async fn folders(&self, access_token: &str) -> Result<FoldersResponse, ApiError> {
+        let request = self
+            .http
+            .get(self.endpoint("/api/meetings/folders?include_auto=true"))
+            .bearer_auth(access_token);
+        self.send_json(request).await
+    }
+
+    /// `POST /api/meetings/folders` (C9).
+    pub async fn create_folder(
+        &self,
+        access_token: &str,
+        name: &str,
+    ) -> Result<CloudFolder, ApiError> {
+        let request = self
+            .http
+            .post(self.endpoint("/api/meetings/folders"))
+            .bearer_auth(access_token)
+            .json(&FolderCreateRequest { name });
+        self.send_json(request).await
+    }
+
+    /// `PATCH /api/meetings/folders/{id}` (C9). `memory_mode` is sent when the
+    /// caller changed the per-folder switch; C9 documents `name` only, so an
+    /// older server simply ignores the extra field.
+    pub async fn rename_folder(
+        &self,
+        access_token: &str,
+        id: &str,
+        name: &str,
+        memory_mode: Option<&str>,
+    ) -> Result<CloudFolder, ApiError> {
+        let request = self
+            .http
+            .patch(self.endpoint(&format!("/api/meetings/folders/{id}")))
+            .bearer_auth(access_token)
+            .json(&FolderPatchRequest { name, memory_mode });
+        self.send_json(request).await
+    }
+
+    /// `DELETE /api/meetings/folders/{id}` (C9). Meetings are moved by the
+    /// server, never deleted.
+    pub async fn delete_folder(&self, access_token: &str, id: &str) -> Result<(), ApiError> {
+        let response = self
+            .http
+            .delete(self.endpoint(&format!("/api/meetings/folders/{id}")))
+            .bearer_auth(access_token)
+            .send()
+            .await?;
+        let status = response.status();
+        if status.is_success() {
+            Ok(())
+        } else {
+            let body = response.bytes().await?;
+            Err(error_from(status.as_u16(), &body))
+        }
+    }
+
+    /// `POST /api/meetings/folders/{id}/save-as-folder` (C9).
+    pub async fn save_folder_as_folder(
+        &self,
+        access_token: &str,
+        id: &str,
+        name: &str,
+    ) -> Result<CloudFolder, ApiError> {
+        let request = self
+            .http
+            .post(self.endpoint(&format!("/api/meetings/folders/{id}/save-as-folder")))
+            .bearer_auth(access_token)
+            .json(&SaveAsFolderRequest { name });
+        self.send_json(request).await
+    }
+
+    /// `GET /api/meetings/{id}` (C9), used to find the auto folder a meeting
+    /// streamed into before "save as folder".
+    pub async fn meeting(&self, access_token: &str, id: &str) -> Result<CloudMeeting, ApiError> {
+        let request = self
+            .http
+            .get(self.endpoint(&format!("/api/meetings/{id}")))
+            .bearer_auth(access_token);
+        self.send_json(request).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BillingRates;
+
+    #[test]
+    fn billing_rates_parse_the_bearer_shape_and_tolerate_a_null_plan() {
+        // C7 v3 with PLANS_ENABLED off: plan is null but the rates and
+        // minutes still describe the caller's balance.
+        let rates: BillingRates = serde_json::from_str(
+            r#"{"assist_cents_per_min": 8, "notes_cents_per_min": 3,
+                "mins_left_assist": 52, "mins_left_notes": 140,
+                "plan": null, "plans_enabled": false}"#,
+        )
+        .expect("rates parse");
+        assert_eq!(rates.assist_cents_per_min, Some(8));
+        assert_eq!(rates.notes_cents_per_min, Some(3));
+        assert_eq!(rates.mins_left_assist, Some(52));
+        assert_eq!(rates.mins_left_notes, Some(140));
+        assert_eq!(rates.plan, None);
+        assert!(!rates.plans_enabled);
+
+        // A subscribed plan carries the allowance read model.
+        let subscribed: BillingRates = serde_json::from_str(
+            r#"{"assist_cents_per_min": 8, "notes_cents_per_min": 3,
+                "mins_left_assist": 52, "mins_left_notes": 140,
+                "plan": {"code": "daily", "name": "Daily", "price_cents": 1500,
+                         "status": "active", "period_start": "2026-12-01T00:00:00Z",
+                         "period_end": "2027-01-01T00:00:00Z",
+                         "allowances_remaining": {"assist_seconds": 5400,
+                                                  "notes_seconds": 90000,
+                                                  "agent_questions": 197}},
+                "plans_enabled": true}"#,
+        )
+        .expect("subscribed rates parse");
+        let plan = subscribed.plan.expect("plan");
+        assert_eq!(plan.code, "daily");
+        assert_eq!(
+            plan.allowances_remaining.expect("allowances").notes_seconds,
+            90000
+        );
+
+        // An older/minimal response has no rate fields at all.
+        let bare: BillingRates =
+            serde_json::from_str(r#"{"plans_enabled": false, "plan": null}"#).expect("bare");
+        assert_eq!(bare.assist_cents_per_min, None);
+        assert_eq!(bare.mins_left_notes, None);
     }
 }

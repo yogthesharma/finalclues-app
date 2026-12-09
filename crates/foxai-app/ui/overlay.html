@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en" class="dark route-home">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FinalClues</title>
+    <link rel="stylesheet" href="theme.css">
+    <link rel="stylesheet" href="overlay.css">
+    <link rel="stylesheet" href="settings-view.css">
+    <!-- Tauri bridge (invoke/listen/clipboard), then the inlined Lucide icons. -->
+    <script src="bridge.js"></script>
+    <script src="icons.js"></script>
+    <script src="dom-helpers.js"></script>
+    <script src="focus-targets.js"></script>
+    <!-- GFM parser (markdown.js stays as the fallback), math and diagrams. -->
+    <script src="vendor/marked.min.js"></script>
+    <script src="markdown.js"></script>
+    <script src="mathrender.js"></script>
+    <script src="vendor/mermaid.min.js"></script>
+</head>
+<body>
+    <div id="panel" class="panel" role="region" aria-label="FinalClues">
+        <!-- One slim header row: brand or breadcrumb on the left, status and
+             actions on the right. It stays draggable. -->
+        <header class="statusbar">
+            <button id="back-button" class="icon-button" type="button" aria-label="Back" title="Back" hidden>
+                <span data-icon="arrow-left"></span>
+            </button>
+
+            <div id="brand" class="brand">
+                <svg class="brand-logo" viewBox="0 0 56 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+                    <path d="M56 11.8L46.4 0H21.8L31.4 11.8L21.8 23.6L12.2 11.8L21.8 0H9.59999L0 11.8L9.59999 23.6L0 35.4L9.59999 47.2H34.3L24.6 35.4L34.3 23.6L43.9 35.4L34.3 47.2H46.4L56 35.4L46.4 23.6L56 11.8Z" fill="currentColor"/>
+                </svg>
+                <span class="brand-name">FinalClues</span>
+            </div>
+
+            <nav id="breadcrumb" class="breadcrumb" aria-label="Breadcrumb" hidden>
+                <span class="crumb crumb-root">FinalClues</span>
+                <span id="crumb-meeting-sep" class="crumb-sep" aria-hidden="true" hidden>›</span>
+                <span id="crumb-meeting" class="crumb crumb-meeting" hidden></span>
+                <span id="crumb-question-sep" class="crumb-sep" aria-hidden="true" hidden>›</span>
+                <span id="crumb-question" class="crumb crumb-question" hidden></span>
+                <span id="readonly-badge" class="readonly-badge" role="img" aria-label="Read-only saved meeting" title="Read-only saved meeting" hidden>
+                    <span data-icon="eye" data-size="12"></span>
+                </span>
+            </nav>
+
+            <div class="status">
+                <button id="mode-button" class="mode-button status-badge" type="button"
+                        aria-pressed="false" aria-label="Assist mode" hidden
+                        title="Notes — transcribing only · Assist — live answers">
+                    <span data-icon="sparkles" data-size="14"></span>
+                </button>
+                <span id="connection" class="status-icon" data-state="connecting" role="status" aria-live="polite" tabindex="0" aria-label="Connecting…" title="Connecting…">
+                    <span id="connection-glyph" class="status-glyph" aria-hidden="true">
+                        <span data-icon="loader-circle" data-size="15"></span>
+                    </span>
+                    <span class="connection-dot" aria-hidden="true"></span>
+                    <span id="connection-label" class="visually-hidden">Connecting…</span>
+                </span>
+                <span id="slow-speech-pill" class="status-badge status-badge-warning" role="img" tabindex="0" aria-label="Slow transcription" title="Slow transcription" hidden>
+                    <span data-icon="ear" data-size="14"></span>
+                </span>
+                <span id="memory-chip" class="status-badge memory-chip" role="img" tabindex="0" aria-label="Used notes from earlier meetings" title="Used notes from earlier meetings" hidden>
+                    <span data-icon="notebook-text" data-size="14"></span>
+                    <span id="memory-chip-count" class="memory-chip-count">0</span>
+                </span>
+                <span id="stealth-pill" class="status-badge" role="img" tabindex="0" aria-label="Stealth mode" title="Stealth mode" hidden>
+                    <span data-icon="eye-off" data-size="14"></span>
+                </span>
+                <span id="balance-warning" class="status-badge status-badge-warning" hidden>
+                    <button id="balance-add" class="status-badge-button" type="button" aria-label="Out of credits — add credits" title="Out of credits — add credits">
+                        <span data-icon="wallet" data-size="14"></span>
+                    </button>
+                    <span id="balance-text" class="visually-hidden">Out of credits</span>
+                </span>
+            </div>
+
+            <div class="toolbar">
+                <span id="toast" class="icon-button shot-flash" role="status" title="Screenshot taken" aria-label="Screenshot taken" hidden>
+                    <span data-icon="camera"></span>
+                </span>
+                <button id="listen-button" class="icon-button" type="button" aria-label="Start listening" title="Start listening">
+                    <span data-icon="mic-off"></span>
+                </button>
+                <button id="clear-button" class="icon-button" type="button" aria-label="Clear the session" title="Clear the session">
+                    <span data-icon="trash-2"></span>
+                </button>
+                <button id="settings-button" class="icon-button" type="button" aria-label="Open settings" title="Settings">
+                    <span data-icon="settings"></span>
+                </button>
+                <button id="end-meeting-button" class="icon-button" type="button" aria-label="End meeting" title="End meeting" hidden>
+                    <span data-icon="log-out"></span>
+                </button>
+                <button id="save-folder-button" class="icon-button" type="button" aria-label="Save as folder" title="Save as folder" hidden>
+                    <span data-icon="folder"></span>
+                </button>
+                <button id="hide-button" class="icon-button" type="button" aria-label="Hide the overlay" title="Hide the overlay">
+                    <span data-icon="x"></span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Edge-state cards (sign in, notice, credits, connection, permissions).
+             Persistent across routes; they are not panels and never overlap the
+             routed content. -->
+        <div id="cards" class="cards" aria-live="polite"></div>
+
+        <!-- A non-error hint when a Notes-mode session is asked to answer. -->
+        <div id="mode-toast" class="mode-toast" role="status" aria-live="polite" hidden>
+            <span class="mode-toast-icon" data-icon="pencil-line" data-size="14"></span>
+            <p id="mode-toast-text" class="mode-toast-text">Switch to Assist to ask</p>
+            <button id="mode-toast-switch" class="button button-secondary" type="button">Switch to Assist</button>
+            <button id="mode-toast-dismiss" class="icon-button" type="button" aria-label="Dismiss" title="Dismiss">
+                <span data-icon="x" data-size="14"></span>
+            </button>
+        </div>
+
+        <!-- A detected call, offered on any route. It never starts listening
+             until the user picks an action. -->
+        <div id="call-prompt" class="card call-prompt" data-tone="info" role="region"
+             aria-labelledby="call-prompt-text" hidden>
+            <div class="card-icon"><span data-icon="mic" data-size="14"></span></div>
+            <div class="card-body">
+                <p id="call-prompt-text" class="card-message">A call was detected.</p>
+                <p id="call-prompt-hint" class="card-hint">FinalClues never starts listening on its own.</p>
+                <div id="call-prompt-actions" class="card-actions"></div>
+            </div>
+        </div>
+
+        <!-- Route: home (the meetings list). -->
+        <section id="route-home" class="route route-home" aria-label="Meetings" hidden>
+            <div class="home-header">
+                <div class="home-heading">
+                    <h1 class="home-title">Meetings</h1>
+                    <p class="home-subtitle">Quick meetings start right away. Folder meetings keep related calls together.</p>
+                </div>
+                <div class="home-actions">
+                    <button id="quick-meeting-button" class="button button-primary" type="button">
+                        <span data-icon="plus" data-size="14"></span>Quick meeting
+                    </button>
+                    <button id="folder-meeting-button" class="button button-secondary" type="button"
+                            aria-haspopup="dialog"
+                            title="Pick or create a folder, then start a meeting in it">
+                        <span data-icon="folder" data-size="14"></span>Folder meeting
+                    </button>
+                </div>
+            </div>
+
+            <div id="folder-picker" class="folder-picker" role="dialog" aria-modal="true"
+                 aria-labelledby="folder-picker-title" hidden>
+                <h2 id="folder-picker-title" class="folder-picker-title">Start a folder meeting</h2>
+                <p class="folder-picker-hint">Pick a folder or name a new one. Its meetings stay grouped together.</p>
+                <div id="folder-picker-list" class="folder-picker-list" role="group" aria-label="Folders"></div>
+                <p id="folder-picker-empty" class="folder-picker-empty" hidden>No folders yet. Create one below.</p>
+                <div class="folder-picker-new">
+                    <label class="visually-hidden" for="folder-picker-name">New folder name</label>
+                    <input id="folder-picker-name" class="field-input" type="text" placeholder="New folder name"
+                           autocomplete="off" spellcheck="false">
+                    <button id="folder-picker-create" class="button button-primary" type="button">Create and start</button>
+                </div>
+                <div class="folder-picker-actions">
+                    <button id="folder-picker-cancel" class="button button-secondary" type="button">Cancel</button>
+                </div>
+            </div>
+
+            <p id="home-empty" class="home-empty" hidden>
+                No meetings yet. Press <strong>Quick meeting</strong> (or <code>fclues listen</code>) to start one.
+            </p>
+            <div id="home-error" class="card-error" role="alert" hidden></div>
+            <div id="meeting-list" class="meeting-list" aria-live="polite"></div>
+            <div class="home-footer">
+                <button id="new-folder-button" class="button button-secondary" type="button">
+                    <span data-icon="folder" data-size="14"></span>New folder
+                </button>
+            </div>
+        </section>
+
+        <!-- Route: meeting (the live overlay content, or a saved read-only one). -->
+        <section id="route-meeting" class="route route-meeting" aria-label="Meeting" hidden>
+            <!-- Save as folder: name the hidden auto folder of a quick meeting. -->
+            <section id="save-folder-panel" class="save-folder-panel" aria-labelledby="save-folder-title" hidden>
+                <h2 id="save-folder-title" class="save-folder-title">Save as folder</h2>
+                <p class="save-folder-hint">Name this meeting's folder. Nothing moves; it becomes visible on Home.</p>
+                <div class="save-folder-row">
+                    <label class="visually-hidden" for="save-folder-name">Folder name</label>
+                    <input id="save-folder-name" class="field-input" type="text" placeholder="Folder name"
+                           autocomplete="off" spellcheck="false">
+                    <button id="save-folder-confirm" class="button button-primary" type="button">Save</button>
+                    <button id="save-folder-cancel" class="button button-secondary" type="button">Cancel</button>
+                </div>
+                <p id="save-folder-error" class="card-error" role="alert" hidden></p>
+            </section>
+
+            <!-- Heard: the live transcription (the latest line only) -->
+            <section id="heard-section" class="block heard" aria-labelledby="heard-title" hidden>
+                <h2 id="heard-title" class="visually-hidden">
+                    Heard
+                </h2>
+                <div id="heard" class="heard-list" aria-label="Live transcription"></div>
+            </section>
+
+            <section id="help" class="card help" aria-label="Keyboard shortcuts" hidden></section>
+
+            <!-- Say: the spoken answer -->
+            <section id="say-section" class="block say" aria-labelledby="say-title" hidden>
+                <h2 id="say-title" class="visually-hidden">
+                    Say
+                </h2>
+                <div id="say" class="say-body markdown" data-scroll tabindex="0" aria-label="Spoken answer"></div>
+                <p id="say-empty" class="say-empty" hidden></p>
+                <div id="say-error" class="say-error" role="alert" hidden>
+                    <span class="say-error-icon" data-icon="triangle-alert" data-size="16"></span>
+                    <div class="say-error-text">
+                        <p id="say-error-message" class="say-error-message"></p>
+                        <p class="say-error-hint">The spoken answer failed; listening continues.</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Typed question (the same answer path as a spoken turn). -->
+            <form id="ask-form" class="ask-bar" hidden>
+                <label class="visually-hidden" for="ask-input">Ask a question</label>
+                <input id="ask-input" class="field-input" type="text" placeholder="Ask a question"
+                       autocomplete="off" spellcheck="false">
+                <button id="ask-submit" class="button button-secondary" type="submit">Ask</button>
+            </form>
+
+            <!-- Detail area with tabs -->
+            <section id="detail" class="detail" aria-label="Answer details" hidden>
+                <div class="tabs" role="tablist" aria-label="Answer details">
+                    <button class="tab" id="tab-button-design" type="button" role="tab" data-tab="design"
+                            aria-controls="tab-design" aria-selected="true" tabindex="0">
+                        <span data-icon="network" data-size="13"></span>Design
+                    </button>
+                    <button class="tab" id="tab-button-code" type="button" role="tab" data-tab="code"
+                            aria-controls="tab-code" aria-selected="false" tabindex="-1">
+                        <span data-icon="code" data-size="13"></span>Code
+                    </button>
+                    <button class="tab" id="tab-button-notes" type="button" role="tab" data-tab="notes"
+                            aria-controls="tab-notes" aria-selected="false" tabindex="-1">
+                        <span data-icon="notebook-text" data-size="13"></span>Notes
+                    </button>
+                </div>
+                <div id="sections" class="sections" role="group" aria-label="Sections of this answer" hidden></div>
+                <div class="tab-body">
+                    <div id="tab-design" class="tab-panel markdown" role="tabpanel" aria-labelledby="tab-button-design"
+                         data-scroll tabindex="0">
+                        <p class="tab-hint">Flowcharts and diagrams appear here.</p>
+                    </div>
+                    <div id="tab-code" class="tab-panel markdown" role="tabpanel" aria-labelledby="tab-button-code"
+                         data-scroll tabindex="0" hidden>
+                        <p class="tab-hint">Code answers and project files appear here.</p>
+                    </div>
+                    <div id="tab-notes" class="tab-panel markdown" role="tabpanel" aria-labelledby="tab-button-notes"
+                         data-scroll tabindex="0" hidden>
+                        <p class="tab-hint">Notes, interview answers and stories appear here.</p>
+                    </div>
+                </div>
+            </section>
+        </section>
+
+        <!-- Route: settings and the other configuration views. -->
+        <section id="route-settings" class="route route-settings" aria-label="Settings" hidden>
+            <div id="settings-body" class="settings-body"></div>
+        </section>
+    </div>
+
+    <script src="settings-view.js"></script>
+    <script src="overlay.js"></script>
+</body>
+</html>

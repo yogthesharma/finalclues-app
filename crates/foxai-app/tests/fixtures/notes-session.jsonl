@@ -1,0 +1,13 @@
+# A Notes-mode session: transcription and the AI topic keep working, while
+# every attempt to ask (voice, typed, screenshot, error capture) comes back as
+# `mode_notes` and must appear as the switch toast, never as a failure.
+{"t_ms":0,"type":"hello.ok","session_id":"s_notes","resumed":false,"server_version":"0.1.0","mins_left":512,"token_expires_at":1796000000}
+{"t_ms":250,"type":"meeting.mode","mode":"notes","id":null}
+{"t_ms":600,"type":"transcript.partial","turn_id":"n1","text":"Today we should cover the"}
+{"t_ms":900,"type":"transcript.segment","turn_id":"n1","text":"Today we should cover the deployment checklist."}
+{"t_ms":1200,"type":"topic","title":"Deployment checklist"}
+{"t_ms":1500,"type":"chat.answer.error","turn_id":"n1","code":"mode_notes","message":"Notes mode only transcribes. Switch to Assist to ask."}
+{"t_ms":1800,"type":"chat.reply.error","id":"ask-1","code":"mode_notes","message":"Notes mode only transcribes. Switch to Assist to ask."}
+{"t_ms":2100,"type":"job.error","id":"shot-1","code":"mode_notes","message":"Notes mode only transcribes. Switch to Assist to ask."}
+{"t_ms":2400,"type":"window.error","window":"primary","turn_id":"n1","code":"mode_notes","message":"Notes mode only transcribes. Switch to Assist to ask."}
+{"t_ms":2700,"type":"error","code":"mode_notes","message":"Notes mode only transcribes. Switch to Assist to ask."}

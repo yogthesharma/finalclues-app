@@ -157,8 +157,12 @@ pub struct InstallPaths {
 
 impl InstallPaths {
     /// Discover the default locations for the running binary.
+    ///
+    /// The executable path is canonicalised so running `fclues update` through
+    /// the short-name symlink still replaces the real `finalclues` binary.
     pub fn discover() -> Result<Self, UpdateError> {
         let binary = std::env::current_exe()?;
+        let binary = fs::canonicalize(&binary).unwrap_or(binary);
         let home = dirs::home_dir().ok_or(UpdateError::NoHome)?;
         Ok(Self {
             binary,
@@ -222,6 +226,7 @@ impl PreparedUpdate {
     /// restored if the replacement fails.
     pub fn apply(&self, paths: &InstallPaths) -> Result<(), UpdateError> {
         replace_binary(&self.new_binary, &paths.binary)?;
+        install_short_command(&paths.binary)?;
         replace_app(&self.new_app, &paths.app)?;
         Ok(())
     }
@@ -345,6 +350,50 @@ fn replace_binary(new_binary: &Path, target: &Path) -> Result<(), UpdateError> {
         let _ = fs::remove_file(&staged);
         return Err(UpdateError::Io(err));
     }
+    Ok(())
+}
+
+/// Install the short `fclues` command next to `finalclues`.
+///
+/// The release tarball contains a `fclues` symlink; doing it here as well means
+/// an update through the `fclues` name or from an older tarball still leaves
+/// both commands available.
+fn install_short_command(target: &Path) -> Result<(), UpdateError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let name = target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("finalclues");
+        if name.eq_ignore_ascii_case("fclues") {
+            return Ok(());
+        }
+        let parent = target
+            .parent()
+            .ok_or_else(|| UpdateError::MissingParent(target.to_path_buf()))?;
+        let short = parent.join("fclues");
+        match fs::symlink_metadata(&short) {
+            Ok(_) => fs::remove_file(&short)?,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+        symlink(name, short)?;
+    }
+
+    #[cfg(windows)]
+    {
+        let mut short = target.to_path_buf();
+        short.set_file_name("fclues.exe");
+        fs::copy(target, short)?;
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = target;
+    }
+
     Ok(())
 }
 

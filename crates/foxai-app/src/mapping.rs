@@ -10,8 +10,8 @@
 //! - a résumé/profile file -> `profile.set` (C3 "Profile and résumé").
 //! - [`WorkspaceDelta`] -> `workspace.sync` (C3 "Workspace sync").
 //! - manual/automatic screenshots -> `screenshot.add` / `error.capture`.
-//! - a [`FatalReason`] -> the UI action the app takes (settings page, overlay
-//!   message, or a plain stop).
+//!
+//! A fatal realtime reason becomes an overlay card in [`crate::overlay`].
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +20,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use foxai_capture::WorkspaceDelta;
 use foxai_core::config::Config;
-use foxai_realtime::FatalReason;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Largest résumé/profile file accepted by C3 (2 MB decoded).
@@ -43,10 +43,13 @@ pub const CONFIG_UPDATE_KEYS: &[&str] = &[
 pub fn config_update_frame(config: &Config) -> Value {
     json!({
         "type": "config.update",
-        "capture_mic": config.voice.capture_mic,
-        "programming_language": config.voice.programming_language,
-        "auto_screenshot": config.voice.auto_screenshot,
-        "stt_keyterms": config.voice.stt_keyterms,
+        "id": next_id("config"),
+        "config": {
+            "capture_mic": config.voice.capture_mic,
+            "programming_language": config.voice.programming_language,
+            "auto_screenshot": config.voice.auto_screenshot,
+            "stt_keyterms": config.voice.stt_keyterms,
+        },
     })
 }
 
@@ -149,6 +152,8 @@ pub fn screenshot_add_frame(
 ) -> Value {
     let mut frame = json!({
         "type": "screenshot.add",
+        "id": next_id("shot"),
+        "skill": "dsa",
         "mode": mode,
         "mime_type": "image/png",
         "image_b64": BASE64.encode(png),
@@ -168,6 +173,7 @@ pub fn screenshot_add_frame(
 pub fn error_capture_frame(png: &[u8]) -> Value {
     json!({
         "type": "error.capture",
+        "id": next_id("error"),
         "mime_type": "image/png",
         "image_b64": BASE64.encode(png),
     })
@@ -175,37 +181,161 @@ pub fn error_capture_frame(png: &[u8]) -> Value {
 
 /// `session.reset`: stop generation and wipe the voice memory (C3 client frames).
 pub fn session_reset_frame() -> Value {
-    json!({ "type": "session.reset" })
+    json!({ "type": "session.reset", "id": next_id("reset") })
 }
 
 /// `window.undo`: undo the last answer in the primary window.
 pub fn window_undo_frame() -> Value {
-    json!({ "type": "window.undo" })
+    json!({ "type": "window.undo", "id": next_id("undo") })
 }
 
 /// `window.project_view`: page through a multi-file project answer.
 pub fn project_view_frame(command: &str) -> Value {
-    json!({ "type": "window.project_view", "command": command })
+    json!({ "type": "window.project_view", "id": next_id("view"), "command": command })
 }
 
 /// `voice.start`: begin listening to the other side of the call.
 pub fn voice_start_frame() -> Value {
-    json!({ "type": "voice.start" })
+    json!({ "type": "voice.start", "id": next_id("voice") })
+}
+
+/// Meeting mode for a Quick (interview assistant) meeting.
+pub const MODE_ASSIST: &str = "assist";
+/// Meeting mode for a Folder (recurring notes) meeting.
+pub const MODE_NOTES: &str = "notes";
+
+/// A live meeting's mode (fox-realtime "Notes and Assist modes").
+///
+/// The server echoes the authoritative mode after a `meeting.mode` switch; the
+/// app stores the echo, never the requested value, in the local meeting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MeetingMode {
+    /// Live answers, routing, screenshots and folder memory.
+    #[default]
+    Assist,
+    /// Transcribe-only: no answers, captures or topic pages beyond the topic.
+    Notes,
+}
+
+impl MeetingMode {
+    /// The wire/config string.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Assist => MODE_ASSIST,
+            Self::Notes => MODE_NOTES,
+        }
+    }
+
+    /// Parse a mode string; unknown values fall back to Assist so a newer
+    /// server cannot put the app in an undefined state.
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            MODE_NOTES => Self::Notes,
+            _ => Self::Assist,
+        }
+    }
+
+    /// The other mode.
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Assist => Self::Notes,
+            Self::Notes => Self::Assist,
+        }
+    }
+
+    /// The user-facing name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Assist => "Assist",
+            Self::Notes => "Notes",
+        }
+    }
+}
+
+/// Everything `meeting.start` carries (fox-realtime protocol, C9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeetingStart<'a> {
+    /// Cloud meeting UUID; `None` lets the server mint one at `voice.start`.
+    pub meeting_id: Option<&'a str>,
+    /// Cloud folder UUID, when the folder was synced already.
+    pub folder_id: Option<&'a str>,
+    /// Title shown by the app.
+    pub title: &'a str,
+    /// Detected call app (`zoom`, …), empty when the meeting was started by hand.
+    pub source_app: &'a str,
+    /// `"assist"` for Quick meetings, `"notes"` for Folder meetings.
+    pub mode: &'a str,
+    /// Per-folder memory; `false` disables all C9 ingest for the session.
+    pub memory: bool,
+}
+
+/// Build the `meeting.start` frame. It must be sent before `voice.start` so
+/// the server can attach the first turn to the right meeting and folder.
+pub fn meeting_start_frame(start: &MeetingStart<'_>) -> Value {
+    json!({
+        "type": "meeting.start",
+        "id": next_id("meeting"),
+        "meeting_id": start.meeting_id,
+        "folder_id": start.folder_id,
+        "title": start.title,
+        "source_app": start.source_app,
+        "mode": start.mode,
+        "memory": start.memory,
+    })
+}
+
+/// `meeting.end`: finish the cloud meeting and flush pending events.
+pub fn meeting_end_frame() -> Value {
+    json!({ "type": "meeting.end", "id": next_id("meeting") })
+}
+
+/// `meeting.mode`: switch the live session between Notes and Assist.
+///
+/// `id` is the request id the server acks; the authoritative mode arrives later
+/// as a server `meeting.mode` echo carrying `id: null`.
+pub fn meeting_mode_frame(mode: MeetingMode, id: &str) -> Value {
+    json!({
+        "type": "meeting.mode",
+        "id": id,
+        "mode": mode.as_str(),
+    })
+}
+
+/// `chat.ask`: a typed question (the same answer path as a spoken turn).
+pub fn chat_ask_frame(id: &str, text: &str) -> Value {
+    json!({
+        "type": "chat.ask",
+        "id": id,
+        "text": text,
+        "skill": "general",
+    })
+}
+
+/// The frames a meeting start sends, in order: `meeting.start` first, then
+/// `voice.start` when the meeting will listen. A server that ignores
+/// `meeting.start` still sees a normal `voice.start`.
+pub fn meeting_begin_frames(start: &MeetingStart<'_>, listen: bool) -> Vec<Value> {
+    let mut frames = vec![meeting_start_frame(start)];
+    if listen {
+        frames.push(voice_start_frame());
+    }
+    frames
 }
 
 /// `voice.stop`: stop listening.
 pub fn voice_stop_frame() -> Value {
-    json!({ "type": "voice.stop" })
+    json!({ "type": "voice.stop", "id": next_id("voice") })
 }
 
 /// `dictation.start`: begin recording the candidate's own microphone.
 pub fn dictation_start_frame() -> Value {
-    json!({ "type": "dictation.start" })
+    json!({ "type": "dictation.start", "id": next_id("dict") })
 }
 
 /// `dictation.stop`: stop recording and transcribe.
 pub fn dictation_stop_frame() -> Value {
-    json!({ "type": "dictation.stop" })
+    json!({ "type": "dictation.stop", "id": next_id("dict") })
 }
 
 /// `workspace.clear`: turn project mode's folder off.
@@ -230,6 +360,13 @@ pub fn now_millis() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis().min(u128::from(u64::MAX)) as u64)
         .unwrap_or(0)
+}
+
+/// The next request id. The server rejects a client frame without one.
+fn next_id(prefix: &str) -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    request_id(prefix, seq)
 }
 
 /// A unique client-frame request id: `<prefix>-<millis>-<seq>`.
@@ -341,104 +478,6 @@ pub fn account_url(site_url: &str) -> Option<String> {
     foxai_core::config::account_url(site_url)
 }
 
-/// The instruction shown when the app needs a sign-in mid-session.
-pub const LOGIN_INSTRUCTION: &str = "Sign in to continue";
-
-/// The line shown when no account is stored (C8 §6).
-pub const SIGNED_OUT_MESSAGE: &str = "Sign in to start";
-
-/// The overlay banner for the signed-out state: the message plus a button that
-/// opens the settings window on the Account section.
-pub fn signed_out_notice() -> Value {
-    json!({
-        "message": SIGNED_OUT_MESSAGE,
-        "button": { "label": "Sign in", "action": "open-settings-account" },
-    })
-}
-
-/// A section of the settings window a fatal frame should reveal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsSection {
-    /// The privacy & usage notice section (C5).
-    Notice,
-    /// The account section (C8 §6).
-    Account,
-}
-
-/// What the app does for a fatal realtime reason.
-#[derive(Debug, Clone, PartialEq)]
-pub enum FatalAction {
-    /// Open the settings window on a section with an explanatory message.
-    OpenSettings {
-        /// Section to scroll to.
-        section: SettingsSection,
-        /// Message shown to the user.
-        message: String,
-    },
-    /// Show an overlay message, optionally with a link. `stop` means the
-    /// connection stays closed and the overlay keeps the message.
-    Overlay {
-        /// Message shown to the user.
-        message: String,
-        /// Link the user can open (the account page for plan/limit).
-        link: Option<String>,
-        /// True when the client will not reconnect (`Replaced`).
-        stop: bool,
-    },
-    /// The device was signed out elsewhere (C8 §4): clear the stored tokens,
-    /// stop the session and show the signed-out state.
-    SignedOut,
-}
-
-/// Map a [`FatalReason`] to the UI action the app takes.
-pub fn fatal_action(reason: &FatalReason, site_url: &str) -> FatalAction {
-    match reason {
-        FatalReason::Notice { message } => FatalAction::OpenSettings {
-            section: SettingsSection::Notice,
-            message: message.clone(),
-        },
-        FatalReason::NeedsLogin => FatalAction::OpenSettings {
-            section: SettingsSection::Account,
-            message: LOGIN_INSTRUCTION.to_owned(),
-        },
-        FatalReason::Revoked => FatalAction::SignedOut,
-        FatalReason::Plan { message } => FatalAction::Overlay {
-            message: format!("You have no credits left. {message}"),
-            link: account_url(site_url),
-            stop: false,
-        },
-        FatalReason::Limit { message } => FatalAction::Overlay {
-            message: format!("You are out of credits. {message}"),
-            link: account_url(site_url),
-            stop: false,
-        },
-        FatalReason::Replaced => FatalAction::Overlay {
-            message: "FinalClues was opened on another device for this account.".to_owned(),
-            link: None,
-            stop: true,
-        },
-        FatalReason::UpgradeRequired { minimum } => FatalAction::Overlay {
-            message: format!(
-                "FinalClues is out of date (needs at least {minimum}). Run `finalclues update`."
-            ),
-            link: None,
-            stop: false,
-        },
-        FatalReason::Protocol { message } => FatalAction::Overlay {
-            message: format!("The session could not continue: {message}"),
-            link: None,
-            stop: true,
-        },
-        // `FatalReason` is non-exhaustive: a future reason is surfaced as a
-        // generic overlay message rather than crashing.
-        _ => FatalAction::Overlay {
-            message: "The session ended for an unknown reason. Restart FinalClues.".to_owned(),
-            link: None,
-            stop: true,
-        },
-    }
-}
-
 /// A one-shot guard so at most one screenshot is in flight.
 ///
 /// The server can ask for several `screen.capture` frames while the first
@@ -486,6 +525,8 @@ mod tests {
 
         let frame = config_update_frame(&config);
         assert_eq!(frame["type"], "config.update");
+        assert!(frame["id"].is_string());
+        let frame = &frame["config"];
         assert_eq!(frame["capture_mic"], false);
         assert_eq!(frame["programming_language"], "rust");
         assert_eq!(frame["auto_screenshot"], false);
@@ -497,7 +538,6 @@ mod tests {
             .keys()
             .map(String::as_str)
             .collect();
-        keys.remove(keys.iter().position(|key| *key == "type").expect("type"));
         keys.sort_unstable();
         let mut expected = CONFIG_UPDATE_KEYS.to_vec();
         expected.sort_unstable();
@@ -638,6 +678,164 @@ mod tests {
         assert_eq!(error_capture_frame(b"png")["type"], "error.capture");
     }
 
+    /// Prints one of each client frame, to check against the server's parser.
+    #[test]
+    #[ignore = "manual protocol check"]
+    fn dump_client_frames() {
+        let start = MeetingStart {
+            meeting_id: Some("3f2504e0-4f89-41d3-9a0c-0305e82c3301"),
+            folder_id: Some("3f2504e0-4f89-41d3-9a0c-0305e82c3302"),
+            title: "Daily standup",
+            source_app: "zoom",
+            mode: MODE_NOTES,
+            memory: true,
+        };
+        for frame in [
+            config_update_frame(&Config::default()),
+            screenshot_add_frame("new", b"png", Some("look"), Some("t1")),
+            error_capture_frame(b"png"),
+            session_reset_frame(),
+            window_undo_frame(),
+            project_view_frame("next_file"),
+            meeting_start_frame(&start),
+            meeting_end_frame(),
+            voice_start_frame(),
+            voice_stop_frame(),
+            dictation_start_frame(),
+            dictation_stop_frame(),
+            workspace_clear_frame("w"),
+            profile_clear_frame("p", "resume"),
+            profile_set_frame("resume", Path::new("a.txt"), b"hi").expect("small"),
+        ] {
+            println!("FRAME {frame}");
+        }
+    }
+
+    #[test]
+    fn meeting_start_frame_carries_the_c9_fields() {
+        let start = MeetingStart {
+            meeting_id: Some("3f2504e0-4f89-41d3-9a0c-0305e82c3301"),
+            folder_id: Some("3f2504e0-4f89-41d3-9a0c-0305e82c3302"),
+            title: "Daily standup",
+            source_app: "zoom",
+            mode: MODE_NOTES,
+            memory: true,
+        };
+        let frame = meeting_start_frame(&start);
+        assert_eq!(frame["type"], "meeting.start");
+        assert!(frame["id"].as_str().unwrap().starts_with("meeting-"));
+        assert_eq!(frame["meeting_id"], "3f2504e0-4f89-41d3-9a0c-0305e82c3301");
+        assert_eq!(frame["folder_id"], "3f2504e0-4f89-41d3-9a0c-0305e82c3302");
+        assert_eq!(frame["title"], "Daily standup");
+        assert_eq!(frame["source_app"], "zoom");
+        assert_eq!(frame["mode"], "notes");
+        assert_eq!(frame["memory"], true);
+
+        // A quick meeting has no folder yet and uses assist mode; memory off
+        // travels as `false` so the server stores nothing for the session.
+        let quiet = MeetingStart {
+            meeting_id: None,
+            folder_id: None,
+            title: "Quick",
+            source_app: "",
+            mode: MODE_ASSIST,
+            memory: false,
+        };
+        let frame = meeting_start_frame(&quiet);
+        assert_eq!(frame["meeting_id"], Value::Null);
+        assert_eq!(frame["folder_id"], Value::Null);
+        assert_eq!(frame["mode"], "assist");
+        assert_eq!(frame["source_app"], "");
+        assert_eq!(frame["memory"], false);
+    }
+
+    #[test]
+    fn meeting_start_is_sent_before_voice_start() {
+        let start = MeetingStart {
+            meeting_id: Some("3f2504e0-4f89-41d3-9a0c-0305e82c3301"),
+            folder_id: None,
+            title: "Quick",
+            source_app: "",
+            mode: MODE_ASSIST,
+            memory: true,
+        };
+        let frames = meeting_begin_frames(&start, true);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0]["type"], "meeting.start");
+        assert_eq!(frames[1]["type"], "voice.start");
+        assert!(
+            frames[0]["id"].as_str().unwrap().starts_with("meeting-"),
+            "meeting.start carries its own request id"
+        );
+        assert!(
+            frames[1]["id"].as_str().unwrap().starts_with("voice-"),
+            "voice.start keeps the existing id shape"
+        );
+
+        // A meeting that starts without listening sends only meeting.start.
+        let frames = meeting_begin_frames(&start, false);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["type"], "meeting.start");
+    }
+
+    #[test]
+    fn meeting_end_frame_has_an_id() {
+        let frame = meeting_end_frame();
+        assert_eq!(frame["type"], "meeting.end");
+        assert!(frame["id"].as_str().unwrap().starts_with("meeting-"));
+    }
+
+    #[test]
+    fn meeting_mode_transitions_are_a_two_state_toggle() {
+        assert_eq!(MeetingMode::default(), MeetingMode::Assist);
+        assert_eq!(MeetingMode::Assist.toggled(), MeetingMode::Notes);
+        assert_eq!(MeetingMode::Notes.toggled(), MeetingMode::Assist);
+        assert_eq!(MeetingMode::parse(" NOTES "), MeetingMode::Notes);
+        assert_eq!(MeetingMode::parse("assist"), MeetingMode::Assist);
+        // An unknown future mode is safe: assists rather than panicking.
+        assert_eq!(MeetingMode::parse("live"), MeetingMode::Assist);
+        assert_eq!(MeetingMode::Notes.as_str(), "notes");
+        assert_eq!(MeetingMode::Assist.label(), "Assist");
+    }
+
+    #[test]
+    fn meeting_mode_frame_encodes_and_parses_with_its_id() {
+        let frame = meeting_mode_frame(MeetingMode::Notes, "mode-42");
+        assert_eq!(frame["type"], "meeting.mode");
+        assert_eq!(frame["mode"], "notes");
+        assert_eq!(frame["id"], "mode-42");
+
+        let parsed = crate::frames::ServerFrame::from_value(frame.clone());
+        match parsed {
+            crate::frames::ServerFrame::MeetingMode(echo) => {
+                assert_eq!(echo.mode, "notes");
+                assert_eq!(echo.id.as_deref(), Some("mode-42"));
+            }
+            other => panic!("expected meeting.mode, got {other:?}"),
+        }
+
+        // The server echo carries `id: null`; that must parse too.
+        let echo = crate::frames::ServerFrame::from_value(json!({
+            "type": "meeting.mode", "mode": "assist", "id": null
+        }));
+        match echo {
+            crate::frames::ServerFrame::MeetingMode(echo) => {
+                assert_eq!(echo.mode, "assist");
+                assert!(echo.id.is_none());
+            }
+            other => panic!("expected meeting.mode, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn chat_ask_frame_carries_the_question_and_an_id() {
+        let frame = chat_ask_frame("ask-7", "What is a heap?");
+        assert_eq!(frame["type"], "chat.ask");
+        assert_eq!(frame["id"], "ask-7");
+        assert_eq!(frame["text"], "What is a heap?");
+        assert_eq!(frame["skill"], "general");
+    }
+
     #[test]
     fn clear_frames_carry_an_id() {
         // C3 lists an `id` on every workspace.* and profile.* client frame.
@@ -750,108 +948,6 @@ mod tests {
             account_url("https://fox.example"),
             Some("https://fox.example/account/".to_owned())
         );
-    }
-
-    #[test]
-    fn fatal_reasons_map_to_ui_actions() {
-        let site = "https://fox.example";
-
-        assert_eq!(
-            fatal_action(&FatalReason::NeedsLogin, site),
-            FatalAction::OpenSettings {
-                section: SettingsSection::Account,
-                message: LOGIN_INSTRUCTION.to_owned(),
-            }
-        );
-
-        // C8 §6: a revoked 4401 clears the tokens and shows the signed-out
-        // state instead of reconnecting.
-        assert_eq!(
-            fatal_action(&FatalReason::Revoked, site),
-            FatalAction::SignedOut
-        );
-
-        let notice = signed_out_notice();
-        assert_eq!(notice["message"], SIGNED_OUT_MESSAGE);
-        assert_eq!(notice["button"]["label"], "Sign in");
-        assert_eq!(notice["button"]["action"], "open-settings-account");
-
-        assert_eq!(
-            fatal_action(
-                &FatalReason::Notice {
-                    message: "accept v2".to_owned()
-                },
-                site
-            ),
-            FatalAction::OpenSettings {
-                section: SettingsSection::Notice,
-                message: "accept v2".to_owned(),
-            }
-        );
-
-        match fatal_action(
-            &FatalReason::Plan {
-                message: "no credits".to_owned(),
-            },
-            site,
-        ) {
-            FatalAction::Overlay {
-                message,
-                link,
-                stop,
-            } => {
-                assert!(message.contains("no credits"));
-                assert!(message.contains("no credits left"));
-                assert_eq!(link.as_deref(), Some("https://fox.example/account/"));
-                assert!(!stop);
-            }
-            other => panic!("expected overlay, got {other:?}"),
-        }
-
-        match fatal_action(
-            &FatalReason::Limit {
-                message: "0 mins".to_owned(),
-            },
-            site,
-        ) {
-            FatalAction::Overlay { link, stop, .. } => {
-                assert_eq!(link.as_deref(), Some("https://fox.example/account/"));
-                assert!(!stop);
-            }
-            other => panic!("expected overlay, got {other:?}"),
-        }
-
-        // Without a configured site URL the overlay has no link to open.
-        match fatal_action(
-            &FatalReason::Limit {
-                message: "0 mins".to_owned(),
-            },
-            "",
-        ) {
-            FatalAction::Overlay { link, .. } => assert!(link.is_none()),
-            other => panic!("expected overlay, got {other:?}"),
-        }
-
-        match fatal_action(&FatalReason::Replaced, site) {
-            FatalAction::Overlay { link, stop, .. } => {
-                assert!(link.is_none());
-                assert!(stop);
-            }
-            other => panic!("expected overlay, got {other:?}"),
-        }
-
-        match fatal_action(
-            &FatalReason::UpgradeRequired {
-                minimum: "0.2.0".to_owned(),
-            },
-            site,
-        ) {
-            FatalAction::Overlay { message, .. } => {
-                assert!(message.contains("finalclues update"));
-                assert!(message.contains("0.2.0"));
-            }
-            other => panic!("expected overlay, got {other:?}"),
-        }
     }
 
     #[test]

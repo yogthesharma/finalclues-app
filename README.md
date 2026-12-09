@@ -1,15 +1,18 @@
 # FinalClues desktop client (Rust)
 
-The Rust side of the FinalClues desktop client. It ships as a small `finalclues`
-command line tool plus a `foxai-core` library that the Tauri application will
-reuse for configuration, authentication and API access.
+The Rust side of the FinalClues desktop client. It ships as a small command line
+tool plus a `foxai-core` library that the Tauri application reuses for
+configuration, authentication and API access. The command is installed as both
+`finalclues` and the short `fclues` (the same binary; hints use whichever name
+you invoked).
 
 - `crates/foxai-core` — configuration, platform paths, keychain token storage,
-  and the typed fox-api client for contracts C1 (tokens), C2 (device login) and
-  C5 (privacy notice). No UI dependencies.
-- `crates/foxai-cli` — the `finalclues` binary.
-- The Tauri app (`foxai-app`) is not part of this repository yet. `finalclues start`
-  and `finalclues settings` already know how to launch it.
+  and the typed fox-api client for contracts C1 (tokens), C2 (device login),
+  C5 (privacy notice) and C7 (credits and the Bearer rates read). No UI
+  dependencies.
+- `crates/foxai-cli` — the `finalclues` / `fclues` binaries.
+- `crates/foxai-app` — the Tauri app (`foxai-app`) the CLI launches: the
+  overlay and the settings window.
 
 Interfaces with the other FinalClues projects are fixed in `contracts/`. The
 `legacy/` directory is the Electron app being ported and is never built.
@@ -31,11 +34,14 @@ The same three checks run on macOS and Windows in
 
 ## Commands
 
+Every command below can be run as `finalclues` or `fclues`.
+
 | Command | What it does |
 |---|---|
+| `finalclues` (no command) | Start the app. Same as `finalclues start`. |
 | `finalclues setup` | Show the current privacy notice, ask for acceptance, sign in if needed, then ask for microphone, language and project folder. Declining the notice exits non-zero and no login request is made. |
-| `finalclues login [--no-browser]` | OAuth 2.0 device flow (C2). Prints the code and verification URL, opens the browser unless `--no-browser`, stores the refresh token in the keychain and saves the device id and email in the config. |
-| `finalclues logout` | Revoke this device (network errors are ignored) and delete the keychain entry. |
+| `finalclues login [--no-browser]` | OAuth 2.0 device flow (C2). Prints the code and verification URL, opens the browser unless `--no-browser`, stores the refresh token in the keychain and saves the device id and email in the config. Says so when you are already signed in. |
+| `finalclues logout` | Revoke this device (network errors are ignored) and delete the keychain entry. Says so when you are already signed out. |
 | `finalclues whoami` | `GET /api/me`, showing email, balance and devices. |
 | `finalclues buy` | Open `<account.site_url>/account/` in the browser to add credits. |
 | `finalclues config get <key>` | Print one value. |
@@ -43,13 +49,31 @@ The same three checks run on macOS and Windows in
 | `finalclues config list` | Print every known value plus unknown keys preserved from the file. |
 | `finalclues config edit` | Open the file in `$VISUAL`, `$EDITOR`, or the platform editor (`open -t` on macOS, `notepad` on Windows). |
 | `finalclues config path` | Print the configuration file path. |
-| `finalclues start` | Launch the GUI detached, with output in `app.log` and a pidfile. Refuses to start twice. |
-| `finalclues stop` | Terminate the GUI (`SIGTERM` / `taskkill`) and remove the pidfile. |
-| `finalclues status` | Whether the app is running, the signed-in email and the balance (or `not logged in`), and the config path. |
+| `finalclues start` | Launch the app detached, with output in `app.log` and a pidfile. When the app is already running this exits 0 and brings the overlay to the front. |
+| `finalclues restart` | Stop the app if it is running, then start it. Works when it is not running. |
+| `finalclues stop` | Terminate the app (`SIGTERM`, escalating to `SIGKILL` when ignored) and remove the pidfile. |
+| `finalclues status` | Whether the app is running, the signed-in email and the balance (or `not logged in`), the config path, and the next command to run. |
 | `finalclues logs [-f] [-n N]` | Show the last `N` (default 50) lines of the app log; `-f` follows it. |
-| `finalclues settings` | Same launcher as `start` with `--settings`. |
-| `finalclues update [--check]` | Check `<account.download_url>/releases/latest.json` for a newer version. `--check` only reports it; otherwise the tarball is downloaded, checksum-verified and installed over `finalclues` and `~/Applications/FinalClues.app`. |
+| `finalclues settings` | Open the settings window, whether or not the app is running. The app is fully working afterwards, so `start` can still show the overlay. |
+| `finalclues show` / `hide` | Show or hide the answer overlay in the running app. |
+| `finalclues listen` / `pause` | Start or stop listening to the other side of the call. |
+| `finalclues clear` | Clear the current session memory in the running app. |
+| `finalclues screenshot` | Take a screenshot and ask about it. |
+| `finalclues update [--check]` | Check `<account.download_url>/releases/latest.json` for a newer version. `--check` only reports it; otherwise the tarball is downloaded, checksum-verified and installed over `finalclues`, `fclues` and `~/Applications/FinalClues.app`. |
+| `finalclues permissions` | Open the permission checklist (microphone, system audio, screen recording) in the running app. |
 | `finalclues version` | Client version and platform (`macos-arm64`, `macos-x64`, `windows-x64`, …). |
+
+`show`, `hide`, `listen`, `pause`, `clear` and `screenshot` control the running
+app; when it is not running they print a message and exit non-zero. They use the
+app's `--action <show|hide|listen|pause|clear|screenshot|settings>` argument,
+which the Tauri single-instance handler performs in the process that is already
+running.
+
+`start` is terminal-first. In a terminal it accepts the privacy notice and runs
+the device login when needed, then launches. Without a terminal it launches and
+prints that `finalclues login` is needed; an unreachable server prints a clear
+message and still launches. `login`/`logout` are no-ops with a message when you
+are already signed in or out.
 
 The client string sent to the backend is `fox-app/<version>`.
 
@@ -59,7 +83,10 @@ whose binary in `Contents/MacOS` is started directly so `finalclues stop` and
 `finalclues status` keep working); then `foxai-app` (`foxai-app.exe` on Windows)
 next to the `finalclues` binary for development builds. If none exists the command
 prints a "GUI not installed yet" message and exits non-zero. GUI output goes to
-`<data dir>/logs/app.log`; the pidfile is `<data dir>/finalclues.pid`.
+`<data dir>/logs/app.log`; the pidfile is `<data dir>/finalclues.pid` and records
+the executable path, so a reused pid of an unrelated process is neither treated
+as running nor stopped. A launch that exits immediately reports the last log
+lines. Concurrent `start` calls are serialised and create only one instance.
 
 ## Configuration
 
@@ -90,6 +117,8 @@ the file only contains some of them.
 | `account.site_url` | string | `https://finalclues.com` | website base URL for the account page and `finalclues buy` |
 | `account.device_id` | string | `""` | device id assigned at login (written automatically) |
 | `account.email` | string | `""` | email cached at login for `finalclues status` |
+| `meeting.folder_mode` | string | `"notes"` | default mode for Folder meetings (`notes` or `assist`) |
+| `meeting.quick_mode` | string | `"assist"` | default mode for Quick meetings (`notes` or `assist`) |
 | `voice.capture_mic` | bool | `true` | capture the microphone as well as system audio |
 | `voice.programming_language` | string | `"python"` | preferred language for answers |
 | `voice.auto_screenshot` | bool | `true` | allow screenshots when a question refers to the screen |
@@ -99,6 +128,8 @@ the file only contains some of them.
 | `profile.profile_path` | string | `""` | profile file to attach |
 | `shortcuts.screenshot` | string | `"CmdOrCtrl+Shift+S"` | screenshot accelerator |
 | `shortcuts.toggle_overlay` | string | `"CmdOrCtrl+Shift+Space"` | show/hide the answer overlay |
+| `shortcuts.cycle_tabs` | string | `"Alt+T"` | select the next tab (Design, Code, Notes) in the answer overlay |
+| `shortcuts.toggle_mode` | string | `"Alt+A"` | switch the live meeting between Notes and Assist |
 | `shortcuts.error_capture` | string | `"CmdOrCtrl+Shift+E"` | capture an error from the screen |
 | `shortcuts.dictation` | string | `"Alt+M"` | start/stop dictation |
 | `ui.opacity` | float | `0.95` | overlay opacity, between 0.0 and 1.0 |
@@ -128,11 +159,11 @@ comments, because writes go through `toml_edit`.
 its `version` with the running version using semver, and — when a newer version
 exists — downloads the tarball for the current platform, verifies its SHA-256,
 stops the running app (`finalclues stop`), then replaces the `finalclues` binary (staged
-next to the target and renamed, so a failure keeps the old binary) and
-`~/Applications/FinalClues.app` (the old bundle is moved to a backup, restored if
-the swap fails). `finalclues update --check` only prints whether a newer version is
-available. Windows is not supported yet and the command refuses with a clear
-message.
+next to the target and renamed, so a failure keeps the old binary), refreshes the
+`fclues` symlink next to it, and replaces `~/Applications/FinalClues.app` (the old
+bundle is moved to a backup, restored if the swap fails). `finalclues update --check`
+only prints whether a newer version is available. Windows is not supported yet and
+the command refuses with a clear message.
 
 ## Authentication behaviour
 
@@ -148,6 +179,10 @@ message.
   download and print the markdown, and ask for acceptance. Accepting calls
   `POST /api/notice/accept`, caches the returned access token and records the
   version in `[notice]`.
+- **Rates (C7):** the app reads `GET /api/billing/rates` with the device Bearer
+  token for the mode button's per-mode rate and minutes-left hints. The result
+  is cached for five minutes and refreshed after a meeting ends or a top-up is
+  detected; a failure or an older server (`404`) silently shows no rate text.
 
 ## Tests
 
@@ -158,12 +193,16 @@ Tests never use the network or the real keychain:
   expired), with injected short polling intervals;
 - refresh rotation (new token stored) and `401` handling (token deleted);
 - notice download and acceptance;
+- the Bearer rates read (parsing, `404`/`401` fallback, refresh and retry, a
+  malformed body) and the app's five-minute rates cache expiry;
 - self-update against a local `wiremock` server and an in-process `tar.gz`:
   up to date, a newer version installing into a temporary install directory,
   a bad checksum aborting without changing any file, and a manifest missing the
   current platform;
-- CLI smoke tests with `assert_cmd` for `version`, `config set/get/list/path`
-  and `status`, using a temporary `FOXAI_CONFIG_DIR`.
+- CLI smoke tests with `assert_cmd` for `version`, `config set/get/list/path`,
+  `status`, the `fclues` name, `logout` while signed out and the control
+  commands while the app is not running, using temporary `FOXAI_CONFIG_DIR` and
+  `FOXAI_DATA_DIR` directories and no network.
 
 ## Design for the Tauri app
 

@@ -1,0 +1,9 @@
+# Signed-out session: reproduce the overlay's "Sign in" card without touching a
+# real account (the device flow itself still talks to fox-api when clicked):
+#
+#   cargo run -p foxai-app -- --replay crates/foxai-app/tests/fixtures/signed-out-session.jsonl
+#
+# `hello.error` with code `auth` is what fox-realtime sends when the stored
+# token is missing or revoked (C3), so the card appears within a second.
+{"t_ms":0,"type":"hello.error","code":"auth","message":"the stored token is no longer valid"}
+{"t_ms":400,"type":"status","state":"disconnected","message":"Waiting for a sign-in"}

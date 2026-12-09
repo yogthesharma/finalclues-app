@@ -2,13 +2,14 @@
 
 use std::env;
 use std::fs;
+use std::io::IsTerminal;
 use std::path::Path;
 use std::process::Command as ProcessCommand;
 
 use anyhow::{Context, Result, bail};
 use foxai_core::api::{DeviceCodeRequest, MeResponse, NoticeResponse};
 use foxai_core::auth::{AuthError, PollTiming};
-use foxai_core::balance::balance_line;
+use foxai_core::balance::balance_line as core_balance_line;
 use foxai_core::config::{ConfigFile, account_url};
 use foxai_core::paths;
 use foxai_core::platform;
@@ -18,6 +19,7 @@ use inquire::{Confirm, Text};
 use crate::app::App;
 use crate::cli::{Command, ConfigCommand};
 use crate::gui;
+use crate::invoked_name;
 
 /// Dispatch a parsed command.
 pub async fn run(command: Command) -> Result<()> {
@@ -28,11 +30,19 @@ pub async fn run(command: Command) -> Result<()> {
         Command::Whoami => whoami().await,
         Command::Buy => buy(),
         Command::Config { command } => config_command(command),
-        Command::Start => gui::launch(false),
+        Command::Start => start().await,
+        Command::Restart => restart().await,
         Command::Stop => gui::stop(),
         Command::Status => status().await,
         Command::Logs { follow, lines } => gui::show_logs(follow, lines).await,
-        Command::Settings => gui::launch(true),
+        Command::Settings => settings(),
+        Command::Show => control("show"),
+        Command::Hide => control("hide"),
+        Command::Listen => control("listen"),
+        Command::Pause => control("pause"),
+        Command::Clear => control("clear"),
+        Command::Screenshot => control("screenshot"),
+        Command::Permissions => control("permissions"),
         Command::Update { check } => update_command(check).await,
         Command::Version => {
             print_version();
@@ -41,13 +51,143 @@ pub async fn run(command: Command) -> Result<()> {
     }
 }
 
+/// The shared balance line, with its `finalclues buy` hint renamed to the
+/// command the user actually invoked.
+fn balance_line(balance_cents: i64, mins_left: i64, account_url: Option<&str>) -> String {
+    core_balance_line(balance_cents, mins_left, account_url)
+        .replace("`finalclues ", &format!("`{} ", invoked_name()))
+}
+
+/// Start the app. When the app is already running this is a successful no-op
+/// that brings the overlay to the front.
+async fn start() -> Result<()> {
+    if let Some(pid) = gui::running_pid()? {
+        match gui::send_action("show") {
+            Ok(()) => println!("FinalClues is already running (pid {pid}); showing the overlay."),
+            Err(err) => println!(
+                "FinalClues is already running (pid {pid}), but the overlay could not be brought to the front: {err:#}"
+            ),
+        }
+        return Ok(());
+    }
+
+    let mut app = App::load()?;
+    let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if let Err(err) = prepare_start(&mut app, interactive).await {
+        println!("warning: {}", crate::report_error(&err));
+        println!("Starting FinalClues anyway.");
+    }
+    gui::launch(gui::LaunchRequest::Start)
+}
+
+/// Stop the app (if needed) and start it again.
+async fn restart() -> Result<()> {
+    gui::stop()?;
+    start().await
+}
+
+/// Open the settings window, whether or not the app is running.
+fn settings() -> Result<()> {
+    if let Some(pid) = gui::running_pid()? {
+        gui::send_action("settings")?;
+        println!("Opened FinalClues settings (pid {pid}).");
+        return Ok(());
+    }
+    gui::launch(gui::LaunchRequest::Settings)
+}
+
+fn control(action: &str) -> Result<()> {
+    let Some(pid) = gui::running_pid()? else {
+        bail!(
+            "FinalClues is not running. Start it with `{} start`.",
+            invoked_name()
+        );
+    };
+    gui::send_action(action)
+        .with_context(|| format!("could not send `{action}` to FinalClues (pid {pid})"))?;
+    println!("{}", action_confirmation(action));
+    Ok(())
+}
+
+fn action_confirmation(action: &str) -> &'static str {
+    match action {
+        "show" => "Overlay shown.",
+        "hide" => "Overlay hidden.",
+        "listen" => "Listening started.",
+        "pause" => "Listening stopped.",
+        "clear" => "Session cleared.",
+        "screenshot" => "Screenshot taken.",
+        "permissions" => "Permission checklist opened in the overlay.",
+        "settings" => "Settings opened.",
+        _ => "Done.",
+    }
+}
+
+/// Make sure the terminal is ready to launch: sign in and accept the current
+/// privacy notice when running interactively.
+///
+/// A missing TTY only prints what to do; the overlay handles sign-in. Network
+/// failures are reported and do not block the launch.
+async fn prepare_start(app: &mut App, interactive: bool) -> Result<()> {
+    let invoked = invoked_name();
+
+    if !app.auth.is_logged_in() {
+        if interactive {
+            println!("You are not signed in yet. Starting the sign-in flow...");
+            perform_login(app, false, true).await?;
+        } else {
+            println!(
+                "Sign-in is required. Run `{invoked} login` in a terminal, or sign in from the FinalClues window."
+            );
+        }
+        return Ok(());
+    }
+
+    match app.auth.me().await {
+        Ok(me) => match app.auth.api().notice().await {
+            Ok(notice) if me.notice_version < notice.version => {
+                if interactive {
+                    println!(
+                        "FinalClues has an updated privacy and usage notice (you accepted v{}, current is v{}).",
+                        me.notice_version, notice.version
+                    );
+                    accept_notice(app, &notice).await?;
+                } else {
+                    println!(
+                        "The privacy notice needs to be accepted. Run `{invoked} login` or `{invoked} start` in a terminal."
+                    );
+                }
+            }
+            Ok(_) => {}
+            Err(err) => println!(
+                "Could not check the privacy notice: {}",
+                crate::report_error(&anyhow::Error::new(err))
+            ),
+        },
+        Err(AuthError::SessionExpired | AuthError::NotLoggedIn) => {
+            if interactive {
+                println!("Your saved session is no longer valid; signing in again.");
+                perform_login(app, false, true).await?;
+            } else {
+                println!("Your saved session has expired. Run `{invoked} login` in a terminal.");
+            }
+        }
+        Err(err) => println!(
+            "Could not check your account: {}",
+            crate::report_error(&anyhow::Error::new(err))
+        ),
+    }
+    Ok(())
+}
+
 async fn update_command(check_only: bool) -> Result<()> {
     #[cfg(windows)]
     {
         let _ = check_only;
         bail!(
-            "`finalclues update` is not available on Windows yet. \
-             Download the latest FinalClues installer from the website instead."
+            "`{} update` is not available on Windows yet. \
+             Download the latest FinalClues installer from the website instead.",
+            invoked_name()
         );
     }
 
@@ -70,7 +210,7 @@ async fn update_command(check_only: bool) -> Result<()> {
 
         if check_only {
             println!("FinalClues {latest} is available (you have {current}).");
-            println!("Run `finalclues update` to install it.");
+            println!("Run `{} update` to install it.", invoked_name());
             return Ok(());
         }
 
@@ -93,7 +233,7 @@ async fn update_command(check_only: bool) -> Result<()> {
 
         let applied = prepared.apply(&paths);
         if was_running {
-            match gui::launch(false) {
+            match gui::launch(gui::LaunchRequest::Start) {
                 Ok(()) => {}
                 Err(err) => eprintln!("warning: could not restart FinalClues: {err:#}"),
             }
@@ -111,7 +251,8 @@ async fn update_command(check_only: bool) -> Result<()> {
 
 fn print_version() {
     println!(
-        "finalclues {} ({})",
+        "{} {} ({})",
+        invoked_name(),
         platform::version(),
         platform::platform()
     );
@@ -176,7 +317,7 @@ async fn setup() -> Result<()> {
 
     println!();
     println!("Configuration saved to {}.", app.config_path().display());
-    println!("Run `finalclues start` to launch FinalClues.");
+    println!("Run `{} start` to launch FinalClues.", invoked_name());
     Ok(())
 }
 
@@ -201,6 +342,19 @@ async fn accept_notice_or_login(app: &mut App, version: i64) -> Result<i64> {
 
 async fn login(no_browser: bool) -> Result<()> {
     let mut app = App::load()?;
+    if app.auth.is_logged_in() {
+        let email = app.config()?.account.email;
+        if email.is_empty() {
+            println!("You are already signed in.");
+        } else {
+            println!("You are already signed in as {email}.");
+        }
+        println!(
+            "Run `{} logout` first to sign out and use a different account.",
+            invoked_name()
+        );
+        return Ok(());
+    }
     perform_login(&mut app, no_browser, true).await
 }
 
@@ -272,14 +426,20 @@ async fn offer_notice_if_needed(app: &mut App) -> Result<()> {
     let me = match app.auth.me().await {
         Ok(me) => me,
         Err(err) => {
-            eprintln!("Could not check the privacy notice version: {err}");
+            eprintln!(
+                "Could not check the privacy notice version: {}",
+                crate::report_error(&anyhow::Error::new(err))
+            );
             return Ok(());
         }
     };
     let notice = match app.auth.api().notice().await {
         Ok(notice) => notice,
         Err(err) => {
-            eprintln!("Could not fetch the current privacy notice: {err}");
+            eprintln!(
+                "Could not fetch the current privacy notice: {}",
+                crate::report_error(&anyhow::Error::new(err))
+            );
             return Ok(());
         }
     };
@@ -292,7 +452,11 @@ async fn offer_notice_if_needed(app: &mut App) -> Result<()> {
         "FinalClues has an updated privacy and usage notice (you accepted v{}, current is v{}).",
         me.notice_version, notice.version
     );
-    print_notice(app, &notice).await;
+    accept_notice(app, &notice).await
+}
+
+async fn accept_notice(app: &mut App, notice: &NoticeResponse) -> Result<()> {
+    print_notice(app, notice).await;
     println!();
 
     let accepted = Confirm::new("Accept the updated privacy and usage notice?")
@@ -300,7 +464,10 @@ async fn offer_notice_if_needed(app: &mut App) -> Result<()> {
         .prompt()
         .context("could not read the answer")?;
     if !accepted {
-        println!("The notice was not accepted. Run `finalclues setup` to accept it later.");
+        println!(
+            "The notice was not accepted. Run `{} login` to accept it later.",
+            invoked_name()
+        );
         return Ok(());
     }
 
@@ -374,6 +541,10 @@ fn print_me(me: &MeResponse, site_url: &str) {
 
 async fn logout() -> Result<()> {
     let mut app = App::load()?;
+    if !app.auth.is_logged_in() {
+        println!("You are not signed in; nothing to log out.");
+        return Ok(());
+    }
     let config = app.config()?;
     app.auth
         .logout(Some(config.account.device_id.as_str()))
@@ -396,9 +567,15 @@ fn buy() -> Result<()> {
             println!("Opening {url} to add credits.");
         }
         None => {
-            println!("No website URL is configured, so `finalclues buy` has nowhere to go.");
+            println!(
+                "No website URL is configured, so `{} buy` has nowhere to go.",
+                invoked_name()
+            );
             println!("Set it with:");
-            println!("  finalclues config set account.site_url https://<your-domain>");
+            println!(
+                "  {} config set account.site_url https://<your-domain>",
+                invoked_name()
+            );
         }
     }
     Ok(())
@@ -406,13 +583,18 @@ fn buy() -> Result<()> {
 
 async fn status() -> Result<()> {
     let app = App::load()?;
+    let invoked = invoked_name();
 
-    match gui::running_pid()? {
+    let running = gui::running_pid()?;
+    match running {
         Some(pid) => println!("status: running (pid {pid})"),
         None => println!("status: not running"),
     }
 
-    if app.auth.is_logged_in() {
+    let mut signed_in = app.auth.is_logged_in();
+    let mut notice_outdated = false;
+
+    if signed_in {
         let config = app.config()?;
         if config.account.email.is_empty() {
             println!("account: logged in");
@@ -420,21 +602,50 @@ async fn status() -> Result<()> {
             println!("account: {}", config.account.email);
         }
         match app.auth.me().await {
-            Ok(me) => println!(
-                "{}",
-                balance_line(
-                    me.balance_cents,
-                    me.mins_left,
-                    account_url(&config.account.site_url).as_deref()
-                )
+            Ok(me) => {
+                println!(
+                    "{}",
+                    balance_line(
+                        me.balance_cents,
+                        me.mins_left,
+                        account_url(&config.account.site_url).as_deref()
+                    )
+                );
+                if let Ok(notice) = app.auth.api().notice().await {
+                    notice_outdated = me.notice_version < notice.version;
+                }
+            }
+            Err(AuthError::SessionExpired | AuthError::NotLoggedIn) => {
+                signed_in = false;
+                println!("account: your session has expired");
+            }
+            Err(err) => println!(
+                "Could not load the balance: {}",
+                crate::report_error(&anyhow::Error::new(err))
             ),
-            Err(err) => eprintln!("Could not load the credit balance: {err}"),
         }
     } else {
         println!("account: not logged in");
     }
 
+    if let Ok(dir) = foxai_core::paths::data_dir()
+        && let Ok(engine) = std::fs::read_to_string(dir.join("speech-engine"))
+    {
+        println!("speech: {engine}, last time you listened");
+    }
+
     println!("config: {}", app.config_path().display());
+
+    let next = if !signed_in {
+        format!("run `{invoked} login` to sign in")
+    } else if notice_outdated {
+        format!("run `{invoked} start` to accept the updated privacy notice")
+    } else if running.is_none() {
+        format!("run `{invoked} start` to launch FinalClues")
+    } else {
+        format!("run `{invoked} show` to bring up the overlay")
+    };
+    println!("next: {next}.");
     Ok(())
 }
 

@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use foxai_capture::meeting::DetectedCall;
+use foxai_capture::permissions::{self, Permission};
 use foxai_capture::{AudioCapture, AudioOptions, WorkspaceScanner, capture_screenshot};
 use foxai_core::auth::AuthManager;
 use foxai_core::config::{Config, ConfigFile};
@@ -21,10 +23,23 @@ use tauri::AppHandle;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::backend::{AppSink, Backend, FrameSink as _};
+use crate::call_suggestions::CallSuggestions;
+use crate::cloud::{AuthCloudApi, CloudClient};
+use crate::detection::{CALL_PROMPT_TTL_MS, CallWatcher, WatchAction};
 use crate::frames::{ScreenCapture, ServerFrame};
-use crate::mapping::{self, CaptureGate, FatalAction, SettingsSection};
+use crate::mapping::{self, CaptureGate, MeetingMode, MeetingStart};
+use crate::meetings::{Folder, Meeting, MeetingStore, MeetingsView};
+use crate::overlay::{
+    self, CallPrompt, Card, CardKind, Connection, FatalOutcome, MeetingHeader, OverlayStore, Route,
+    SuggestedFolder,
+};
+use crate::rates::{ModeRates, ModeRatesCache};
 use crate::router::{WindowEmitter, WindowTarget};
 use crate::windows;
+
+/// How long a folder meeting waits for its cloud folder before starting
+/// without one (the queue reconciles it later).
+const FOLDER_CREATE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How the supervisor should continue after a session ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +56,12 @@ struct WorkspaceState {
     dir: String,
     scanner: Option<WorkspaceScanner>,
     needs_full: bool,
+}
+
+/// The meeting documents plus the meeting currently being recorded.
+struct MeetingsState {
+    store: MeetingStore,
+    active: Option<Meeting>,
 }
 
 /// The session's outbound frame bookkeeping.
@@ -83,7 +104,8 @@ impl Outbound {
             .last_config_update
             .lock()
             .expect("last config update mutex is not poisoned");
-        if last.as_ref() == Some(&frame) {
+        // Every frame has its own id, so compare the settings only.
+        if last.as_ref().map(|sent| &sent["config"]) == Some(&frame["config"]) {
             return;
         }
         *last = Some(frame.clone());
@@ -169,9 +191,10 @@ impl Outbound {
         resumed: bool,
         config: &Config,
         voice_start: bool,
+        meeting: Option<&MeetingStart<'_>>,
     ) -> bool {
         self.flush_pending_clears(backend);
-        let Some(plan) = resend_setup(resumed, config, voice_start) else {
+        let Some(plan) = resend_setup(resumed, config, voice_start, meeting) else {
             return false;
         };
         *self
@@ -255,11 +278,85 @@ fn is_clear(frame: &Value) -> bool {
     )
 }
 
+/// The error `start_meeting` returns while the first-run cloud notice is up.
+pub const MEMORY_NOTICE_ERROR: &str = "memory-notice";
+
+/// The configured default mode for each kind of meeting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ModeDefaults {
+    /// Quick (hidden auto folder) meetings.
+    pub quick: MeetingMode,
+    /// Named Folder meetings.
+    pub folder: MeetingMode,
+}
+
+impl ModeDefaults {
+    /// Read the `[meeting]` defaults, tolerating unknown strings.
+    pub(crate) fn from_config(config: &Config) -> Self {
+        Self {
+            quick: MeetingMode::parse(&config.meeting.quick_mode),
+            folder: MeetingMode::parse(&config.meeting.folder_mode),
+        }
+    }
+}
+
+impl Default for ModeDefaults {
+    fn default() -> Self {
+        Self {
+            quick: MeetingMode::Assist,
+            folder: MeetingMode::Notes,
+        }
+    }
+}
+
+/// The C9 fields of a meeting start, decided before the meeting is created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MeetingStartPlan {
+    /// The server-confirmed starting mode.
+    pub mode: MeetingMode,
+    /// Per-folder memory (`false` disables all cloud ingest).
+    pub memory: bool,
+    /// Cloud folder id to send; only for a named folder that is synced.
+    pub folder_cloud: Option<String>,
+    /// True when the first-run cloud notice must be accepted first.
+    pub notice: bool,
+}
+
+/// Decide what `meeting.start` says for a meeting in `folder`.
+///
+/// A quick meeting (`None`, or a hidden auto folder) takes the configured
+/// Quick default (Assist unless changed). A named folder takes the configured
+/// Folder default (Notes unless changed) and its memory switch gates the
+/// content: memory off sends `memory: false` (the server stores nothing for the
+/// session), so the first-run notice is not required either.
+pub(crate) fn plan_meeting_start(
+    folder: Option<&Folder>,
+    acknowledged: bool,
+    defaults: ModeDefaults,
+) -> MeetingStartPlan {
+    match folder {
+        Some(folder) if !folder.auto => MeetingStartPlan {
+            mode: defaults.folder,
+            memory: folder.memory,
+            folder_cloud: folder.cloud_id.clone(),
+            notice: folder.memory && !acknowledged,
+        },
+        Some(_) | None => MeetingStartPlan {
+            mode: defaults.quick,
+            memory: true,
+            folder_cloud: None,
+            notice: false,
+        },
+    }
+}
+
 /// Shared application session state, managed by Tauri.
 pub struct Session {
     app: AppHandle,
     auth: Arc<AuthManager>,
     emitter: Arc<dyn WindowEmitter>,
+    /// The overlay's cards and status bar.
+    overlay: Arc<OverlayStore>,
     config: Mutex<Config>,
     config_path: PathBuf,
     backend: Mutex<Option<Arc<dyn Backend>>>,
@@ -267,29 +364,52 @@ pub struct Session {
     capture: Mutex<Option<AudioCapture>>,
     dictation: Mutex<Option<AudioCapture>>,
     workspace: Mutex<WorkspaceState>,
+    meetings: Mutex<MeetingsState>,
+    /// Folder metadata sync to fox-api (C9), retried in the background.
+    cloud: Arc<CloudClient>,
+    /// Learned "this call app used this folder" suggestions.
+    suggestions: CallSuggestions,
+    /// One call prompt per detected call (debounce and auto-dismiss).
+    call_watch: Mutex<CallWatcher>,
+    /// The call currently offered, kept so starting a meeting can learn its
+    /// window-title keyword without storing the title anywhere.
+    detected_call: Mutex<Option<DetectedCall>>,
     outbound: Outbound,
     capture_gate: CaptureGate,
+    /// Per-mode rates for the mode button, reused for five minutes (C7 v3).
+    rates: ModeRatesCache,
     voice_listening: AtomicBool,
     connected: AtomicBool,
-    prompted_login: AtomicBool,
+    /// Wakes the supervisor so a Retry (or a fresh sign-in) reconnects at once
+    /// instead of waiting for the next poll.
+    retry: tokio::sync::Notify,
     /// Counter for client-frame request ids (`workspace.clear`, …).
     request_seq: AtomicU64,
 }
 
 impl Session {
-    /// Create the session. `auth` and `emitter` are shared with the rest of
-    /// the app.
+    /// Create the session. `auth`, `emitter` and `overlay` are shared with the
+    /// rest of the app.
     pub fn new(
         app: AppHandle,
         auth: Arc<AuthManager>,
         config: Config,
         config_path: PathBuf,
         emitter: Arc<dyn WindowEmitter>,
+        overlay: Arc<OverlayStore>,
     ) -> Self {
+        let store = MeetingStore::default_dir();
+        let cloud_api = Arc::new(AuthCloudApi::new(Arc::clone(&auth)));
+        let cloud = Arc::new(CloudClient::new(
+            cloud_api,
+            store.clone(),
+            CloudClient::default_queue_path(),
+        ));
         Self {
             app,
             auth,
             emitter,
+            overlay,
             config: Mutex::new(config),
             config_path,
             backend: Mutex::new(None),
@@ -297,11 +417,20 @@ impl Session {
             capture: Mutex::new(None),
             dictation: Mutex::new(None),
             workspace: Mutex::new(WorkspaceState::default()),
+            meetings: Mutex::new(MeetingsState {
+                store,
+                active: None,
+            }),
+            cloud,
+            suggestions: CallSuggestions::new(CallSuggestions::default_path()),
+            call_watch: Mutex::new(CallWatcher::default()),
+            detected_call: Mutex::new(None),
             outbound: Outbound::default(),
             capture_gate: CaptureGate::new(),
+            rates: ModeRatesCache::default(),
             voice_listening: AtomicBool::new(false),
             connected: AtomicBool::new(false),
-            prompted_login: AtomicBool::new(false),
+            retry: tokio::sync::Notify::new(),
             request_seq: AtomicU64::new(0),
         }
     }
@@ -317,6 +446,29 @@ impl Session {
         &self.auth
     }
 
+    /// Per-mode rates for the mode button's tooltip (C7 v3).
+    ///
+    /// Uses the five-minute cache; any failure (signed out, `404` from an older
+    /// server, `401` after a failed refresh, a malformed body) yields the empty
+    /// value so the page shows no rate text.
+    pub async fn mode_rates(&self) -> ModeRates {
+        if let Some(cached) = self.rates.get() {
+            return cached;
+        }
+        if !self.auth.is_logged_in() {
+            return ModeRates::default();
+        }
+        let rates = self.auth.billing_rates().await.ok();
+        let view = crate::rates::mode_rates_from(rates.as_ref());
+        self.rates.store(view.clone());
+        view
+    }
+
+    /// Drop the cached rates after a meeting ends or a top-up is detected.
+    pub fn invalidate_mode_rates(&self) {
+        self.rates.invalidate();
+    }
+
     /// True while the realtime connection is up.
     pub fn is_connected(&self) -> bool {
         self.connected.load(Ordering::Acquire)
@@ -328,6 +480,17 @@ impl Session {
             .lock()
             .expect("config mutex is not poisoned")
             .clone()
+    }
+
+    /// Re-read the stored account and reflect it in the overlay.
+    ///
+    /// Called by the supervisor on every pass, so a login (or logout) done with
+    /// a `fclues` command in a terminal shows up automatically.
+    pub fn refresh_account(&self) {
+        let signed_in = self.auth.is_logged_in();
+        let email = self.config().account.email;
+        self.overlay.set_account(signed_in, &email);
+        self.publish_state();
     }
 
     /// The path of `config.toml`.
@@ -354,40 +517,772 @@ impl Session {
         );
     }
 
-    /// Emit a short message the overlay shows as a banner.
-    pub fn notice(&self, message: &str) {
+    /// The overlay state shared with the page and the commands.
+    pub fn overlay(&self) -> &Arc<OverlayStore> {
+        &self.overlay
+    }
+
+    /// Send the current overlay state to the page.
+    pub fn publish_state(&self) {
+        overlay::publish(self.emitter.as_ref(), &self.overlay);
+    }
+
+    // ── Meetings ──────────────────────────────────────────────────────────
+
+    /// The home route's folders and meetings.
+    pub fn meetings_view(&self) -> Result<MeetingsView, String> {
+        let store = self
+            .meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .store
+            .clone();
+        store.list().map_err(|error| error.to_string())
+    }
+
+    /// True while a meeting is being recorded.
+    pub fn has_active_meeting(&self) -> bool {
+        self.meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .active
+            .is_some()
+    }
+
+    /// Start a meeting: write the document, clear the server session, send
+    /// `meeting.start`, show the live route and start listening. `folder` is a
+    /// folder id; `None` starts a quick meeting in its own hidden auto folder.
+    /// `source_app` names the detected call app when there was one.
+    pub fn start_meeting(
+        self: &Arc<Self>,
+        title: Option<String>,
+        folder: Option<String>,
+        source_app: Option<String>,
+    ) -> Result<Meeting, String> {
+        if self.has_active_meeting() {
+            self.end_meeting();
+        }
+        let now = crate::meetings::now_millis();
+        let store = self.store()?;
+        let folder = folder.filter(|id| !id.trim().is_empty());
+        let acknowledged = self.memory_acknowledged();
+        let defaults = ModeDefaults::from_config(&self.config());
+        // A meeting started from a detected call is named after the app
+        // ("Zoom call") until the user renames it or the AI topic takes over.
+        let title = title.filter(|title| !title.trim().is_empty()).or_else(|| {
+            source_app
+                .as_deref()
+                .filter(|app| !app.trim().is_empty())
+                .map(call_title)
+        });
+
+        // The first-run cloud notice must be accepted before a folder meeting
+        // can store anything. Nothing is created until then.
+        if let Some(folder_id) = folder.as_deref() {
+            let existing = store.folder(folder_id).map_err(|error| error.to_string())?;
+            if plan_meeting_start(existing.as_ref(), acknowledged, defaults).notice {
+                self.overlay.set_memory_notice(true);
+                windows::show_overlay(&self.app);
+                self.publish_state();
+                return Err(MEMORY_NOTICE_ERROR.to_owned());
+            }
+        }
+
+        let mut meeting = store
+            .create(title.unwrap_or_default(), folder, now)
+            .map_err(|error| error.to_string())?;
+        let stored_folder = store
+            .folder(&meeting.folder)
+            .map_err(|error| error.to_string())?;
+        let plan = plan_meeting_start(stored_folder.as_ref(), acknowledged, defaults);
+        // The created document defaults to Assist; record the configured mode
+        // (a named folder is Notes by default) before the meeting is shown.
+        if meeting.record_mode(plan.mode, now) {
+            store.save(&meeting).map_err(|error| error.to_string())?;
+        }
+
+        // Learn which folder this app used, so the next detected call can
+        // offer "Continue <folder>" first. Quick meetings (auto folders) are
+        // not learned.
+        self.remember_call_folder(source_app.as_deref(), stored_folder.as_ref(), now);
+
+        // A named folder that has no cloud id yet is reconciled while the
+        // meeting starts without `folder_id`; the server then uses an auto
+        // folder and a later save-as-folder keeps the history together.
+        if let Some(stored_folder) = stored_folder.as_ref()
+            && !stored_folder.auto
+            && stored_folder.cloud_id.is_none()
+        {
+            self.cloud
+                .enqueue_create(&stored_folder.id, &stored_folder.name);
+        }
+
+        let meeting = if plan.memory {
+            store
+                .mark_cloud_started(&meeting.id)
+                .map_err(|error| error.to_string())?
+        } else {
+            meeting
+        };
+        self.meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .active = Some(meeting.clone());
+
+        // Starting a meeting clears the previous server session memory (C3
+        // `session.reset`), then `meeting.start` identifies the new cloud
+        // meeting before any voice frame.
+        self.clear_session();
+        let start = MeetingStart {
+            meeting_id: meeting.cloud_id.as_deref(),
+            folder_id: plan.folder_cloud.as_deref(),
+            title: &meeting.title,
+            source_app: source_app.as_deref().unwrap_or_default(),
+            mode: plan.mode.as_str(),
+            memory: plan.memory,
+        };
+        self.send_json(mapping::meeting_start_frame(&start));
+        self.overlay.set_call(None);
+        self.overlay
+            .set_meeting(Some(meeting_header(&store, &meeting, false)));
+        windows::navigate(&self.app, Route::Meeting, None);
+        self.publish_state();
+        self.start_voice_inner();
+        Ok(meeting)
+    }
+
+    /// Stop listening, save the meeting, send `meeting.end` and go back home.
+    pub fn end_meeting(self: &Arc<Self>) {
+        self.stop_voice();
+        // Spend has changed; the next meeting should read fresh rates.
+        self.invalidate_mode_rates();
+        let store = self
+            .meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .store
+            .clone();
+        let meeting = self
+            .meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .active
+            .take();
+        if let Some(mut meeting) = meeting {
+            meeting.ended = Some(crate::meetings::now_millis());
+            if let Err(error) = store.save(&meeting) {
+                tracing::warn!(error = %error, "could not save the ended meeting");
+            }
+            // After `voice.stop`, so the server flushes the last turn first.
+            self.send_json(mapping::meeting_end_frame());
+        }
+        self.overlay.set_meeting(None);
+        windows::navigate(&self.app, Route::Home, None);
+        self.publish_state();
+    }
+
+    /// Open a saved meeting read-only (the live view, no listening).
+    pub fn open_meeting(self: &Arc<Self>, id: &str) -> Result<Meeting, String> {
+        if self.has_active_meeting() {
+            self.end_meeting();
+        }
+        let store = self
+            .meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .store
+            .clone();
+        let meeting = store.load(id).map_err(|error| error.to_string())?;
+        self.stop_voice();
+        self.overlay
+            .set_meeting(Some(meeting_header(&store, &meeting, true)));
+        windows::navigate(&self.app, Route::Meeting, None);
+        self.publish_state();
+        Ok(meeting)
+    }
+
+    /// Delete a meeting (ending it first when it is the active one).
+    pub fn delete_meeting(self: &Arc<Self>, id: &str) -> Result<MeetingsView, String> {
+        if self.active_meeting_id().as_deref() == Some(id) {
+            self.end_meeting();
+        }
+        self.store()?
+            .delete(id)
+            .map_err(|error| error.to_string())?;
+        self.meetings_view()
+    }
+
+    /// Rename a meeting.
+    pub fn rename_meeting(&self, id: &str, title: &str) -> Result<MeetingsView, String> {
+        let renamed = self
+            .store()?
+            .rename(id, title)
+            .map_err(|error| error.to_string())?;
+        if let Some(active) = self
+            .meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .active
+            .as_mut()
+            && active.id == id
+        {
+            *active = renamed;
+        }
+        self.meetings_view()
+    }
+
+    /// Move a meeting into a folder (`None` gives it a hidden auto folder).
+    pub fn move_meeting(&self, id: &str, folder: Option<String>) -> Result<MeetingsView, String> {
+        let moved = self
+            .store()?
+            .move_to_folder(id, folder)
+            .map_err(|error| error.to_string())?;
+        if let Some(active) = self
+            .meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .active
+            .as_mut()
+            && active.id == id
+        {
+            *active = moved;
+        }
+        self.refresh_shown_meeting(id);
+        self.meetings_view()
+    }
+
+    /// Create a folder; the cloud copy is created in the background.
+    pub fn create_folder(&self, name: &str) -> Result<MeetingsView, String> {
+        let store = self.store()?;
+        let folders = store
+            .create_folder(name)
+            .map_err(|error| error.to_string())?;
+        let name = name.trim();
+        if !name.is_empty()
+            && let Some(folder) = folders
+                .iter()
+                .find(|folder| !folder.auto && folder.name == name && folder.cloud_id.is_none())
+        {
+            self.cloud.enqueue_create(&folder.id, &folder.name);
+        }
+        self.meetings_view()
+    }
+
+    /// Rename a folder (meetings follow its id, so nothing moves).
+    pub fn rename_folder(&self, id: &str, to: &str) -> Result<MeetingsView, String> {
+        let store = self.store()?;
+        store
+            .rename_folder(id, to)
+            .map_err(|error| error.to_string())?;
+        if let Some(folder) = store.folder(id).map_err(|error| error.to_string())? {
+            self.cloud.enqueue_rename(&folder.id, &folder.name);
+        }
+        self.refresh_active();
+        self.refresh_shown_meeting_by_folder(id);
+        self.meetings_view()
+    }
+
+    /// Delete a folder; its meetings each get a new hidden auto folder.
+    pub fn delete_folder(&self, id: &str) -> Result<MeetingsView, String> {
+        let store = self.store()?;
+        let cloud_id = store
+            .folder(id)
+            .map_err(|error| error.to_string())?
+            .and_then(|folder| folder.cloud_id);
+        store.delete_folder(id).map_err(|error| error.to_string())?;
+        self.cloud.enqueue_delete(id, cloud_id.as_deref());
+        self.refresh_active();
+        self.refresh_shown_meeting_by_folder(id);
+        self.meetings_view()
+    }
+
+    /// Set the per-folder "remember this folder's meetings" switch.
+    pub fn set_folder_memory(&self, id: &str, memory: bool) -> Result<MeetingsView, String> {
+        let store = self.store()?;
+        let folder = store
+            .set_folder_memory(id, memory)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("no folder with id `{id}`"))?;
+        if folder.cloud_id.is_some() {
+            self.cloud.enqueue_memory(&folder.id, memory);
+        } else {
+            self.cloud.enqueue_create(&folder.id, &folder.name);
+        }
+        self.meetings_view()
+    }
+
+    /// "Save as folder": name the meeting's auto folder and make it visible.
+    pub fn save_meeting_as_folder(&self, id: &str, name: &str) -> Result<MeetingsView, String> {
+        let store = self.store()?;
+        let folder = store
+            .save_as_folder(id, name)
+            .map_err(|error| error.to_string())?;
+        let meeting = store.load(id).map_err(|error| error.to_string())?;
+        if meeting.cloud_started && meeting.cloud_id.is_some() {
+            // The meeting already streamed into a cloud auto folder: rename
+            // that folder so its history stays together.
+            self.cloud.enqueue_save_as_folder(
+                &folder.id,
+                folder.cloud_id.as_deref(),
+                meeting.cloud_id.as_deref(),
+                &folder.name,
+            );
+        } else if folder.cloud_id.is_some() {
+            self.cloud.enqueue_rename(&folder.id, &folder.name);
+        } else {
+            self.cloud.enqueue_create(&folder.id, &folder.name);
+        }
+        self.refresh_active();
+        self.refresh_shown_meeting(id);
+        self.meetings_view()
+    }
+
+    /// True when a folder meeting still needs the first-run cloud notice.
+    pub fn memory_notice_required(&self, folder_id: &str) -> bool {
+        let folder = self
+            .store()
+            .and_then(|store| store.folder(folder_id).map_err(|error| error.to_string()))
+            .ok()
+            .flatten();
+        plan_meeting_start(
+            folder.as_ref(),
+            self.memory_acknowledged(),
+            ModeDefaults::from_config(&self.config()),
+        )
+        .notice
+    }
+
+    /// Record the first-run cloud notice acknowledgement in `config.toml`.
+    pub fn acknowledge_memory_notice(&self) -> Result<(), String> {
+        {
+            let mut config = self.config.lock().expect("config mutex is not poisoned");
+            config.memory.acknowledged = true;
+        }
+        match ConfigFile::load(&self.config_path) {
+            Ok(mut file) => {
+                file.set_bool("memory.acknowledged", true)
+                    .map_err(|error| error.to_string())?;
+                file.save().map_err(|error| error.to_string())?;
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+        self.overlay.set_memory_notice(false);
+        self.publish_state();
+        Ok(())
+    }
+
+    fn memory_acknowledged(&self) -> bool {
+        self.config().memory.acknowledged
+    }
+
+    /// Try to create the cloud folder for a folder meeting before it starts.
+    ///
+    /// The attempt is bounded by [`FOLDER_CREATE_TIMEOUT`]; on failure the
+    /// meeting still starts (without a `folder_id`) and the queue reconciles
+    /// the folder later.
+    pub async fn prepare_folder_cloud(self: &Arc<Self>, folder_id: &str) -> Option<String> {
+        let store = self.store().ok()?;
+        let folder = store.folder(folder_id).ok().flatten()?;
+        if let Some(cloud_id) = folder.cloud_id {
+            return Some(cloud_id);
+        }
+        if folder.auto {
+            return None;
+        }
+        let cloud = Arc::clone(&self.cloud);
+        let name = folder.name.clone();
+        // Write the id back even if the caller's timeout fires first, so the
+        // later queued create sees it and renames instead of duplicating.
+        let background_store = store.clone();
+        let background_id = folder_id.to_owned();
+        let job = tauri::async_runtime::spawn_blocking(move || {
+            let result = cloud.create_now(&name);
+            if let Ok(cloud_folder) = &result {
+                let _ = background_store.set_folder_cloud_id(&background_id, &cloud_folder.id);
+            }
+            result
+        });
+        match tokio::time::timeout(FOLDER_CREATE_TIMEOUT, job).await {
+            Ok(Ok(Ok(cloud_folder))) => {
+                if let Err(error) = store.set_folder_cloud_id(folder_id, &cloud_folder.id) {
+                    tracing::warn!(error = %error, "could not store the cloud folder id");
+                }
+                // The direct create used the server default (memory on); a
+                // memory-off folder converges through the queue.
+                if !folder.memory {
+                    self.cloud.enqueue_memory(folder_id, false);
+                }
+                Some(cloud_folder.id)
+            }
+            Ok(Ok(Err(error))) => {
+                tracing::warn!(error, folder = %folder.name, "could not create the cloud folder; starting without it");
+                self.cloud.enqueue_create(&folder.id, &folder.name);
+                None
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(error = %error, "cloud folder create task failed");
+                self.cloud.enqueue_create(&folder.id, &folder.name);
+                None
+            }
+            Err(_) => {
+                tracing::warn!(
+                    seconds = FOLDER_CREATE_TIMEOUT.as_secs(),
+                    folder = %folder.name,
+                    "cloud folder create timed out; starting without it"
+                );
+                self.cloud.enqueue_create(&folder.id, &folder.name);
+                None
+            }
+        }
+    }
+
+    /// Keep the active meeting's metadata in step with a folder edit.
+    fn refresh_active(&self) {
+        let Some(id) = self.active_meeting_id() else {
+            return;
+        };
+        let Ok(meeting) = self
+            .store()
+            .and_then(|store| store.load(&id).map_err(|error| error.to_string()))
+        else {
+            return;
+        };
+        if let Some(active) = self
+            .meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .active
+            .as_mut()
+            && active.id == id
+        {
+            *active = meeting;
+        }
+    }
+
+    /// Refresh the overlay's meeting header when `id` is the meeting on screen.
+    fn refresh_shown_meeting(&self, id: &str) {
+        let Some(header) = self.overlay.snapshot().meeting else {
+            return;
+        };
+        if header.id != id {
+            return;
+        }
+        let Ok(store) = self.store() else {
+            return;
+        };
+        if let Ok(meeting) = store.load(id) {
+            self.overlay
+                .set_meeting(Some(meeting_header(&store, &meeting, header.read_only)));
+            self.publish_state();
+        }
+    }
+
+    /// Refresh the overlay header when the shown meeting is in `folder_id`
+    /// (after a folder rename or delete).
+    fn refresh_shown_meeting_by_folder(&self, folder_id: &str) {
+        let Some(header) = self.overlay.snapshot().meeting else {
+            return;
+        };
+        if header.folder_id != folder_id {
+            return;
+        }
+        self.refresh_shown_meeting(&header.id);
+    }
+
+    fn store(&self) -> Result<MeetingStore, String> {
+        Ok(self
+            .meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .store
+            .clone())
+    }
+
+    fn active_meeting_id(&self) -> Option<String> {
+        self.meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .active
+            .as_ref()
+            .map(|meeting| meeting.id.clone())
+    }
+
+    /// Record a server frame in the active meeting and save it incrementally.
+    pub fn observe_meeting_frame(&self, frame: &ServerFrame) {
+        if let ServerFrame::MeetingMode(echo) = frame {
+            self.apply_mode_echo(MeetingMode::parse(&echo.mode));
+            return;
+        }
+        let meeting = {
+            let mut state = self
+                .meetings
+                .lock()
+                .expect("meetings mutex is not poisoned");
+            match state.active.as_mut() {
+                Some(active) => {
+                    let now = crate::meetings::now_millis();
+                    if apply_meeting_frame(active, frame, now) {
+                        Some(active.clone())
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            }
+        };
+        if let Some(meeting) = meeting
+            && let Ok(store) = self.store()
+            && let Err(error) = store.save(&meeting)
+        {
+            tracing::warn!(error = %error, "could not save the meeting");
+        }
+    }
+
+    /// Apply the server's authoritative `meeting.mode` echo.
+    ///
+    /// The requested value is never stored: only the echo changes the local
+    /// meeting and the header, so a rejected or altered switch cannot make the
+    /// UI claim a mode the server did not accept.
+    fn apply_mode_echo(&self, mode: MeetingMode) {
+        let changed_meeting = {
+            let mut state = self
+                .meetings
+                .lock()
+                .expect("meetings mutex is not poisoned");
+            match state.active.as_mut() {
+                Some(active) => {
+                    let now = crate::meetings::now_millis();
+                    if active.record_mode(mode, now) {
+                        Some(active.clone())
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            }
+        };
+        if let Some(meeting) = changed_meeting
+            && let Ok(store) = self.store()
+            && let Err(error) = store.save(&meeting)
+        {
+            tracing::warn!(error = %error, "could not save the meeting mode");
+        }
+        // The header can exist without an active document in `--replay`.
+        if self.overlay.set_meeting_mode(mode).is_some() {
+            self.publish_state();
+        }
+    }
+
+    /// The active meeting's current mode, if a live meeting exists.
+    pub fn active_mode(&self) -> Option<MeetingMode> {
+        self.meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .active
+            .as_ref()
+            .map(|meeting| meeting.mode)
+    }
+
+    /// Ask the server to switch the live meeting's mode.
+    ///
+    /// The local state changes only when the server echoes the new mode; this
+    /// returns the requested mode so the page can show a pending state.
+    pub fn request_mode(&self, mode: MeetingMode) -> Result<MeetingMode, String> {
+        let current = self
+            .active_mode()
+            .ok_or_else(|| "Start a meeting before switching modes.".to_owned())?;
+        if current == mode {
+            return Ok(mode);
+        }
+        if !self.is_connected() {
+            return Err("Switch modes once the connection is back.".to_owned());
+        }
+        let id = self.next_request_id("mode");
+        self.send_json(mapping::meeting_mode_frame(mode, &id));
+        tracing::info!(mode = mode.as_str(), "requested meeting mode switch");
+        Ok(mode)
+    }
+
+    /// Toggle the active meeting between Notes and Assist.
+    pub fn toggle_mode(&self) -> Result<MeetingMode, String> {
+        let current = self
+            .active_mode()
+            .ok_or_else(|| "Start a meeting before switching modes.".to_owned())?;
+        self.request_mode(current.toggled())
+    }
+
+    /// True while the live meeting should not ask the server for answers.
+    pub fn is_notes_mode(&self) -> bool {
+        self.active_mode() == Some(MeetingMode::Notes)
+    }
+
+    /// Tell the page a Notes-mode action needs Assist (a non-error toast).
+    fn notify_notes_mode(&self) {
         self.emitter.emit(
             WindowTarget::Overlay,
-            "overlay-notice",
-            serde_json::json!({ "message": message }),
+            "mode-notes",
+            serde_json::json!({
+                "message": "Notes mode only transcribes. Switch to Assist to ask.",
+            }),
         );
     }
 
-    /// Show the overlay and a message.
-    fn notice_and_show(&self, message: &str) {
-        windows::show_overlay(&self.app);
-        self.notice(message);
+    /// True while any audio helper of this app is capturing (so meeting
+    /// detection does not count the app's own microphone use).
+    pub fn is_capturing(&self) -> bool {
+        self.voice_listening.load(Ordering::Acquire)
+            || self
+                .dictation
+                .lock()
+                .expect("dictation mutex is not poisoned")
+                .is_some()
     }
 
-    /// Show the overlay's "Sign in to start" banner with a button that opens
-    /// the settings window on the Account section (C8 §6). The settings window
-    /// is focused the first time so the user has a working Sign in button even
-    /// when the overlay is click-through.
-    pub fn prompt_signed_out(&self) {
-        if !self.prompted_login.swap(true, Ordering::AcqRel) {
-            windows::show_settings(&self.app);
-            self.emitter.emit(
-                WindowTarget::Settings,
-                "reveal-section",
-                serde_json::json!({ "section": "account" }),
-            );
+    /// Whether meeting detection is enabled in Settings.
+    pub fn detect_calls_enabled(&self) -> bool {
+        self.config().ui.detect_calls
+    }
+
+    /// Whether folder suggestions for detected calls are enabled in Settings.
+    pub fn suggest_folders_enabled(&self) -> bool {
+        self.config().ui.suggest_folders
+    }
+
+    /// Advance the detected-call state machine and show or clear the prompt.
+    ///
+    /// The prompt is only ever an offer: this method never starts a meeting.
+    /// `now` is Unix milliseconds (the detection loop passes the wall clock so
+    /// the auto-dismiss can be tested without sleeping).
+    pub fn observe_call(&self, detected: Option<DetectedCall>, now: u64) {
+        let ended = detected.is_none();
+        let action = {
+            let mut watch = self
+                .call_watch
+                .lock()
+                .expect("call watcher mutex is not poisoned");
+            watch.observe(!ended, now, CALL_PROMPT_TTL_MS)
+        };
+        match action {
+            WatchAction::None => {}
+            WatchAction::Prompt => {
+                if let Some(detected) = detected {
+                    self.show_call_prompt(detected);
+                }
+            }
+            WatchAction::Dismiss => {
+                self.overlay.set_call(None);
+                self.publish_state();
+            }
+        }
+        if ended {
+            *self
+                .detected_call
+                .lock()
+                .expect("detected call mutex is not poisoned") = None;
+        }
+    }
+
+    /// Offer to start a meeting for a detected call. Never starts anything.
+    fn show_call_prompt(&self, detected: DetectedCall) {
+        if self.has_active_meeting() {
+            return;
+        }
+        let suggested_folder = self.suggested_folder(&detected);
+        let prompt = CallPrompt::new(detected.app, call_title(detected.app), suggested_folder);
+        *self
+            .detected_call
+            .lock()
+            .expect("detected call mutex is not poisoned") = Some(detected);
+        self.overlay.set_call(Some(prompt));
+        // The overlay may be hidden. There is no notification plugin in the
+        // app, so bring up the small card window without taking focus.
+        if !windows::is_overlay_visible(&self.app) {
+            windows::show_overlay(&self.app);
+        }
+        self.publish_state();
+    }
+
+    /// The learned folder for `detected`, when it still exists and is a named
+    /// (visible) folder.
+    fn suggested_folder(&self, detected: &DetectedCall) -> Option<SuggestedFolder> {
+        if !self.suggest_folders_enabled() {
+            return None;
+        }
+        let folder_id = self.suggestions.suggest(detected.app, &detected.title)?;
+        let store = self.store().ok()?;
+        let folder = store.folder(&folder_id).ok().flatten()?;
+        if folder.auto {
+            return None;
+        }
+        Some(SuggestedFolder {
+            id: folder.id,
+            name: folder.name,
+        })
+    }
+
+    /// Remember the folder a detected app used, for the next call's prompt.
+    fn remember_call_folder(&self, source_app: Option<&str>, folder: Option<&Folder>, now: u64) {
+        let Some(app) = source_app.map(str::trim).filter(|app| !app.is_empty()) else {
+            return;
+        };
+        let Some(folder) = folder.filter(|folder| !folder.auto) else {
+            return;
+        };
+        if !self.suggest_folders_enabled() {
+            return;
+        }
+        let title = self
+            .detected_call
+            .lock()
+            .expect("detected call mutex is not poisoned")
+            .as_ref()
+            .filter(|detected| detected.app.eq_ignore_ascii_case(app))
+            .map(|detected| detected.title.clone())
+            .unwrap_or_default();
+        if let Err(error) = self.suggestions.record(app, &title, &folder.id, now) {
+            tracing::warn!(error = %error, "could not save the call folder suggestion");
+        }
+    }
+
+    /// Dismiss the detected-call prompt for this call (the Dismiss button).
+    pub fn dismiss_call(&self) {
+        self.call_watch
+            .lock()
+            .expect("call watcher mutex is not poisoned")
+            .dismiss();
+        self.overlay.set_call(None);
+        self.publish_state();
+    }
+
+    /// Ask the supervisor to reconnect now (the overlay's Retry button, or a
+    /// device login that just succeeded).
+    pub fn request_reconnect(&self) {
+        self.retry.notify_one();
+    }
+
+    /// Show a card for a failed capture (permission denied, missing helper)
+    /// and bring the overlay forward so the user can act on it.
+    fn report_capture_card(&self, card: Card) {
+        tracing::warn!(kind = ?card.kind, message = %card.message, "capture problem");
+        if matches!(card.kind, CardKind::Microphone | CardKind::ScreenRecording) {
+            self.overlay.set_permissions(true);
+        } else {
+            self.overlay.set_capture_card(card);
         }
         windows::show_overlay(&self.app);
-        self.emitter.emit(
-            WindowTarget::Overlay,
-            "overlay-notice",
-            mapping::signed_out_notice(),
-        );
+        self.publish_state();
+    }
+
+    /// Show the overlay's signed-out card (C8 §6).
+    ///
+    /// The card runs the device flow in the overlay itself, so the settings
+    /// window is never opened on the user's behalf; a login done with
+    /// `fclues login` in a terminal is picked up by the supervisor.
+    pub fn prompt_signed_out(&self) {
+        self.overlay.set_account(false, "");
+        self.overlay.set_connection(Connection::Connecting);
+        windows::show_overlay(&self.app);
+        self.publish_state();
         self.emitter
             .emit(WindowTarget::Settings, "signed-out", serde_json::json!({}));
     }
@@ -401,6 +1296,7 @@ impl Session {
         if let Err(error) = self.auth.clear_tokens() {
             tracing::warn!(error = %error, "could not delete the stored refresh token");
         }
+        self.invalidate_mode_rates();
         self.clear_account_config();
         self.close_connection();
         self.prompt_signed_out();
@@ -520,8 +1416,21 @@ impl Session {
         }
     }
 
-    /// Start listening: `voice.start` plus system audio (and mic if configured).
+    /// Start listening. Listening only happens inside a meeting, so this opens
+    /// a new meeting first when there is none (`fclues listen`, the shortcut,
+    /// the tray and the microphone button all come through here).
     pub fn start_voice(self: &Arc<Self>) {
+        if !self.has_active_meeting() {
+            if let Err(error) = self.start_meeting(None, None, None) {
+                tracing::warn!(error = %error, "could not start a meeting for listening");
+            }
+            return;
+        }
+        self.start_voice_inner();
+    }
+
+    /// Start listening: `voice.start` plus system audio (and mic if configured).
+    fn start_voice_inner(self: &Arc<Self>) {
         if self.voice_listening.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -531,16 +1440,23 @@ impl Session {
             capture_mic: config.voice.capture_mic,
             helper_path: self.helper_path(),
         };
+        // Shortcuts, buttons and the tray call this on the main thread, which has
+        // no Tokio runtime; spawning the audio helper there panics and aborts.
+        let runtime = tauri::async_runtime::handle();
+        let _runtime = runtime.inner().enter();
         match AudioCapture::start(options) {
             Ok(capture) => {
                 self.forward_audio(&capture);
                 *self.capture.lock().expect("capture mutex is not poisoned") = Some(capture);
+                // A card from an earlier failure is stale now.
+                self.overlay.set_listening(true);
+                self.publish_state();
             }
             Err(error) => {
                 tracing::warn!(error = %error, "could not start system audio capture");
                 self.voice_listening.store(false, Ordering::Release);
                 self.send_json(mapping::voice_stop_frame());
-                self.notice_and_show(&error.to_string());
+                self.report_capture_card(overlay::capture_card(&error));
             }
         }
         windows::set_tray_listening(&self.app, self.voice_listening.load(Ordering::Acquire));
@@ -558,6 +1474,8 @@ impl Session {
         {
             capture.stop();
         }
+        self.overlay.set_listening(false);
+        self.publish_state();
         windows::set_tray_listening(&self.app, false);
     }
 
@@ -577,6 +1495,10 @@ impl Session {
 
     fn start_dictation(self: &Arc<Self>) {
         self.send_json(mapping::dictation_start_frame());
+        // Shortcuts, buttons and the tray call this on the main thread, which has
+        // no Tokio runtime; spawning the audio helper there panics and aborts.
+        let runtime = tauri::async_runtime::handle();
+        let _runtime = runtime.inner().enter();
         match AudioCapture::start_dictation(self.helper_path()) {
             Ok(capture) => {
                 self.forward_audio(&capture);
@@ -588,7 +1510,7 @@ impl Session {
             Err(error) => {
                 tracing::warn!(error = %error, "could not start dictation capture");
                 self.send_json(mapping::dictation_stop_frame());
-                self.notice_and_show(&error.to_string());
+                self.report_capture_card(overlay::capture_card(&error));
             }
         }
     }
@@ -618,8 +1540,37 @@ impl Session {
         });
     }
 
+    /// Open the permission checklist (the Permissions section in Settings).
+    pub fn show_permissions(&self) {
+        windows::show_settings_section(&self.app, "permissions");
+    }
+
+    /// Once per run, open the checklist if something needed is not allowed yet.
+    fn check_permissions_once(self: &Arc<Self>) {
+        static CHECKED: std::sync::Once = std::sync::Once::new();
+        CHECKED.call_once(|| {
+            let session = Arc::clone(self);
+            std::thread::spawn(move || {
+                let mic_missing = session.config().voice.capture_mic
+                    && permissions::microphone_status(&session.helper_path())
+                        != Permission::Granted;
+                if mic_missing || permissions::screen_status() != Permission::Granted {
+                    session.show_permission_card();
+                }
+            });
+        });
+    }
+
+    /// Show the permission checklist as an overlay card (the automatic
+    /// first-run prompt and capture failures).
+    pub fn show_permission_card(&self) {
+        self.overlay.set_permissions(true);
+        windows::show_overlay(&self.app);
+        self.publish_state();
+    }
+
     /// The resolved `finalclues-audio-tap` helper path.
-    fn helper_path(&self) -> PathBuf {
+    pub(crate) fn helper_path(&self) -> PathBuf {
         let exe = std::env::current_exe().ok();
         let exe_dir = exe.as_deref().and_then(Path::parent);
         let env = std::env::var_os("FOXAI_AUDIO_TAP").map(PathBuf::from);
@@ -675,14 +1626,43 @@ impl Session {
         tracing::info!(language = next, "programming language changed");
     }
 
+    /// Send a typed question through the same answer path as a spoken turn.
+    ///
+    /// In Notes mode nothing is sent; the caller shows the "Switch to Assist to
+    /// ask" toast instead of an error.
+    pub fn ask_question(&self, text: &str) -> Result<(), String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("Type a question first.".to_owned());
+        }
+        if self.is_notes_mode() {
+            self.notify_notes_mode();
+            return Err("mode_notes".to_owned());
+        }
+        if !self.is_connected() {
+            return Err("Ask again once the connection is back.".to_owned());
+        }
+        let id = self.next_request_id("ask");
+        self.send_json(mapping::chat_ask_frame(&id, text));
+        Ok(())
+    }
+
     /// Take a screenshot and send it as a new or continued thread.
     pub fn screenshot(self: &Arc<Self>, continue_thread: bool) {
+        if self.is_notes_mode() {
+            self.notify_notes_mode();
+            return;
+        }
         let mode = if continue_thread { "continue" } else { "new" };
         self.spawn_capture(mode, None, None);
     }
 
     /// Capture an error screenshot and send `error.capture`.
     pub fn capture_error(self: &Arc<Self>) {
+        if self.is_notes_mode() {
+            self.notify_notes_mode();
+            return;
+        }
         if !self.capture_gate.try_begin() {
             tracing::info!("error capture ignored: a capture is already in flight");
             return;
@@ -690,8 +1670,15 @@ impl Session {
         let session = Arc::clone(self);
         std::thread::spawn(move || {
             match capture_screenshot(foxai_capture::ScreenshotOptions::default()) {
-                Ok(shot) => session.send_json(mapping::error_capture_frame(&shot.png)),
-                Err(error) => session.notice(&error.to_string()),
+                Ok(shot) => {
+                    session.send_json(mapping::error_capture_frame(&shot.png));
+                    session.emitter.emit(
+                        WindowTarget::Overlay,
+                        "toast",
+                        serde_json::json!({ "message": "Screenshot taken to check the error" }),
+                    );
+                }
+                Err(error) => session.report_capture_card(overlay::capture_error_card(&error)),
             }
             session.capture_gate.finish();
         });
@@ -699,6 +1686,12 @@ impl Session {
 
     /// Handle a server `screen.capture` request (automatic screenshot).
     pub fn handle_screen_capture(self: &Arc<Self>, frame: &ScreenCapture) {
+        // A Notes-mode session never gets this frame from a conforming server,
+        // but an older server may still ask: do not capture or spend credits.
+        if self.is_notes_mode() {
+            tracing::info!("automatic screenshot ignored: Notes mode");
+            return;
+        }
         // `frame.answer_only` is deliberately ignored: the backend ignores it by
         // design (contracts/C3-realtime.md and the legacy backend-bridge treat a
         // screenshot as an ordinary new turn).
@@ -741,8 +1734,13 @@ impl Session {
                         turn_id.as_deref(),
                     );
                     session.send_json(frame);
+                    session.emitter.emit(
+                        WindowTarget::Overlay,
+                        "toast",
+                        serde_json::json!({ "message": "Screenshot taken" }),
+                    );
                 }
-                Err(error) => session.notice(&error.to_string()),
+                Err(error) => session.report_capture_card(overlay::capture_error_card(&error)),
             }
             session.capture_gate.finish();
         });
@@ -755,12 +1753,16 @@ impl Session {
             "connection-status",
             serde_json::json!({ "state": if connected { "connected" } else { "disconnected" } }),
         );
+        self.overlay.set_connection(if connected {
+            Connection::Connected
+        } else {
+            Connection::Reconnecting
+        });
+        self.publish_state();
     }
 
     /// Open one realtime connection and pump its events until it ends.
     async fn connect_and_run(self: &Arc<Self>) -> Outcome {
-        self.prompted_login.store(false, Ordering::Release);
-
         let config = self.config();
         let realtime_config = RealtimeConfig::new(config.account.realtime_url.clone());
         let handle = RealtimeClient::connect(realtime_config, Arc::clone(&self.auth));
@@ -771,8 +1773,12 @@ impl Session {
             .lock()
             .expect("realtime mutex is not poisoned") = Some(handle.clone());
 
-        let sink = AppSink::new(Arc::clone(&self.emitter));
+        let sink = AppSink::new(Arc::clone(&self.emitter), Some(Arc::clone(&self.overlay)));
         let mut events = handle.events();
+        // A connection attempt that never completes a handshake could not
+        // reach the server (offline), which is a different card from a
+        // connection that dropped (reconnecting).
+        let mut handshake_completed = false;
         let outcome = loop {
             let event = match events.recv().await {
                 Ok(event) => event,
@@ -784,27 +1790,60 @@ impl Session {
             };
             match event {
                 RealtimeEvent::Connected { resumed, .. } => {
+                    handshake_completed = true;
                     self.set_connected(true);
+                    self.check_permissions_once();
                     let config = self.config();
                     let voice_start = self.voice_listening.load(Ordering::Acquire);
+                    let (active, folder) = {
+                        let state = self
+                            .meetings
+                            .lock()
+                            .expect("meetings mutex is not poisoned");
+                        let folder = state
+                            .active
+                            .as_ref()
+                            .and_then(|meeting| state.store.folder(&meeting.folder).ok().flatten());
+                        (state.active.clone(), folder)
+                    };
+                    let plan = plan_meeting_start(
+                        folder.as_ref(),
+                        self.memory_acknowledged(),
+                        ModeDefaults::from_config(&config),
+                    );
+                    let meeting = active.as_ref().map(|meeting| MeetingStart {
+                        meeting_id: meeting.cloud_id.as_deref(),
+                        folder_id: plan.folder_cloud.as_deref(),
+                        title: &meeting.title,
+                        source_app: "",
+                        // The document's server-confirmed mode survives a
+                        // reconnect; the configured defaults only start a new
+                        // meeting.
+                        mode: meeting.mode.as_str(),
+                        memory: plan.memory,
+                    });
                     let backend = self.current_backend();
                     // A fresh server session has no state and gets the sticky
-                    // setup re-sent; a resumed one keeps it. Either way, the
+                    // setup re-sent (including the meeting identity, before
+                    // `voice.start`); a resumed one keeps it. Either way, the
                     // clears dropped during the gap are replayed (C3 "Resume
                     // after a dropped connection").
-                    if self
-                        .outbound
-                        .on_connected(backend.as_deref(), resumed, &config, voice_start)
-                    {
+                    if self.outbound.on_connected(
+                        backend.as_deref(),
+                        resumed,
+                        &config,
+                        voice_start,
+                        meeting.as_ref(),
+                    ) {
                         self.request_workspace_full();
                     }
                 }
                 RealtimeEvent::Frame(value) => {
-                    if let ServerFrame::ScreenCapture(frame) =
-                        ServerFrame::from_value(value.clone())
-                    {
-                        self.handle_screen_capture(&frame);
+                    let frame = ServerFrame::from_value(value.clone());
+                    if let ServerFrame::ScreenCapture(frame) = &frame {
+                        self.handle_screen_capture(frame);
                     }
+                    self.observe_meeting_frame(&frame);
                     sink.send(value);
                 }
                 RealtimeEvent::Disconnected { .. } => self.set_connected(false),
@@ -813,6 +1852,10 @@ impl Session {
         };
 
         self.set_connected(false);
+        if !handshake_completed {
+            self.overlay.set_connection(Connection::Offline);
+            self.publish_state();
+        }
         self.stop_voice();
         self.stop_dictation();
         *self.backend.lock().expect("backend mutex is not poisoned") = None;
@@ -824,38 +1867,35 @@ impl Session {
     }
 
     fn on_fatal(&self, reason: foxai_realtime::FatalReason) -> Outcome {
-        let config = self.config();
-        match mapping::fatal_action(&reason, &config.account.site_url) {
-            FatalAction::OpenSettings { section, message } => {
-                let section = match section {
-                    SettingsSection::Notice => "notice",
-                    SettingsSection::Account => "account",
-                };
+        match overlay::fatal_outcome(&reason) {
+            FatalOutcome::Notice { message } => {
+                // C5: the notice is accepted in the overlay (or in Settings);
+                // the settings window is not opened on the user's behalf.
+                self.overlay.set_notice_pending(true);
+                windows::show_overlay(&self.app);
+                self.publish_state();
                 self.emitter.emit(
                     WindowTarget::Settings,
                     "fatal",
-                    serde_json::json!({ "kind": section, "section": section, "message": message }),
+                    serde_json::json!({
+                        "kind": "notice", "section": "notice", "message": message,
+                    }),
                 );
-                windows::show_settings(&self.app);
                 Outcome::Reconnect
             }
-            FatalAction::SignedOut => {
+            FatalOutcome::SignedOut => {
                 // C8 §4/§6: the device was revoked elsewhere. There is nothing
                 // to refresh; clear it locally and stay signed out.
                 self.on_signed_out();
                 Outcome::Reconnect
             }
-            FatalAction::Overlay {
-                message,
-                link,
-                stop,
-            } => {
+            FatalOutcome::Card { card, stop } => {
+                if card.kind == CardKind::OutOfCredits {
+                    self.overlay.set_balance_warning(true, "");
+                }
+                self.overlay.set_fatal_card(card);
                 windows::show_overlay(&self.app);
-                self.emitter.emit(
-                    WindowTarget::Overlay,
-                    "overlay-notice",
-                    serde_json::json!({ "message": message, "link": link }),
-                );
+                self.publish_state();
                 if stop {
                     Outcome::Stop
                 } else {
@@ -866,11 +1906,134 @@ impl Session {
     }
 }
 
-/// Login supervision: connect when logged in, show the signed-out prompt
-/// otherwise, retrying every 10 seconds until the app exits. A permanent stop
-/// (`4409`, `4426`, protocol errors) ends the loop.
+/// The title a meeting started from a detected call gets: "Zoom call".
+fn call_title(app: &str) -> String {
+    let app = app.trim();
+    if app.is_empty() {
+        "Call".to_owned()
+    } else {
+        format!("{app} call")
+    }
+}
+
+/// The header the page shows for a meeting.
+fn meeting_header(store: &MeetingStore, meeting: &Meeting, read_only: bool) -> MeetingHeader {
+    let folder = store.folder(&meeting.folder).ok().flatten();
+    MeetingHeader {
+        id: meeting.id.clone(),
+        title: meeting.title.clone(),
+        folder_id: meeting.folder.clone(),
+        folder_name: folder
+            .as_ref()
+            .map(|folder| folder.name.clone())
+            .unwrap_or_default(),
+        folder_auto: folder.as_ref().is_some_and(|folder| folder.auto),
+        read_only,
+        mode: meeting.mode,
+    }
+}
+
+/// Fold one frame into the active meeting. Returns true when it changed.
+fn apply_meeting_frame(meeting: &mut Meeting, frame: &ServerFrame, now: u64) -> bool {
+    match frame {
+        ServerFrame::TranscriptSegment(segment) => {
+            upsert_turn(meeting, &segment.turn_id, &segment.text, now)
+        }
+        ServerFrame::ChatAnswerDone(answer) => {
+            push_answer(meeting, &answer.turn_id, &answer.text, "say", now)
+        }
+        ServerFrame::WindowStart(start) => {
+            if start.turn_id.is_empty() || start.view.is_empty() {
+                return false;
+            }
+            let changed = meeting.views.get(&start.turn_id) != Some(&start.view);
+            meeting
+                .views
+                .insert(start.turn_id.clone(), start.view.clone());
+            changed
+        }
+        ServerFrame::WindowDone(done) if done.window == "primary" => {
+            let view = meeting
+                .views
+                .get(&done.turn_id)
+                .cloned()
+                .unwrap_or_else(|| "notes".to_owned());
+            push_answer(meeting, &done.turn_id, &done.markdown, &view, now)
+        }
+        ServerFrame::Topic(topic) => {
+            let title = topic.title.trim();
+            if title.is_empty() || meeting.topics.last().map(String::as_str) == Some(title) {
+                return false;
+            }
+            meeting.topics.push(title.to_owned());
+            true
+        }
+        ServerFrame::MeetingMode(echo) => meeting.record_mode(MeetingMode::parse(&echo.mode), now),
+        _ => false,
+    }
+}
+
+/// Add or update a transcript turn (partials and the final segment share an id).
+fn upsert_turn(meeting: &mut Meeting, turn_id: &str, text: &str, now: u64) -> bool {
+    let text = text.trim();
+    if text.is_empty() {
+        return false;
+    }
+    if !turn_id.is_empty()
+        && let Some(existing) = meeting
+            .transcript
+            .iter_mut()
+            .find(|turn| turn.turn_id == turn_id)
+    {
+        if existing.text == text {
+            return false;
+        }
+        existing.text = text.to_owned();
+        existing.at = now;
+        return true;
+    }
+    meeting.transcript.push(crate::meetings::TranscriptTurn {
+        turn_id: turn_id.to_owned(),
+        text: text.to_owned(),
+        at: now,
+    });
+    true
+}
+
+/// Add or replace the answer for one turn/view.
+fn push_answer(meeting: &mut Meeting, turn_id: &str, text: &str, view: &str, now: u64) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
+    if let Some(existing) = meeting
+        .answers
+        .iter_mut()
+        .find(|answer| answer.turn_id == turn_id && answer.view == view)
+    {
+        if existing.text == text {
+            return false;
+        }
+        existing.text = text.to_owned();
+        existing.at = now;
+        return true;
+    }
+    meeting.answers.push(crate::meetings::Answer {
+        turn_id: turn_id.to_owned(),
+        text: text.to_owned(),
+        view: view.to_owned(),
+        at: now,
+    });
+    true
+}
+
+/// Login supervision: connect when logged in, show the signed-out card
+/// otherwise, retrying every 10 seconds until the app exits. The account is
+/// re-read on every pass, so a login done with `fclues login` in a terminal is
+/// picked up automatically; a permanent stop (`4409`, `4426`, protocol errors)
+/// ends the loop.
 pub async fn supervise(session: Arc<Session>) {
     loop {
+        session.refresh_account();
         if session.auth.is_logged_in() {
             if session.connect_and_run().await == Outcome::Stop {
                 tracing::info!("realtime stopped permanently; not reconnecting");
@@ -879,8 +2042,47 @@ pub async fn supervise(session: Arc<Session>) {
         } else {
             session.prompt_signed_out();
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+            _ = session.retry.notified() => {}
+        }
     }
+}
+
+/// While the out-of-credits card is up, watch the balance so a top-up clears it
+/// without a restart.
+pub async fn watch_credits(session: Arc<Session>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let card = session.overlay.snapshot().card;
+        if card.map(|card| card.kind) != Some(CardKind::OutOfCredits) {
+            continue;
+        }
+        match session.auth.me().await {
+            // `-1` means unlimited.
+            Ok(me) if me.mins_left != 0 => {
+                tracing::info!(mins_left = me.mins_left, "credits are back");
+                session.invalidate_mode_rates();
+                session.overlay.set_balance_warning(false, "");
+                session.overlay.clear_fatal_card();
+                session.publish_state();
+                session.request_reconnect();
+            }
+            Ok(_) => {}
+            Err(error) => tracing::debug!(error = %error, "could not check the balance"),
+        }
+    }
+}
+
+/// Retry queued cloud folder changes every few seconds (C9). Failures back off
+/// on their own; this loop only asks the queue what is due.
+pub fn spawn_cloud_loop(session: Arc<Session>) {
+    std::thread::spawn(move || {
+        loop {
+            session.cloud.flush(crate::meetings::now_millis());
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
 }
 
 /// Start the 1 Hz workspace scanner thread.
@@ -913,11 +2115,17 @@ pub(crate) fn resend_setup(
     resumed: bool,
     config: &Config,
     voice_start: bool,
+    meeting: Option<&MeetingStart<'_>>,
 ) -> Option<ResendSetup> {
     if resumed {
         return None;
     }
     let mut frames = vec![mapping::config_update_frame(config)];
+    // A fresh server session lost the meeting identity too; re-identify it
+    // before `voice.start` so the reconnect keeps the same cloud meeting.
+    if let Some(meeting) = meeting {
+        frames.push(mapping::meeting_start_frame(meeting));
+    }
     if voice_start {
         frames.push(mapping::voice_start_frame());
     }
@@ -959,26 +2167,58 @@ mod tests {
     }
 
     #[test]
+    fn a_detected_call_names_the_meeting_after_the_app() {
+        assert_eq!(call_title("Zoom"), "Zoom call");
+        assert_eq!(call_title("  Microsoft Teams "), "Microsoft Teams call");
+        assert_eq!(call_title(""), "Call");
+    }
+
+    #[test]
     fn non_resumed_session_resends_the_sticky_setup() {
         let config = Config::default();
 
-        let listening = resend_setup(false, &config, true).expect("setup is re-sent");
+        let listening = resend_setup(false, &config, true, None).expect("setup is re-sent");
         assert_eq!(listening.frames[0]["type"], "config.update");
-        assert_eq!(listening.frames[0]["capture_mic"], config.voice.capture_mic);
+        assert_eq!(
+            listening.frames[0]["config"]["capture_mic"],
+            config.voice.capture_mic
+        );
         assert_eq!(listening.frames[1]["type"], "voice.start");
         assert!(listening.workspace_full);
 
         // Not listening: config only, but the workspace is still re-sent.
-        let quiet = resend_setup(false, &config, false).expect("setup is re-sent");
+        let quiet = resend_setup(false, &config, false, None).expect("setup is re-sent");
         assert_eq!(quiet.frames.len(), 1);
         assert_eq!(quiet.frames[0]["type"], "config.update");
         assert!(quiet.workspace_full);
+
+        // An active meeting is re-identified before the re-sent voice.start,
+        // so a fresh server session keeps the same cloud meeting id.
+        let start = MeetingStart {
+            meeting_id: Some("3f2504e0-4f89-41d3-9a0c-0305e82c3301"),
+            folder_id: None,
+            title: "Quick",
+            source_app: "",
+            mode: MeetingMode::Assist.as_str(),
+            memory: true,
+        };
+        let again = resend_setup(false, &config, true, Some(&start)).expect("setup");
+        let types: Vec<&str> = again
+            .frames
+            .iter()
+            .map(|frame| frame["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(types, vec!["config.update", "meeting.start", "voice.start"]);
+        assert_eq!(
+            again.frames[1]["meeting_id"],
+            "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+        );
     }
 
     #[test]
     fn resumed_session_resends_nothing() {
         let config = Config::default();
-        assert!(resend_setup(true, &config, true).is_none());
+        assert!(resend_setup(true, &config, true, None).is_none());
     }
 
     #[test]
@@ -1059,7 +2299,7 @@ mod tests {
 
         // A resumed session re-sends no setup, but the clears must still go.
         let workspace_full =
-            outbound.on_connected(Some(&*backend), true, &Config::default(), false);
+            outbound.on_connected(Some(&*backend), true, &Config::default(), false, None);
         assert!(!workspace_full);
 
         let frames = recorder.frames();
@@ -1087,7 +2327,7 @@ mod tests {
         // Forwarded to the handle (which clears its sticky state) and queued.
         assert_eq!(recorder.frames().len(), 1);
 
-        outbound.on_connected(Some(&*backend), true, &Config::default(), false);
+        outbound.on_connected(Some(&*backend), true, &Config::default(), false, None);
         let frames = recorder.frames();
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[1]["type"], "workspace.clear");
@@ -1101,7 +2341,7 @@ mod tests {
 
         outbound.send(None, false, mapping::workspace_clear_frame("ws-1"));
         let workspace_full =
-            outbound.on_connected(Some(&*backend), false, &Config::default(), false);
+            outbound.on_connected(Some(&*backend), false, &Config::default(), false, None);
         assert!(workspace_full);
 
         let frames = recorder.frames();
@@ -1142,10 +2382,206 @@ mod tests {
             .expect("frame"),
         );
 
-        outbound.on_connected(Some(&*backend), true, &Config::default(), false);
+        outbound.on_connected(Some(&*backend), true, &Config::default(), false, None);
         assert!(
             recorder.frames().is_empty(),
             "superseded clears are not replayed"
         );
+    }
+
+    fn empty_meeting() -> Meeting {
+        Meeting {
+            id: "m1".to_owned(),
+            title: "Test".to_owned(),
+            folder: "f-test".to_owned(),
+            created: 0,
+            ended: None,
+            transcript: Vec::new(),
+            answers: Vec::new(),
+            topics: Vec::new(),
+            mode: crate::mapping::MeetingMode::Assist,
+            mode_changes: Vec::new(),
+            views: std::collections::BTreeMap::new(),
+            cloud_id: Some("3f2504e0-4f89-41d3-9a0c-0305e82c3301".to_owned()),
+            cloud_started: false,
+        }
+    }
+
+    fn folder(auto: bool, memory: bool, cloud_id: Option<&str>) -> Folder {
+        Folder {
+            id: "f-test".to_owned(),
+            name: "Work".to_owned(),
+            auto,
+            cloud_id: cloud_id.map(str::to_owned),
+            memory,
+            created: 0,
+        }
+    }
+
+    #[test]
+    fn meeting_start_plan_uses_the_configured_defaults() {
+        // Quick meetings default to assist and memory on, no notice.
+        let quick = plan_meeting_start(None, false, ModeDefaults::default());
+        assert_eq!(quick.mode, MeetingMode::Assist);
+        assert!(quick.memory);
+        assert!(quick.folder_cloud.is_none());
+        assert!(!quick.notice);
+
+        // A synced named folder defaults to notes and points at its cloud id.
+        let named = folder(false, true, Some("3f2504e0-4f89-41d3-9a0c-0305e82c3302"));
+        let plan = plan_meeting_start(Some(&named), true, ModeDefaults::default());
+        assert_eq!(plan.mode, MeetingMode::Notes);
+        assert!(plan.memory);
+        assert_eq!(
+            plan.folder_cloud.as_deref(),
+            Some("3f2504e0-4f89-41d3-9a0c-0305e82c3302")
+        );
+        assert!(!plan.notice);
+
+        // Settings can reverse both defaults.
+        let reversed = ModeDefaults {
+            quick: MeetingMode::Notes,
+            folder: MeetingMode::Assist,
+        };
+        assert_eq!(
+            plan_meeting_start(None, false, reversed).mode,
+            MeetingMode::Notes
+        );
+        assert_eq!(
+            plan_meeting_start(Some(&named), true, reversed).mode,
+            MeetingMode::Assist
+        );
+    }
+
+    #[test]
+    fn mode_defaults_come_from_the_config() {
+        let mut config = Config::default();
+        assert_eq!(
+            ModeDefaults::from_config(&config),
+            ModeDefaults {
+                quick: MeetingMode::Assist,
+                folder: MeetingMode::Notes
+            }
+        );
+        config.meeting.quick_mode = "notes".to_owned();
+        config.meeting.folder_mode = "assist".to_owned();
+        let defaults = ModeDefaults::from_config(&config);
+        assert_eq!(defaults.quick, MeetingMode::Notes);
+        assert_eq!(defaults.folder, MeetingMode::Assist);
+        // Unknown values are safe and fall back to Assist.
+        config.meeting.quick_mode = "live".to_owned();
+        assert_eq!(
+            ModeDefaults::from_config(&config).quick,
+            MeetingMode::Assist
+        );
+    }
+
+    #[test]
+    fn the_first_run_notice_gates_only_memory_on_folder_meetings() {
+        let named = folder(false, true, None);
+        let defaults = ModeDefaults::default();
+        // Not acknowledged yet: the folder meeting waits for "I understand".
+        assert!(plan_meeting_start(Some(&named), false, defaults).notice);
+        // Acknowledged once: no more notice.
+        assert!(!plan_meeting_start(Some(&named), true, defaults).notice);
+        // Memory off stores no content, so it needs no notice and sends
+        // `memory: false` (no cloud ingest for the session).
+        let off = folder(false, false, None);
+        let plan = plan_meeting_start(Some(&off), false, defaults);
+        assert!(!plan.notice);
+        assert!(!plan.memory);
+        // An auto folder (quick) never asks for the folder notice.
+        assert!(!plan_meeting_start(Some(&folder(true, true, None)), false, defaults).notice);
+    }
+
+    #[test]
+    fn mode_echoes_record_timestamped_transitions_once() {
+        let mut meeting = empty_meeting();
+        let notes = ServerFrame::from_value(serde_json::json!({
+            "type": "meeting.mode", "mode": "notes", "id": null
+        }));
+        assert!(apply_meeting_frame(&mut meeting, &notes, 5_000));
+        assert_eq!(meeting.mode, MeetingMode::Notes);
+        assert_eq!(meeting.mode_changes.len(), 1);
+        assert_eq!(meeting.mode_changes[0].mode, MeetingMode::Notes);
+        assert_eq!(meeting.mode_changes[0].at, 5_000);
+
+        // The server repeating the same mode changes nothing.
+        assert!(!apply_meeting_frame(&mut meeting, &notes, 6_000));
+        assert_eq!(meeting.mode_changes.len(), 1);
+
+        let assist = ServerFrame::from_value(serde_json::json!({
+            "type": "meeting.mode", "mode": "assist"
+        }));
+        assert!(apply_meeting_frame(&mut meeting, &assist, 7_000));
+        assert_eq!(meeting.mode, MeetingMode::Assist);
+        assert_eq!(meeting.mode_changes.len(), 2);
+        assert_eq!(meeting.mode_changes[1].at, 7_000);
+    }
+
+    #[test]
+    fn meeting_frames_fill_transcript_answers_and_topics() {
+        let mut meeting = empty_meeting();
+        let now = 1_000;
+
+        // Partials are not saved (only completed turns are); the final segment
+        // updates the turn.
+        assert!(!apply_meeting_frame(
+            &mut meeting,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "transcript.partial", "turn_id": "t1", "text": "hel"
+            })),
+            now,
+        ));
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "transcript.segment", "turn_id": "t1", "text": "hello"
+            })),
+            now + 1,
+        ));
+        assert_eq!(meeting.transcript.len(), 1);
+        assert_eq!(meeting.transcript[0].text, "hello");
+
+        // The spoken answer is stored under its turn and view.
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "chat.answer.done", "turn_id": "t1", "text": "Hi there"
+            })),
+            now + 2,
+        ));
+        assert_eq!(meeting.answers.len(), 1);
+        assert_eq!(meeting.answers[0].view, "say");
+
+        // A window answer keeps the tab recorded by window.start.
+        apply_meeting_frame(
+            &mut meeting,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "window.start", "window": "primary", "turn_id": "t2", "view": "code"
+            })),
+            now + 3,
+        );
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "window.done", "window": "primary", "turn_id": "t2",
+                "markdown": "```python\nprint(1)\n```"
+            })),
+            now + 4,
+        ));
+        assert_eq!(meeting.answers[1].view, "code");
+
+        // Topics are recorded once per distinct title.
+        for title in ["Design", "Design", "Trade-offs"] {
+            apply_meeting_frame(
+                &mut meeting,
+                &ServerFrame::from_value(serde_json::json!({
+                    "type": "topic", "title": title
+                })),
+                now,
+            );
+        }
+        assert_eq!(meeting.topics, vec!["Design", "Trade-offs"]);
     }
 }

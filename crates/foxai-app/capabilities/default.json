@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the FinalClues overlay, diagram and settings windows.",
-  "windows": ["overlay", "diagram", "settings"],
+  "description": "Capability for the single FinalClues overlay window.",
+  "windows": ["overlay"],
   "permissions": ["core:default"]
 }

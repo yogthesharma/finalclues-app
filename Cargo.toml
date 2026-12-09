@@ -30,6 +30,8 @@ mouse_position = "0.1.4"
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
     "std",
     "CGWindow",
+    "CGEventSource",
+    "CGEventTypes",
 ] }
 open = "5.4.5"
 predicates = "3.1.4"
@@ -65,5 +67,6 @@ toml_edit = "0.25.21"
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+uuid = { version = "1.26.1", features = ["v4"] }
 wiremock = "0.6.5"
 xcap = "0.9.11"

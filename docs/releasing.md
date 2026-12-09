@@ -75,8 +75,9 @@ generates `latest.json` from fixture tarballs and checks the JSON with `jq`.
 - signs `FinalClues.app` and `finalclues` with `MACOS_SIGN_IDENTITY` when it is set,
   otherwise ad-hoc signs (`--sign -`) and warns that macOS will reset
   Screen Recording and Microphone permissions on every update;
-- writes `dist/finalclues-<version>-macos-<arch>.tar.gz` (containing `finalclues` and
-  `FinalClues.app` at the archive root) and `dist/....sha256`.
+- writes `dist/finalclues-<version>-macos-<arch>.tar.gz` (containing `finalclues`,
+  the `fclues` symlink and `FinalClues.app` at the archive root) and
+  `dist/....sha256`.
 
 If `tauri-cli` is missing it prints how to install it
 (`cargo install tauri-cli --locked`) and exits.
@@ -169,8 +170,9 @@ base URL is stable.
 
 `finalclues update` (see the README) fetches `<account.download_url>/releases/latest.json`,
 compares it with the running version using semver, downloads and verifies the
-tarball's SHA-256, then stops the app, replaces the `finalclues` binary and
-`~/Applications/FinalClues.app`, and restarts the app if it had been running.
+tarball's SHA-256, then stops the app, replaces the `finalclues` binary, refreshes
+the `fclues` symlink next to it, replaces `~/Applications/FinalClues.app`, and
+restarts the app if it had been running.
 `finalclues update --check` only reports whether a newer version exists.
 
 Set `account.download_url` to the same value as `DOWNLOAD_BASE_URL` before

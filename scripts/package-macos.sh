@@ -9,8 +9,9 @@
 #   dist/finalclues-<version>-macos-<arch>.tar.gz
 #   dist/finalclues-<version>-macos-<arch>.tar.gz.sha256
 #
-# The tarball contains `finalclues` and `FinalClues.app` at its root, which is what
-# `finalclues update` and the website's install.sh expect.
+# The tarball contains `finalclues`, the `fclues` short-name symlink and
+# `FinalClues.app` at its root, which is what `finalclues update` and the
+# website's install.sh expect.
 #
 # Environment:
 #   MACOS_SIGN_IDENTITY  codesign identity (for example
@@ -112,6 +113,7 @@ staging="$dist_dir/staging-macos-$arch"
 rm -rf "$staging"
 mkdir -p "$staging"
 cp "target/$target/release/finalclues" "$staging/finalclues"
+ln -sf finalclues "$staging/fclues"
 cp -R "$app_source" "$staging/FinalClues.app"
 cp "$helper" "$staging/FinalClues.app/Contents/MacOS/finalclues-audio-tap"
 
@@ -123,14 +125,14 @@ else
   echo "warning: MACOS_SIGN_IDENTITY is not set; signing ad-hoc." >&2
   echo "warning: macOS will reset Screen Recording and Microphone permissions on every update." >&2
 fi
-codesign "${sign_args[@]}" "$staging/FinalClues.app"
+codesign "${sign_args[@]}" --entitlements crates/foxai-app/entitlements.plist "$staging/FinalClues.app"
 codesign "${sign_args[@]}" "$staging/finalclues"
 
 echo "==> Creating the tarball"
 mkdir -p "$dist_dir"
 tarball="$dist_dir/finalclues-$version-macos-$arch.tar.gz"
 rm -f "$tarball" "$tarball.sha256"
-( cd "$staging" && tar -czf "$repo_root/$tarball" finalclues FinalClues.app )
+( cd "$staging" && tar -czf "$repo_root/$tarball" finalclues fclues FinalClues.app )
 rm -rf "$staging"
 
 if command -v shasum >/dev/null 2>&1; then

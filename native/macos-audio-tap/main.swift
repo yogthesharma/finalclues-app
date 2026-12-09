@@ -49,6 +49,28 @@ func waitForStdinEOF() {
     }
 }
 
+// MARK: - Microphone permission (--mic-status, --mic-request)
+
+func microphoneWord() -> String {
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized: return "granted"
+    case .notDetermined: return "not-asked"
+    default: return "denied"
+    }
+}
+
+if arguments.contains("--mic-status") {
+    print(microphoneWord())
+    exit(0)
+}
+if arguments.contains("--mic-request") {
+    let answered = DispatchSemaphore(value: 0)
+    AVCaptureDevice.requestAccess(for: .audio) { _ in answered.signal() }
+    answered.wait()
+    print(microphoneWord())
+    exit(0)
+}
+
 // MARK: - Re-launch with responsibility disclaimed
 
 let disclaimedEnvKey = "FOXAI_TAP_DISCLAIMED"

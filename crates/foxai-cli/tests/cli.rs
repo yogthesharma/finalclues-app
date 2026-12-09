@@ -24,7 +24,15 @@ impl TestEnv {
     }
 
     fn finalclues(&self) -> Command {
-        let mut command = Command::cargo_bin("finalclues").expect("finalclues binary");
+        self.binary("finalclues")
+    }
+
+    fn fclues(&self) -> Command {
+        self.binary("fclues")
+    }
+
+    fn binary(&self, name: &str) -> Command {
+        let mut command = Command::cargo_bin(name).expect("cli binary");
         command
             .env("FOXAI_CONFIG_DIR", &self.config_dir)
             .env("FOXAI_DATA_DIR", &self.data_dir)
@@ -131,9 +139,55 @@ fn status_reports_not_running_and_not_logged_in() {
         .stdout(predicate::str::contains("config: "))
         .stdout(predicate::str::contains(
             env.config_file().to_string_lossy().to_string(),
+        ))
+        .stdout(predicate::str::contains(
+            "next: run `finalclues login` to sign in",
         ));
 
     assert!(!env.data_dir.join("finalclues.pid").exists());
+}
+
+#[test]
+fn fclues_uses_its_short_name_in_help_and_version() {
+    let env = TestEnv::new();
+    env.fclues()
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("fclues"))
+        .stdout(predicate::str::contains("restart"))
+        .stdout(predicate::str::contains("screenshot"));
+
+    env.fclues()
+        .arg("version")
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with("fclues "));
+}
+
+#[test]
+fn control_commands_explain_that_the_app_is_not_running() {
+    let env = TestEnv::new();
+    for action in ["show", "hide", "listen", "pause", "clear", "screenshot"] {
+        env.fclues()
+            .arg(action)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("FinalClues is not running"))
+            .stderr(predicate::str::contains("`fclues start`"));
+    }
+}
+
+#[test]
+fn logout_when_signed_out_says_so() {
+    let env = TestEnv::new();
+    env.finalclues()
+        .arg("logout")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "You are not signed in; nothing to log out.",
+        ));
 }
 
 #[test]

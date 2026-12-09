@@ -1,23 +1,28 @@
-//! Pure placement and sizing maths for the FinalClues overlay windows.
+//! Pure placement and sizing maths for the FinalClues overlay.
 //!
 //! Ported from the legacy Electron `managers/panel-layout.js` and the
 //! positioning code in `managers/window.manager.js`. Nothing here touches a
 //! windowing system, so the arithmetic is unit tested directly.
 //!
-//! The two-panel overlay of the Electron app (left context panel and right say
-//! panel) collapses into the single `overlay` window in fox-app, but the layout
-//! maths is kept identical so the overlay docks exactly where the context panel
-//! used to.
+//! The two-panel Electron layout (a left context panel and a right say panel)
+//! and the separate diagram window collapse into ONE overlay window, placed
+//! horizontally centred and near the top of the monitor under the cursor.
 
-/// Margin kept between a panel and the edge of the display work area.
-pub const PANEL_MARGIN: f64 = 24.0;
-/// Gap between the context and say panels.
-pub const PANEL_GAP: f64 = 12.0;
-const CONTEXT_WIDTH_RATIO: f64 = 0.46;
-const SAY_WIDTH_RATIO: f64 = 0.34;
-const SAY_HEIGHT_RATIO: f64 = 0.6;
-/// Distance from the top of the work area used by settings and the command bar.
-pub const TOP_MARGIN: f64 = 20.0;
+/// Margin kept between the overlay and the edge of the display work area.
+pub const OVERLAY_MARGIN: f64 = 24.0;
+/// Distance from the top of the work area: close to the screen edge so the
+/// overlay sits under the user's line of sight.
+pub const TOP_MARGIN: f64 = 16.0;
+/// Share of the work area width the overlay takes.
+const OVERLAY_WIDTH_RATIO: f64 = 0.55;
+/// The overlay never gets narrower than this, unless the display is smaller.
+const OVERLAY_MIN_WIDTH: f64 = 560.0;
+/// The overlay never gets wider than this, so text lines stay readable.
+const OVERLAY_MAX_WIDTH: f64 = 960.0;
+/// Share of the work area height the overlay may take.
+const OVERLAY_HEIGHT_RATIO: f64 = 0.92;
+/// The overlay never gets shorter than this, unless the display is smaller.
+const OVERLAY_MIN_HEIGHT: f64 = 240.0;
 
 /// An axis-aligned rectangle in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -68,43 +73,30 @@ fn round(value: f64) -> f64 {
     value.round()
 }
 
-/// The two panels of the overlay, relative to the active display's work area.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PanelLayout {
-    /// Left context panel: the `overlay` window and the `diagram` window.
-    pub context: Rect,
-    /// Right say panel: kept for parity with the Electron layout.
-    pub say: Rect,
-}
-
-/// Compute the context and say panel bounds for a display work area.
-pub fn compute_panel_layout(work_area: Rect) -> PanelLayout {
+/// The overlay bounds for a display work area: horizontally centred, near the
+/// top, never leaving the work area.
+pub fn overlay_bounds(work_area: Rect) -> Rect {
     let area = work_area.normalized();
+    if area.width <= 0.0 || area.height <= 0.0 {
+        return Rect::empty();
+    }
 
-    let context = Rect::new(
-        area.x + PANEL_MARGIN,
-        area.y + PANEL_MARGIN,
-        round(area.width * CONTEXT_WIDTH_RATIO)
-            .min((area.width - 2.0 * PANEL_MARGIN).round().max(0.0)),
-        (area.height - 2.0 * PANEL_MARGIN).round().max(0.0),
-    );
+    let available_width = (area.width - 2.0 * OVERLAY_MARGIN).max(0.0);
+    let width = round((area.width * OVERLAY_WIDTH_RATIO).clamp(0.0, OVERLAY_MAX_WIDTH))
+        .max(OVERLAY_MIN_WIDTH)
+        .min(available_width);
 
-    let say_x = context.x + context.width + PANEL_GAP;
-    let say = Rect::new(
-        say_x,
-        context.y,
-        (area.width * SAY_WIDTH_RATIO)
-            .round()
-            .min(
-                (area.x + area.width - PANEL_MARGIN - say_x)
-                    .round()
-                    .max(0.0),
-            )
-            .max(0.0),
-        (area.height * SAY_HEIGHT_RATIO).round().max(0.0),
-    );
+    let available_height = (area.height - TOP_MARGIN - OVERLAY_MARGIN).max(0.0);
+    let height = round(area.height * OVERLAY_HEIGHT_RATIO)
+        .max(OVERLAY_MIN_HEIGHT)
+        .min(available_height);
 
-    PanelLayout { context, say }
+    Rect::new(
+        area.x + round((area.width - width) / 2.0),
+        area.y + TOP_MARGIN,
+        width,
+        height,
+    )
 }
 
 /// Round every field of a rectangle to whole pixels.
@@ -117,48 +109,12 @@ pub fn round_bounds(bounds: Rect) -> Rect {
     )
 }
 
-/// Content metrics the renderer reports for fit-to-content sizing.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct ContentMetrics {
-    /// Number of lines in the answer.
-    pub line_count: Option<f64>,
-    /// Average line length in characters.
-    pub avg_line_length: Option<f64>,
-}
-
-/// Compute a content-fitted window size from the legacy `computeContentWindowSize`.
-pub fn compute_content_window_size(
-    content_metrics: Option<ContentMetrics>,
-    work_area: Rect,
-) -> (f64, f64) {
-    let area = work_area.normalized();
-    let mut width = 840.0;
-    let mut height = 480.0;
-
-    if let Some(metrics) = content_metrics {
-        let line_count = finite(metrics.line_count.unwrap_or(20.0), 20.0);
-        let avg_line_length = finite(metrics.avg_line_length.unwrap_or(80.0), 80.0);
-        width = (avg_line_length * 8.0).max(500.0).min(area.width * 0.8);
-        height = (line_count * 25.0 + 100.0)
-            .max(300.0)
-            .min(area.height * 0.8);
-    }
-
-    (round(width), round(height))
-}
-
 /// Top-centre placement used by the settings window.
 pub fn settings_position(work_area: Rect, window_width: f64) -> (f64, f64) {
     let area = work_area.normalized();
     let x = area.x + ((area.width - window_width) / 2.0).round();
     let y = area.y + TOP_MARGIN;
     (x, y)
-}
-
-/// Top-left placement used by the legacy command bar.
-pub fn main_position(work_area: Rect) -> (f64, f64) {
-    let area = work_area.normalized();
-    (area.x + 50.0, area.y + TOP_MARGIN)
 }
 
 #[cfg(test)]
@@ -170,43 +126,62 @@ mod tests {
     }
 
     #[test]
-    fn layout_matches_legacy_ratios() {
-        let layout = compute_panel_layout(Rect::new(0.0, 0.0, 1600.0, 900.0));
-        approx(layout.context.x, 24.0);
-        approx(layout.context.y, 24.0);
-        approx(layout.context.width, 736.0);
-        approx(layout.context.height, 852.0);
-        approx(layout.say.x, 772.0);
-        approx(layout.say.width, 544.0);
-        approx(layout.say.height, 540.0);
+    fn overlay_is_centred_near_the_top() {
+        let bounds = overlay_bounds(Rect::new(0.0, 0.0, 1600.0, 900.0));
+        // 55% of the width (880), centred: x = 360.
+        approx(bounds.x, 360.0);
+        approx(bounds.y, TOP_MARGIN);
+        approx(bounds.width, 880.0);
+        approx(bounds.height, 828.0);
+        // The centre of the overlay is the centre of the work area.
+        approx(bounds.x + bounds.width / 2.0, 800.0);
     }
 
     #[test]
-    fn layout_respects_work_area_offset() {
-        let layout = compute_panel_layout(Rect::new(-1920.0, 0.0, 1920.0, 1080.0));
-        approx(layout.context.x, -1896.0);
-        approx(layout.context.width, 883.0);
-        // Say panel is clamped inside the work area's right edge.
-        approx(
-            layout.say.x,
-            layout.context.x + layout.context.width + PANEL_GAP,
-        );
-        assert!(layout.say.x + layout.say.width <= -1920.0 + 1920.0 - PANEL_MARGIN + 1.0);
+    fn overlay_respects_work_area_offset() {
+        let bounds = overlay_bounds(Rect::new(-1920.0, 25.0, 1920.0, 1055.0));
+        approx(bounds.x, -1920.0 + (1920.0 - bounds.width) / 2.0);
+        approx(bounds.y, 25.0 + TOP_MARGIN);
+        assert!(bounds.x >= -1920.0);
+        assert!(bounds.x + bounds.width <= 0.0);
+        assert!(bounds.y + bounds.height <= 25.0 + 1055.0);
+    }
+
+    #[test]
+    fn wide_displays_are_capped() {
+        let bounds = overlay_bounds(Rect::new(0.0, 0.0, 5120.0, 1440.0));
+        approx(bounds.width, OVERLAY_MAX_WIDTH);
+        approx(bounds.x, (5120.0 - OVERLAY_MAX_WIDTH) / 2.0);
+    }
+
+    #[test]
+    fn narrow_displays_keep_the_minimum_width_inside_the_work_area() {
+        let bounds = overlay_bounds(Rect::new(0.0, 0.0, 1000.0, 700.0));
+        approx(bounds.width, OVERLAY_MIN_WIDTH);
+        approx(bounds.x, (1000.0 - 560.0) / 2.0);
+
+        // A display smaller than the margins only gets what is left.
+        let tiny = overlay_bounds(Rect::new(0.0, 0.0, 300.0, 200.0));
+        assert_eq!(tiny.width, 252.0);
+        assert_eq!(tiny.height, 160.0);
+        assert_eq!(tiny.x, 24.0);
     }
 
     #[test]
     fn tiny_work_area_never_goes_negative() {
-        let layout = compute_panel_layout(Rect::new(0.0, 0.0, 40.0, 30.0));
-        assert!(layout.context.width >= 0.0);
-        assert!(layout.context.height >= 0.0);
-        assert!(layout.say.width >= 0.0);
+        let bounds = overlay_bounds(Rect::new(0.0, 0.0, 40.0, 30.0));
+        assert!(bounds.width >= 0.0);
+        assert!(bounds.height >= 0.0);
+        assert!(bounds.width <= 40.0);
+        assert!(bounds.height <= 30.0);
     }
 
     #[test]
     fn non_finite_area_is_normalized() {
-        let layout = compute_panel_layout(Rect::new(f64::NAN, 0.0, f64::INFINITY, -10.0));
-        assert!(layout.context.width.is_finite());
-        assert_eq!(layout.context.height, 0.0);
+        let bounds = overlay_bounds(Rect::new(f64::NAN, 0.0, f64::INFINITY, -10.0));
+        assert!(bounds.width.is_finite());
+        assert_eq!(bounds.width, 0.0);
+        assert_eq!(bounds.height, 0.0);
     }
 
     #[test]
@@ -216,24 +191,8 @@ mod tests {
     }
 
     #[test]
-    fn content_window_defaults_and_metrics() {
-        let area = Rect::new(0.0, 0.0, 1600.0, 900.0);
-        assert_eq!(compute_content_window_size(None, area), (840.0, 480.0));
-
-        let metrics = ContentMetrics {
-            line_count: Some(20.0),
-            avg_line_length: Some(80.0),
-        };
-        // width = min(max(640, 500), 1280) = 640; height = min(max(600, 300), 720) = 600
-        assert_eq!(
-            compute_content_window_size(Some(metrics), area),
-            (640.0, 600.0)
-        );
-    }
-
-    #[test]
     fn settings_positions_top_center() {
         let (x, y) = settings_position(Rect::new(0.0, 0.0, 1600.0, 900.0), 400.0);
-        assert_eq!((x, y), (600.0, 20.0));
+        assert_eq!((x, y), (600.0, 16.0));
     }
 }

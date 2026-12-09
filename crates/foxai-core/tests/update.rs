@@ -119,6 +119,11 @@ fn assert_unchanged(paths: &InstallPaths, app: &Path) {
         fs::read_to_string(app.join("Contents/Info.plist")).expect("read plist"),
         "old-plist"
     );
+    #[cfg(unix)]
+    assert!(
+        !paths.binary.with_file_name("fclues").exists(),
+        "no short command before the update is applied"
+    );
 }
 
 fn assert_installed(paths: &InstallPaths, app: &Path) {
@@ -127,6 +132,21 @@ fn assert_installed(paths: &InstallPaths, app: &Path) {
         fs::read_to_string(app.join("Contents/Info.plist")).expect("read plist"),
         "new-plist"
     );
+    #[cfg(unix)]
+    {
+        let short = paths.binary.with_file_name("fclues");
+        assert!(
+            fs::symlink_metadata(&short)
+                .expect("short command")
+                .file_type()
+                .is_symlink(),
+            "fclues is installed as a symlink"
+        );
+        assert_eq!(
+            fs::read(&short).expect("read through the symlink"),
+            b"new-binary"
+        );
+    }
 }
 
 #[test]

@@ -1,13 +1,16 @@
 # foxai-app
 
-The FinalClues desktop application: a Tauri v2 GUI with three windows, built with
-**no Node/npm step**. The UI is static HTML/CSS/JS under `ui/`, served through
-`frontendDist`, and talks to Rust through Tauri commands and events.
+The FinalClues desktop application: a Tauri v2 GUI with **two windows**, built
+with **no Node/npm step**. The UI is static HTML/CSS/JS under `ui/`, served
+through `frontendDist`, and talks to Rust through Tauri commands and events.
 
-The `finalclues` CLI launches this binary (`finalclues start` opens the overlay,
-`finalclues settings` opens the settings window). The interfaces with fox-api and
-fox-realtime are fixed by `contracts/` (C1–C8); server frames follow
-`contracts/C3-realtime.md` and `contracts/protocol-types.json`.
+The `fclues` / `finalclues` CLI launches this binary (`start` opens the overlay,
+`settings` opens the settings window). Control commands use
+`--action <show|hide|listen|pause|clear|screenshot|settings>`; a second launch
+forwards that argument to the running instance through the single-instance
+plugin. The interfaces with fox-api and fox-realtime are fixed by `contracts/`
+(C1–C8); server frames follow `contracts/C3-realtime.md` and
+`contracts/protocol-types.json`.
 
 ## Running
 
@@ -19,12 +22,15 @@ native/macos-audio-tap/build.sh
 # Replay a recorded session (the sample fixture ships with the crate):
 cargo run -p foxai-app -- --replay crates/foxai-app/tests/fixtures/sample-session.jsonl
 
+# Reproduce the signed-out card without a real account:
+cargo run -p foxai-app -- --replay crates/foxai-app/tests/fixtures/signed-out-session.jsonl
+
 # Open only the settings window:
 cargo run -p foxai-app -- --settings
 
-# Normal launch. Connects to fox-realtime; if you are not signed in it shows
-# "Sign in to start" (overlay banner + the settings Account section) and keeps
-# checking every 10 s.
+# Normal launch. Connects to fox-realtime; when you are not signed in the
+# overlay shows its own Sign in card (device flow in the overlay) and keeps
+# checking every 10 s, so `fclues login` in a terminal is picked up.
 cargo run -p foxai-app
 ```
 
@@ -45,13 +51,15 @@ native/macos-audio-tap/build.sh        # -> target/debug/finalclues-audio-tap
 override), `finalclues-audio-tap` next to the executable (also the `.app` bundle's
 `Contents/MacOS`), then `<repo>/native/macos-audio-tap/.build/finalclues-audio-tap`.
 The first run needs Screen Recording (screenshots) and Microphone / System Audio
-Recording permissions; a denied permission is surfaced as an overlay message.
+Recording permissions; a denied permission or a missing helper is shown as a card
+in the overlay with an Open System Settings (or copy-the-build-command) button.
 
 `--replay <file.jsonl>` reads one server frame per line and feeds each through
-the same routing path the real WebSocket client will use. An optional `t_ms`
-field on a line replays that frame at its original offset from the start of the
-session, so a recorded session plays back with the original pacing. Lines
-starting with `#` and blank lines are ignored.
+the same routing path the real WebSocket client will use — including the overlay
+state (cards, status bar), so a replayed `hello.error` shows the same card as a
+live session. An optional `t_ms` field on a line replays that frame at its
+original offset from the start of the session, so a recorded session plays back
+with the original pacing. Lines starting with `#` and blank lines are ignored.
 
 Logs go to `<data>/logs/app.log` — the file `finalclues logs` tails — via `tracing`.
 
@@ -59,93 +67,184 @@ Logs go to `<data>/logs/app.log` — the file `finalclues logs` tails — via `t
 
 | Label | Page | Behaviour |
 |---|---|---|
-| `overlay` | `llm-response.html` | The answer panel. Transparent, undecorated, always on top, skipped from the taskbar, shown on all workspaces, hidden from screen capture (`content_protected`), not focusable, and click-through by default (like the legacy overlay). Set `ui.click_through = false` to interact with it. Renderers: marked + Mermaid + math, fit-to-window. |
-| `diagram` | `diagram.html` | The diagram panel (same stealth flags as the overlay, but it takes the mouse wheel). Sourced from `DIAGRAM_FILE` or `<data>/diagram.md`; re-read every time it is shown. Toggled with the overlay by `toggle_overlay`. |
-| `settings` | `settings.html` | Edits `config.toml` (the same file as `finalclues config`), has an Account section (device-flow sign-in with the user code and Cancel, email, USD balance, Sign out, Add credits; C8 §6), and shows the privacy/usage notice with an Accept button. The only focusable window. |
+| `overlay` | `overlay.html` | The only window: one transparent, undecorated, always-on-top window, horizontally centred near the top of the monitor under the cursor, skipped from the taskbar, shown on all workspaces, hidden from screen capture (`content_protected`), and click-through over the live meeting only (like the legacy overlay). It holds three mutually exclusive routes: **home** (Quick meeting / Folder meeting and the meetings list), **meeting** (the live overlay, or a saved meeting opened read-only) and **settings**. The glass/opacity look applies to the live meeting route only; home, settings and a saved meeting are fully solid and take the whole mouse. Home and settings make the window focusable, and a saved meeting does too; the live meeting is non-focusable except while naming a folder with "Save as folder". |
+
+Settings, permissions, the shortcut list, sign-in and the privacy notice are
+views inside this window. Settings edits `config.toml` (the same file as
+`finalclues config`) grouped into Meeting / About you / Overlay / Shortcuts /
+Permissions / Account, with the account card (device-flow sign-in, email,
+balance, Sign out, Add credits; C8 §6) and the notice with an Accept button.
 
 On macOS the app runs with the **Accessory** activation policy (no Dock icon).
 Transparent windows use Tauri's `macOSPrivateApi`.
+
+### The overlay
+
+Top to bottom:
+
+1. **Status bar** — logo, connection state (`connecting`, `connected`,
+   `reconnecting`, `offline`), a Notes/Assist mode button, a listening pill, a
+   balance warning when the credits/minutes are gone, and icon buttons:
+   listen/pause, clear, settings, hide.
+2. **Heard** — the live transcription from `transcript.segment` and
+   `transcript.partial`; partial text is muted and italic, final text normal, the
+   last 8 turns are kept and the list scrolls to the newest line. Height is
+   clamped.
+3. **Say** — the spoken answer from the chat.answer events
+   (`transcription-llm-response-start` / `-chunk` / `transcription-llm-response`),
+   streamed as markdown in the largest type; `script-error` shows an inline
+   "answer failed" block under it. A typed question (`chat.ask` →
+   `chat.reply.*`) uses the same panel. In Notes mode the panel shows the calm
+   "transcribing" hint instead.
+4. **Details** — tabs for the primary panel answers. `window.start` carries a
+   `view`; the router maps it to a tab and forwards `view`/`tab` on
+   `window-start`, `window-delta` and `display-llm-response`:
+   `workflow` → **Design** (Mermaid, `window.focus` highlights a node),
+   `code`/`project` → **Code**, `qa`/`mcq`/`intro`/`story` (and anything else) →
+   **Notes**. Each tab keeps its latest content, new content selects its tab,
+   empty tabs show a short hint, and the whole area stays hidden until there is
+   something to show. `cycle_tabs` (default `Alt+T`) selects the next tab, since
+   the overlay may be click-through; `scroll_*` shortcuts and the project paging
+   shortcuts keep working.
+
+### Notes and Assist
+
+Every live meeting has a mode. Quick meetings start in **Assist** (live answers)
+and Folder meetings in **Notes** (transcription only); Settings → Meeting sets
+both defaults. The compact mode button in the status bar and the
+`toggle_mode` shortcut (default `Alt+A`) send `meeting.mode`; the server's
+`meeting.mode` echo is the source of truth for the button, the status tooltip
+and the meeting document, which records each confirmed change with a timestamp.
+
+In Notes mode the Say panel shows "Notes mode — transcribing. Press <shortcut>
+for live answers" instead of a spinner, and asking (a typed question or a
+screenshot) shows an informational "Switch to Assist to ask" toast with a switch
+button — never an error card. `mode_notes` error codes from `chat.ask`,
+`screenshot.add`, `error.capture` and `chat.reply.error` map to the same toast.
+Switching back to Assist resumes answers from the next turn. Heard and the AI
+topic keep running in both modes. The mode button's tooltip reads
+`GET /api/billing/rates` (C7 v3) with the device Bearer token and adds the
+current mode's rate and, when the server publishes them, minutes left for that
+mode. The read is cached for five minutes and refreshed after a meeting ends or
+a top-up is detected; a signed-out app, an older server (`404`), `401` or a
+malformed response simply shows no rate text.
+
+The edge states are cards with an icon, one sentence and a button, and each one
+clears itself when the state recovers:
+
+| State | Card |
+|---|---|
+| signed out | "Sign in" runs the C2 device flow in the overlay (user code, open the browser, cancel, denied/expired + retry) and mentions `fclues login`; the settings window is never opened on the user's behalf, and a terminal login is picked up by the supervisor. |
+| notice not accepted | Accept in the overlay (or read it in settings). |
+| out of credits | Add credits, retry. |
+| server unreachable / reconnecting | Retry (or automatic reconnect). |
+| microphone / screen recording denied, helper missing | Open System Settings (or copy the build command), retry/dismiss. |
+| replaced by another device / update required | Quit, or copy `fclues update`. |
+| idle and ready | a hint with the listen shortcut and `fclues listen` (no button, so clicks still pass through). |
+
+The page calls the `overlay_state` command on load, so an event emitted while it
+was still loading is not lost, and then follows `overlay-state` events.
 
 ## Architecture
 
 - `src/frames.rs` — `ServerFrame`, parsed from C3 JSON with serde. Unknown or
   malformed frames fall back to `ServerFrame::Other(serde_json::Value)`.
 - `src/router.rs` — `FrameRouter` + the `WindowEmitter` trait. Turns frames
-  into the same window events the legacy Electron `backend-bridge.js` produced.
-  The emitter is abstracted so routing is unit tested without windows.
-- `src/backend.rs` — `FrameSink`/`AppSink` (parse + route inbound frames) and
-  `Backend` (the outbound connection, implemented for `RealtimeHandle`) plus
-  `DevReplayBackend` (JSON-lines replay).
+  into the window events the renderers consume, maps each primary `view` to its
+  overlay tab (`tab_for_view`), and forwards `view`/`tab` with every
+  `window-delta` and `display-llm-response`. The emitter is abstracted so
+  routing is unit tested without windows.
+- `src/overlay.rs` — the overlay state: `OverlayStore` + the pure mapping from
+  frames/connection/capture failures to cards (`card_for`, `observe_frame`,
+  `fatal_outcome`), the in-overlay sign-in phases, and the click-through
+  decision (a card with buttons takes the mouse). Unit tested directly.
+- `src/backend.rs` — `FrameSink`/`AppSink` (parse + route inbound frames + fold
+  them into the overlay state) and `Backend` (the outbound connection,
+  implemented for `RealtimeHandle`) plus `DevReplayBackend`.
 - `src/mapping.rs` — pure wire-format mappings (config → `config.update`,
   file → `profile.set`, `WorkspaceDelta` → `workspace.sync`, screenshot frames,
-  `FatalReason` → a UI action) with unit tests, and the single-flight capture
-  gate.
+  account URLs) with unit tests, and the single-flight capture gate.
 - `src/session.rs` — the live session: login supervision, the realtime
-  connection and event loop, the sticky session setup (`config.update`,
-  `profile.set`, `workspace.sync` on start/resume/folder change), voice and
-  dictation capture, and automatic screenshots.
-- `src/layout.rs` — pure placement maths ported from the legacy
-  `managers/panel-layout.js` (context/say panels, settings centring,
-  content-fitted sizing).
-- `src/shortcuts.rs` — the `[shortcuts]` global shortcuts, ported from the
-  legacy `main/shortcuts.js` table. Each action maps to a `Command`: capture,
-  reset, undo and project paging become frames; the rest act on the windows.
-- `src/windows.rs` — creates the windows, applies stealth flags, recomputes the
-  panel bounds on every show (following the monitor under the cursor), provides
-  the production `TauriEmitter`, and creates the menu-bar tray icon
-  (Show/Hide, Start/Stop listening, Settings, Account page, Quit).
-- `src/commands.rs` — settings commands backed by `foxai_core::config`,
-  `foxai_core::auth`, `foxai_core::device_flow`, `foxai_core::balance` and
-  `foxai_core::api`; the device login polls in a background task and emits
-  `signin-code` / `signin-status` / `signin-result` to the settings window.
+  connection and event loop, the sticky session setup, voice and dictation
+  capture, automatic screenshots, and the overlay state updates for the
+  connection, listening, sign-in and capture errors.
+- `src/layout.rs` — pure placement maths: the centred top overlay bounds,
+  settings centring (unit tested).
+- `src/shortcuts.rs` — the `[shortcuts]` global shortcuts. Each action maps to a
+  `Command`: capture, reset, undo and project paging become frames; the rest act
+  on the windows (`cycle_tabs` selects the next overlay tab).
+- `src/action.rs` — parses the CLI's `--action` request and performs it on the
+  running app (show/hide, listen/pause, clear, screenshot, settings).
+- `src/windows.rs` — creates the overlay and settings windows, applies the
+  stealth flags, recomputes the overlay bounds on every show (following the
+  monitor under the cursor), keeps the click-through mode in step with the card
+  shown, provides the production `TauriEmitter`, and creates the menu-bar tray
+  icon (Show/Hide, Start/Stop listening, Settings, Account page, Quit).
+- `src/commands.rs` — commands for both windows: config editing, account status,
+  the device login (whose progress is published through the overlay state),
+  notice accept, overlay retry/dismiss/toggle/clear, opening URLs and the
+  Privacy & Security panes, quitting.
+- `src/rates.rs` — the mode button's `GET /api/billing/rates` read (C7 v3),
+  its five-minute cache and the silent empty fallback for older servers.
 - `src/watcher.rs` — `notify` watcher: saving `config.toml` reloads and applies
-  opacity, click-through and shortcuts live.
+  opacity, click-through, the idle hint and shortcuts live.
 - `src/logging.rs` — `tracing` to `app.log` via `foxai_core::paths`.
-- `ui/bridge.js` — maps the legacy `window.electronAPI` / `window.api` surface
-  onto Tauri's `window.__TAURI__` global (`core.invoke` + `event.listen`), so
-  the ported page scripts change as little as possible.
+- `ui/bridge.js` — the small `window.fclues` surface (`invoke`, `listen`,
+  `copyToClipboard`) over Tauri's `window.__TAURI__` global.
+- `ui/icons.js` — the Lucide icons (ISC, see `ui/vendor/lucide/LICENSE`)
+  inlined so the pages need no network or build step; `ui/overlay.css` and
+  `ui/settings-view.css` use only the tokens from `ui/theme.css`.
 
-The legacy renderer assets (`llm-response.*`, `diagram.*`, `dom-helpers.js`,
-`markdown.js`, `mathrender.js`, `focus-targets.js`) and the vendored
-`marked.min.js` / `mermaid.min.js` (with their license files) are copied into
-`ui/` with their license headers intact.
+The markdown parser (`ui/markdown.js`, `ui/vendor/marked.min.js`), math
+(`mathrender.js`), Mermaid (`ui/vendor/mermaid.min.js`) and the copied helpers
+(`dom-helpers.js`, `focus-targets.js`) keep their license headers. The old
+two-panel page (`llm-response.*`) and the diagram window (`diagram.*`) are gone:
+the single overlay replaces both.
 
 ## Manual smoke checklist
 
 1. `cargo run -p foxai-app -- --replay crates/foxai-app/tests/fixtures/sample-session.jsonl`
-   - The overlay appears around 1 s in, docked to the left panel of the monitor
-     under the cursor, and is click-through by default (`ui.click_through`) —
-     the legacy behaviour. Set `ui.click_through = false` to interact with it.
-   - The streamed text updates, then the final answer renders with a
-     **Mermaid flowchart** and a syntax-highlighted code block.
+   - The overlay appears around 1 s in, centred near the top of the monitor
+     under the cursor, and is click-through by default (`ui.click_through`).
+   - "Heard" fills with the transcript (the partial line muted), "Say" streams
+     and then shows the final answer.
+   - The detail area appears with **Design** (Mermaid flowchart; node `C` gets
+     the focus outline on `window.focus`), **Code** and **Notes**; each tab keeps
+     its content and a dot marks the tabs that are not selected.
    - The panel is invisible in a screen recording / screenshot (content
      protection).
-   - The diagram node `C` gets the green focus outline when `window.focus`
-     plays.
-2. `cargo run -p foxai-app -- --settings`
-   - The configuration list matches `finalclues config list`.
-   - Editing a value and pressing **Save** writes `config.toml`; running
-     `finalclues config get <key>` in a terminal shows the new value.
-   - The Account section shows the signed-in email and USD balance, with an Add credits button that opens `<account.site_url>/account/` and a Sign out button.
-   - Signed out, the Account section has a **Sign in** button that shows the device code, opens the browser and polls until approved (Cancel stops it).
-   - The Notice section shows the current markdown and Accept records it.
-3. With the app running, edit `~/.config/finalclues/config.toml` (or
-   `FOXAI_CONFIG_DIR`) and confirm `ui.opacity` and `ui.click_through` apply
-   without a restart.
-4. Press the `[shortcuts]` accelerators: `toggle_overlay` / `toggle_visibility`
-   hide/show the overlay + diagram, `click_through` flips the overlay's
-   click-through, `settings` opens settings, `screenshot`/`screenshot_continue`
-   send `screenshot.add`, and `toggle_voice` starts/stops listening.
-5. Launch `foxai-app` a second time: it focuses the existing instance instead
-   of starting a new one (creating the overlay/diagram if the first instance
-   was started with `--settings`); with `--settings` it opens the settings
-   window.
-6. The menu-bar tray icon offers Show/Hide overlay, Start/Stop listening
-   (its label follows the voice state), Settings…, Account page and Quit.
+2. `cargo run -p foxai-app -- --replay crates/foxai-app/tests/fixtures/signed-out-session.jsonl`
+   - The signed-out card appears and takes the mouse while it is shown; Sign in
+     displays a user code, opens the browser and can be cancelled.
+3. `cargo run -p foxai-app -- --settings`
+   - The configuration is grouped into Account / Voice / Project / Shortcuts /
+     Appearance; boolean settings are toggles that save immediately, and a save
+     or load failure is shown inline and in the banner.
+   - The Account section shows the signed-in email and balance, with Add credits
+     and Sign out; signed out it has the device-flow Sign in.
+4. With the app running, edit `~/.config/finalclues/config.toml` (or
+   `FOXAI_CONFIG_DIR`) and confirm `ui.opacity`, `ui.click_through` and the
+   shortcuts apply without a restart.
+5. Press the `[shortcuts]` accelerators: `toggle_overlay` / `toggle_visibility`
+   hide/show the overlay, `click_through` flips its click-through, `cycle_tabs`
+   selects the next detail tab, `toggle_mode` (default `Alt+A`) switches the
+   live meeting between Notes and Assist, `settings` opens settings,
+   `screenshot`/`screenshot_continue` send `screenshot.add`, and `toggle_voice`
+   starts/stops listening.
+6. Launch `foxai-app` a second time: it focuses the existing instance instead
+   of starting a new one (creating the overlay if the first instance was
+   started with `--settings`); with `--settings` it opens the settings window.
+7. The menu-bar tray icon offers Show/Hide overlay, Start/Stop listening (its
+   label follows the voice state), Settings…, Account page and Quit.
+8. On Home, **Quick meeting** starts a meeting in a hidden automatic folder and
+   **Folder meeting** opens the in-window picker (choose or create a folder,
+   then start). Home, Settings and a saved meeting are solid; only the live
+   meeting is translucent and click-through. **Save as folder** on a quick
+   meeting names its automatic folder and makes it visible.
 
-`tests/` run headless (no window is created); `tests/fixtures/sample-session.jsonl`
-is a short realistic session (transcript, an answer with markdown and code, and
-a `window.start`/`delta`/`done` carrying a Mermaid diagram).
+`tests/` run headless (no window is created). `tests/fixtures/sample-session.jsonl`
+is a short realistic session (transcript, a streamed answer, and one primary
+answer per tab: a Mermaid flowchart, code and notes);
+`tests/fixtures/signed-out-session.jsonl` drives the signed-out card.
 
-Icons under `icons/` are placeholder fox-orange circles in the sizes Tauri
-needs.
+Icons under `icons/` are the FinalClues app icons.

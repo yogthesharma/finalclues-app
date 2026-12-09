@@ -18,6 +18,8 @@ fn missing_file_loads_documented_defaults() {
     assert_eq!(config.account.site_url, "https://finalclues.com");
     assert_eq!(config.voice.programming_language, "python");
     assert!(config.voice.capture_mic);
+    assert_eq!(config.meeting.folder_mode, "notes");
+    assert_eq!(config.meeting.quick_mode, "assist");
     assert_eq!(config.ui.opacity, 0.95);
     assert_eq!(
         config.shortcuts.get("toggle_overlay").map(String::as_str),

@@ -8,6 +8,8 @@
 	<string>FinalClues Audio Tap</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>FinalClues listens to your microphone while you have listening turned on.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>FinalClues transcribes the other person's voice from your system audio during a call.</string>
 </dict>
