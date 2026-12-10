@@ -44,10 +44,42 @@
   --code-string: oklch(0.48 0.08 95);
   --code-number: oklch(0.5 0.09 60);
   --code-keyword: oklch(0.47 0.09 290);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  /* coss extras: info / success / warning, copied from the shared brand
+     (fox-site app/globals.css). Dark overrides live in the `.dark` blocks. */
+  --info: oklch(0.56 0.15 255);
+  --info-foreground: oklch(0.42 0.16 255);
+  --success: oklch(0.62 0.14 155);
+  --success-foreground: oklch(0.44 0.12 155);
+  --warning: oklch(0.72 0.16 75);
+  --warning-foreground: oklch(0.5 0.13 70);
+  /* System stack, no network fonts: Inter when it is installed, then the
+     operating system UI font. */
+  --font-sans: "Inter", "Inter Variable", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   --radius: 0.5rem;
+  /* One type ramp for the whole overlay (coss). */
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-lg: 15px;
+  --text-xl: 18px;
+  /* Radius scale, derived from the brand --radius (sm 4px, md 6px, lg 8px). */
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  /* Control heights (buttons, icon buttons, fields, tabs). */
+  --control-sm: 28px;
+  --control-md: 32px;
+  --control-lg: 36px;
+  /* Focus ring: coss ring + offset, used by every focusable control. */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 1px;
+  --focus-ring-color: var(--ring);
+  --focus-ring: var(--focus-ring-width) solid var(--focus-ring-color);
+  /* The overlay panel is glass over unknown windows: a black text shadow
+     keeps its text readable. Kept here so overlay.css has no raw colours. */
+  --overlay-text-shadow: 0 1px 2px hsl(0 0% 0% / 0.85);
   --shadow-2xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
   --shadow-xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
   --shadow-sm: 0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 1px 2px -1px hsl(0 0% 0% / 0.1);
@@ -96,6 +128,12 @@
     --code-string: oklch(0.8 0.08 95);
     --code-number: oklch(0.79 0.09 60);
     --code-keyword: oklch(0.77 0.09 290);
+    --info: oklch(0.68 0.13 255);
+    --info-foreground: oklch(0.8 0.1 255);
+    --success: oklch(0.7 0.13 155);
+    --success-foreground: oklch(0.83 0.09 155);
+    --warning: oklch(0.78 0.13 78);
+    --warning-foreground: oklch(0.87 0.09 82);
   }
 }
 .dark {
@@ -137,4 +175,10 @@
   --code-string: oklch(0.8 0.08 95);
   --code-number: oklch(0.79 0.09 60);
   --code-keyword: oklch(0.77 0.09 290);
+  --info: oklch(0.68 0.13 255);
+  --info-foreground: oklch(0.8 0.1 255);
+  --success: oklch(0.7 0.13 155);
+  --success-foreground: oklch(0.83 0.09 155);
+  --warning: oklch(0.78 0.13 78);
+  --warning-foreground: oklch(0.87 0.09 82);
 }

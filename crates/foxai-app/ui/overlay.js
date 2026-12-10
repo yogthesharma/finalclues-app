@@ -89,7 +89,7 @@
     el.type = "button";
     el.className = "icon-button";
     el.setAttribute("aria-label", label);
-    el.title = label;
+    el.dataset.tooltip = label;
     el.appendChild(window.Icons.svg(iconName, { size: 14 }));
     if (onClick) el.addEventListener("click", onClick);
     return el;
@@ -225,7 +225,7 @@
     el.setAttribute("aria-label", modeLabel(mode) + " mode. Switch to " + modeLabel(otherMode()) + ".");
     const base = "Notes — transcribing only · Assist — live answers";
     const rate = currentRateHint();
-    el.title = rate ? base + " · " + rate : base;
+    el.dataset.tooltip = rate ? base + " · " + rate : base;
     const icon = notes ? "pencil-line" : "sparkles";
     if (el.dataset.icon !== icon) {
       el.dataset.icon = icon;
@@ -1781,7 +1781,7 @@
       lines.push("\u2022 " + title + (date ? " \u2014 " + date : ""));
     });
     const text = lines.join("\n");
-    chip.title = text;
+    chip.dataset.tooltip = text;
     chip.setAttribute("aria-label", text);
   }
 
@@ -1877,7 +1877,7 @@
     }
     updateModeButton();
     const shortcut = prettyKeys(overlayState.listenShortcut || "");
-    els.quickMeetingButton.title = shortcut
+    els.quickMeetingButton.dataset.tooltip = shortcut
       ? "Start now in an automatic folder (" + shortcut + ")"
       : "Start now in an automatic folder";
     if (overlayState.listenShortcut) {
@@ -1892,14 +1892,16 @@
     const slow = els.slowSpeechPill;
     slow.hidden = !(inMeeting && overlayState.listening && overlayState.speechSlow);
     const engine = overlayState.speechEngine || "Speech engine";
-    slow.title = engine + ": words appear after each pause";
-    slow.setAttribute("aria-label", slow.title);
+    const slowTip = engine + ": words appear after each pause";
+    slow.dataset.tooltip = slowTip;
+    slow.setAttribute("aria-label", slowTip);
     els.balanceWarning.hidden = !overlayState.balanceWarning;
     if (overlayState.balanceWarning) {
       const balance = overlayState.balance || "Out of credits";
       els.balanceText.textContent = balance;
-      els.balanceAdd.title = balance + " — add credits";
-      els.balanceAdd.setAttribute("aria-label", els.balanceAdd.title);
+      const balanceTip = balance + " — add credits";
+      els.balanceAdd.dataset.tooltip = balanceTip;
+      els.balanceAdd.setAttribute("aria-label", balanceTip);
     }
     updateMemoryChip();
     syncRouteClasses();
@@ -1939,11 +1941,11 @@
     els.crumbMeeting.hidden = !showName;
     els.crumbMeetingSep.hidden = !showName;
     els.crumbMeeting.textContent = showName ? name : "";
-    els.crumbMeeting.title = showName ? name : "";
+    els.crumbMeeting.dataset.tooltip = showName ? name : "";
     els.crumbQuestion.hidden = !showQuestion;
     els.crumbQuestionSep.hidden = !showQuestion;
     els.crumbQuestion.textContent = showQuestion ? question : "";
-    els.crumbQuestion.title = showQuestion ? question : "";
+    els.crumbQuestion.dataset.tooltip = showQuestion ? question : "";
     els.readonlyBadge.hidden = !(inMeeting && meetingReadOnly);
   }
 
@@ -1992,7 +1994,7 @@
     if (inMeeting && !readOnly && currentRateHint()) tooltip.push(currentRateHint());
     if (overlayState.balanceWarning) tooltip.push(overlayState.balance || "Out of credits");
     const title = tooltip.filter(Boolean).join(" · ");
-    if (el.title !== title) el.title = title;
+    if (el.dataset.tooltip !== title) el.dataset.tooltip = title;
   }
 
   function updateMeetingHeader() {
@@ -2022,7 +2024,7 @@
     const listening = Boolean(overlayState.listening);
     const label = listening ? "Pause listening" : "Start listening";
     els.listenButton.setAttribute("aria-label", label);
-    els.listenButton.title = label;
+    els.listenButton.dataset.tooltip = label;
     els.listenButton.replaceChildren(window.Icons.svg(listening ? "mic" : "mic-off", { size: 16 }));
 
     const route = String(overlayState.route || "home");
@@ -2370,7 +2372,8 @@
     let toastTimer = null;
     api.listen("toast", function (payload) {
       const toast = document.getElementById("toast");
-      toast.title = (payload && payload.message) || "";
+      const message = (payload && payload.message) || "";
+      toast.dataset.tooltip = message;
       toast.hidden = false;
       clearTimeout(toastTimer);
       toastTimer = setTimeout(function () { toast.hidden = true; }, 2500);

@@ -58,6 +58,18 @@
     return el;
   }
 
+  // Help/description paragraph with a stable id, so a field can point its
+  // aria-describedby at it.
+  function describedParagraph(className, text, id) {
+    const el = paragraph(className, text);
+    if (id) el.id = id;
+    return el;
+  }
+
+  function helpIdFor(key) {
+    return "settings-help-" + key.replace(/\./g, "-");
+  }
+
   function button(label, variant, onClick) {
     const el = document.createElement("button");
     el.type = "button";
@@ -148,7 +160,11 @@
     const input = document.createElement("input");
     input.type = "checkbox";
     input.checked = configValue(key) === "true";
+    input.setAttribute("role", "switch");
+    input.setAttribute("aria-checked", input.checked ? "true" : "false");
     input.setAttribute("aria-label", label);
+    const helpId = helpIdFor(key);
+    if (help) input.setAttribute("aria-describedby", helpId);
     const track = span("toggle-track");
     track.appendChild(span("toggle-thumb"));
     const state = span("toggle-state", input.checked ? "On" : "Off");
@@ -157,11 +173,13 @@
 
     input.addEventListener("change", function () {
       const wanted = input.checked;
+      input.setAttribute("aria-checked", wanted ? "true" : "false");
       input.disabled = true;
       saveKey(key, wanted ? "true" : "false").then(function () {
         state.textContent = wanted ? "On" : "Off";
       }).catch(function () {
         input.checked = !wanted;
+        input.setAttribute("aria-checked", input.checked ? "true" : "false");
         state.textContent = input.checked ? "On" : "Off";
       }).finally(function () {
         input.disabled = false;
@@ -169,7 +187,7 @@
     });
     row.appendChild(toggle);
     field.appendChild(row);
-    if (help) field.appendChild(paragraph("field-desc", help));
+    if (help) field.appendChild(describedParagraph("field-desc", help, helpId));
     return field;
   }
 
@@ -191,12 +209,14 @@
       select.appendChild(option);
     });
     select.value = configValue(key);
+    const helpId = helpIdFor(key);
+    if (help) select.setAttribute("aria-describedby", helpId);
     select.addEventListener("change", function () {
       saveKey(key, select.value).catch(function () {});
     });
     row.append(name, select);
     field.appendChild(row);
-    if (help) field.appendChild(paragraph("field-desc", help));
+    if (help) field.appendChild(describedParagraph("field-desc", help, helpId));
     return field;
   }
 
@@ -216,6 +236,8 @@
     input.placeholder = placeholder || "";
     input.autocomplete = "off";
     input.spellcheck = false;
+    const helpId = helpIdFor(key);
+    if (help) input.setAttribute("aria-describedby", helpId);
     const save = button("Save", "secondary", function () {
       saveKey(key, input.value, input).catch(function () {});
     });
@@ -227,7 +249,7 @@
     });
     row.append(name, input, save);
     field.appendChild(row);
-    if (help) field.appendChild(paragraph("field-desc", help));
+    if (help) field.appendChild(describedParagraph("field-desc", help, helpId));
     return field;
   }
 
@@ -246,6 +268,8 @@
     input.value = configValue(key);
     input.autocomplete = "off";
     input.spellcheck = false;
+    const helpId = helpIdFor(key);
+    if (help) input.setAttribute("aria-describedby", helpId);
     const save = button("Save", "secondary", function () {
       saveKey(key, input.value, input).catch(function () {});
     });
@@ -257,7 +281,7 @@
     });
     row.append(name, input, save);
     field.appendChild(row);
-    if (help) field.appendChild(paragraph("field-desc", help));
+    if (help) field.appendChild(describedParagraph("field-desc", help, helpId));
     return field;
   }
 
@@ -274,6 +298,8 @@
     input.step = "0.05";
     input.value = String(Number(configValue(key) || 0.95));
     input.setAttribute("aria-label", label);
+    const helpId = helpIdFor(key);
+    if (help) input.setAttribute("aria-describedby", helpId);
     input.addEventListener("input", function () {
       const alpha = Number(input.value);
       value.textContent = Math.round(alpha * 100) + "%";
@@ -284,7 +310,7 @@
     });
     row.append(name, input, value);
     field.appendChild(row);
-    if (help) field.appendChild(paragraph("field-desc", help));
+    if (help) field.appendChild(describedParagraph("field-desc", help, helpId));
     return field;
   }
 
@@ -414,8 +440,9 @@
 
     // Per-folder memory: stored in the account or local only.
     const folders = div("field folder-memory");
-    folders.appendChild(paragraph("field-desc",
-      "Remember this folder's meetings: transcripts, answers and summaries are stored in your account."));
+    folders.appendChild(describedParagraph("field-desc",
+      "Remember this folder's meetings: transcripts, answers and summaries are stored in your account.",
+      "settings-folder-memory-desc"));
     const list = div("folder-memory-list");
     list.id = "settings-folder-memory";
     folders.appendChild(list);
@@ -455,13 +482,17 @@
     const input = document.createElement("input");
     input.type = "checkbox";
     input.checked = folder.memory !== false;
+    input.setAttribute("role", "switch");
+    input.setAttribute("aria-checked", input.checked ? "true" : "false");
     input.setAttribute("aria-label", "Remember meetings in " + (folder.name || "this folder"));
+    input.setAttribute("aria-describedby", "settings-folder-memory-desc");
     const track = span("toggle-track");
     track.appendChild(span("toggle-thumb"));
     const state = span("toggle-state", input.checked ? "On" : "Off");
     toggle.append(input, track, state);
     input.addEventListener("change", function () {
       const wanted = input.checked;
+      input.setAttribute("aria-checked", wanted ? "true" : "false");
       input.disabled = true;
       api.invoke("folder_set_memory", { id: folder.id, memory: wanted }).then(function () {
         folder.memory = wanted;
@@ -469,6 +500,7 @@
         setStatus("Saved " + (folder.name || "folder") + ".", true);
       }).catch(function (err) {
         input.checked = !wanted;
+        input.setAttribute("aria-checked", input.checked ? "true" : "false");
         state.textContent = input.checked ? "On" : "Off";
         setStatus("Could not save " + (folder.name || "folder") + ": " + err, false);
       }).finally(function () {
@@ -542,6 +574,8 @@
       input.placeholder = "Not set";
       input.autocomplete = "off";
       input.spellcheck = false;
+      const helpId = helpIdFor(entry.key);
+      if (entry.description) input.setAttribute("aria-describedby", helpId);
       input.addEventListener("keydown", function (event) {
         if (event.key === "Enter") {
           event.preventDefault();
@@ -556,7 +590,7 @@
       });
       row.append(name, input);
       field.appendChild(row);
-      if (entry.description) field.appendChild(paragraph("field-desc", entry.description));
+      if (entry.description) field.appendChild(describedParagraph("field-desc", entry.description, helpId));
       hosts.shortcuts.appendChild(field);
     });
   }
@@ -655,14 +689,22 @@
           code.textContent = signIn.code.userCode;
           card.appendChild(code);
         }
-        if (signIn.failed) card.appendChild(paragraph("field-error", signIn.failed));
+        let errorId = "";
+        if (signIn.failed) {
+          errorId = "settings-signin-error";
+          const error = describedParagraph("field-error", signIn.failed, errorId);
+          error.setAttribute("role", "alert");
+          card.appendChild(error);
+        }
         const actions = div("actions");
         if (signIn.code && signIn.code.verificationUriComplete) {
-          actions.appendChild(button("Open the sign-in page", "primary", function () {
+          const open = button("Open the sign-in page", "primary", function () {
             api.invoke("open_url", { url: signIn.code.verificationUriComplete }).catch(function (err) {
               setStatus("Could not open the sign-in page: " + err, false);
             });
-          }));
+          });
+          if (errorId) open.setAttribute("aria-describedby", errorId);
+          actions.appendChild(open);
         }
         actions.appendChild(button("Cancel", "secondary", cancelSignIn));
         card.appendChild(actions);

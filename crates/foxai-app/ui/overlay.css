@@ -1,10 +1,14 @@
 /* The FinalClues overlay: one transparent, always-on-top window.
  *
- * Only the tokens from theme.css are used (no invented colours); spacing is
- * the 4/8 scale (4, 8, 12, 16, 24). The window itself is transparent — the
- * panel paints a translucent dark background whose alpha follows
- * `ui.opacity` (`--panel-alpha`). Inner surfaces derive their alpha from the
- * same variable so they fade together; there is no backdrop blur. */
+ * Styled to the coss design language (dark-first). Only tokens from theme.css
+ * are used (no invented colours): the type ramp (--text-*), the radius scale
+ * (--radius-sm/md/lg), the control heights (--control-*) and the focus ring
+ * (--focus-ring). Spacing is the 4/8 scale (4, 8, 12, 16, 24).
+ *
+ * The window itself is transparent — the panel paints a translucent dark
+ * background whose alpha follows `ui.opacity` (`--panel-alpha`). Inner surfaces
+ * derive their alpha from the same variable so they fade together; there is no
+ * backdrop blur. */
 
 :root {
   --space-1: 4px;
@@ -14,6 +18,8 @@
   --space-6: 24px;
   /* ui.opacity, replaced at runtime by the panel-opacity event. */
   --panel-alpha: 95%;
+  /* One spinner timing for every loader (coss Spinner is `animate-spin`). */
+  --spinner-duration: 1s;
 }
 
 * {
@@ -31,7 +37,7 @@ body {
 body {
   color: var(--foreground);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-base);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
@@ -45,12 +51,13 @@ body {
 .panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
   width: 100vw;
   max-height: var(--max-height, 720px);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
-  border-radius: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
   /* The panel surface and every inner surface share one alpha chain, so the
      whole window fades together when ui.opacity changes. */
   --panel-surface-alpha: calc(var(--panel-alpha) * 0.92);
@@ -62,9 +69,9 @@ body {
   --code-surface: color-mix(in srgb, var(--card) var(--code-alpha), transparent);
   background: color-mix(in srgb, var(--background) var(--panel-surface-alpha), transparent);
   transition: background-color 200ms;
-  /* Keeps text readable when a bright window is behind the panel. */
-  --muted-foreground: oklch(0.86 0 0);
-  text-shadow: 0 1px 2px rgb(0 0 0 / 85%);
+  /* Secondary text must stay readable on glass over bright windows. */
+  --muted-foreground: color-mix(in srgb, var(--foreground) 76%, transparent);
+  text-shadow: var(--overlay-text-shadow);
   overflow: hidden;
 }
 
@@ -88,6 +95,11 @@ html:not(.is-live-meeting) .panel.is-active {
   transition: none;
 }
 
+/* Nothing to listen to or clear until there is an account. */
+.panel:has(.card[data-kind="signed-out"]) :is(#listen-button, #clear-button) {
+  display: none;
+}
+
 /* ── Status bar ────────────────────────────────────────────────────────── */
 
 /* One slim row: back/brand or breadcrumb on the left, status and actions on
@@ -96,7 +108,7 @@ html:not(.is-live-meeting) .panel.is-active {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 28px;
+  min-height: var(--control-sm);
   flex: 0 0 auto;
   cursor: grab;
 }
@@ -115,14 +127,14 @@ html:not(.is-live-meeting) .panel.is-active {
 }
 
 .brand-name {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--foreground);
   user-select: none;
 }
 
 /* FinalClues › meeting name › current question. The middle crumb shrinks
- * first; both crumbs keep their full text in a title tooltip. */
+ * first; both crumbs keep their full text in a tooltip. */
 .breadcrumb {
   display: flex;
   align-items: center;
@@ -138,7 +150,7 @@ html:not(.is-live-meeting) .panel.is-active {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .crumb-root {
@@ -165,16 +177,21 @@ html:not(.is-live-meeting) .panel.is-active {
   color: var(--primary);
 }
 
+/* coss Badge, outline variant. */
 .readonly-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-1);
+  min-width: 20px;
+  height: 20px;
   flex: 0 0 auto;
-  padding: 1px var(--space-1);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--inner-surface);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--input) 32%, transparent);
   color: var(--muted-foreground);
+  font-size: var(--text-xs);
 }
 
 .status {
@@ -192,10 +209,10 @@ html:not(.is-live-meeting) .panel.is-active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: var(--control-sm);
+  height: var(--control-sm);
   flex: 0 0 auto;
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   color: var(--muted-foreground);
   cursor: default;
 }
@@ -241,8 +258,10 @@ html:not(.is-live-meeting) .panel.is-active {
   background: var(--primary);
 }
 
-.status-icon[data-mode="connecting"] .status-glyph {
-  animation: spin 1.4s linear infinite;
+/* coss Spinner: a single glyph rotating at one speed. */
+.status-icon[data-mode="connecting"] .status-glyph,
+.spinner {
+  animation: spin var(--spinner-duration) linear infinite;
 }
 
 .status-icon[data-mode="connecting"] .connection-dot {
@@ -259,33 +278,63 @@ html:not(.is-live-meeting) .panel.is-active {
 }
 
 /* Compact indicators keep the slow-transcription, stealth and out-of-credits
- * states reachable without visible labels. */
+ * states reachable without visible labels. coss Badge anatomy; the modifiers
+ * below are the coss variants (info / success / warning / error / outline). */
 .status-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  gap: 2px;
+  min-width: 20px;
+  height: 20px;
   flex: 0 0 auto;
-  border-radius: var(--radius);
+  padding: 0 var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: var(--inner-surface);
   color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.status-badge-info {
+  background: color-mix(in srgb, var(--info) 16%, transparent);
+  color: var(--info-foreground);
+}
+
+.status-badge-success {
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--success-foreground);
 }
 
 .status-badge-warning {
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  color: var(--warning-foreground);
+}
+
+.status-badge-error {
+  background: color-mix(in srgb, var(--destructive) 16%, transparent);
   color: var(--destructive);
+}
+
+.status-badge-outline {
+  border-color: var(--input);
+  background: color-mix(in srgb, var(--input) 32%, transparent);
+  color: var(--foreground);
 }
 
 /* A subtle count of earlier meetings whose notes were used for this turn. */
 .memory-chip {
   width: auto;
   gap: 3px;
-  padding: 0 5px;
-  color: var(--primary);
+  padding: 0 6px;
+  background: color-mix(in srgb, var(--info) 16%, transparent);
+  color: var(--info-foreground);
 }
 
 .memory-chip-count {
-  font-size: 10px;
+  font-size: var(--text-xs);
   font-weight: 700;
   line-height: 1;
 }
@@ -346,18 +395,85 @@ button {
   font: inherit;
 }
 
+/* coss Button anatomy: a fixed control height, a 6px radius, a medium weight
+ * and a subtle shadow. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: var(--control-md);
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms, border-color 120ms, color 120ms, box-shadow 120ms;
+}
+
+.button-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.button-primary:hover {
+  background: color-mix(in srgb, var(--primary) 90%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 90%, transparent);
+}
+
+/* coss `outline`: an opaque input border on a faint input fill. */
+.button-secondary {
+  background: color-mix(in srgb, var(--input) 32%, transparent);
+  border-color: var(--input);
+  color: var(--foreground);
+}
+
+.button-secondary:hover {
+  background: color-mix(in srgb, var(--input) 64%, transparent);
+}
+
+/* coss `destructive-outline`. */
+.button-danger {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--destructive) 32%, var(--input));
+  color: var(--destructive);
+}
+
+.button-danger:hover {
+  background: color-mix(in srgb, var(--destructive) 8%, transparent);
+  border-color: color-mix(in srgb, var(--destructive) 48%, var(--input));
+}
+
+.button:disabled {
+  opacity: 0.64;
+  pointer-events: none;
+  box-shadow: none;
+}
+
+.button.copied {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+/* coss icon button: square, control height. */
 .icon-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: var(--control-sm);
+  height: var(--control-sm);
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted-foreground);
   cursor: pointer;
+  transition: background-color 120ms, border-color 120ms, color 120ms;
 }
 
 .icon-button:hover {
@@ -370,56 +486,110 @@ button {
   background: var(--inner-surface-strong);
 }
 
-.button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 5px var(--space-3);
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.button-primary {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-foreground);
-}
-
-.button-primary:hover {
-  opacity: 0.9;
-}
-
-.button-secondary {
-  background: transparent;
-  border-color: var(--border);
-  color: var(--foreground);
-}
-
-.button-secondary:hover {
-  background: var(--inner-surface);
-}
-
-.button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.button.copied {
-  border-color: var(--primary);
-  color: var(--primary);
+.icon-button:disabled {
+  opacity: 0.64;
+  pointer-events: none;
 }
 
 :focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* ── Tooltips ──────────────────────────────────────────────────────────── */
+
+/* A CSS-only tooltip for icon buttons and badges: `data-tooltip` carries the
+ * text, the pseudo element paints it. It shows after a short delay on hover
+ * and, for the focusable badges, on keyboard focus. No JS, no library. */
+[data-tooltip] {
+  position: relative;
+}
+
+/* An empty tooltip (a crumb without text) never paints. */
+[data-tooltip=""]::after {
+  content: none;
+}
+
+[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%) translateY(2px);
+  max-width: 260px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--popover) 96%, transparent);
+  color: var(--popover-foreground);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  text-shadow: none;
+  white-space: pre-line;
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 120ms ease, transform 120ms ease;
+  transition-delay: 0ms;
+}
+
+[data-tooltip]:hover::after,
+[data-tooltip]:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  transition-delay: 400ms;
+}
+
+/* Elements that sit at an edge anchor their tooltip inward, so it is never
+ * clipped by the panel: the toolbar and status group on the right, the
+ * action rows on the right, and the back button on the left. */
+.toolbar [data-tooltip]::after,
+.status [data-tooltip]::after,
+.home-actions [data-tooltip]::after,
+.mode-toast [data-tooltip]::after,
+.meeting-actions [data-tooltip]::after,
+.meeting-group-actions [data-tooltip]::after,
+.card-actions [data-tooltip]::after {
+  left: auto;
+  right: 0;
+  transform: translateY(2px);
+}
+
+.toolbar [data-tooltip]:hover::after,
+.toolbar [data-tooltip]:focus-visible::after,
+.status [data-tooltip]:hover::after,
+.status [data-tooltip]:focus-visible::after,
+.home-actions [data-tooltip]:hover::after,
+.home-actions [data-tooltip]:focus-visible::after,
+.mode-toast [data-tooltip]:hover::after,
+.mode-toast [data-tooltip]:focus-visible::after,
+.meeting-actions [data-tooltip]:hover::after,
+.meeting-actions [data-tooltip]:focus-visible::after,
+.meeting-group-actions [data-tooltip]:hover::after,
+.meeting-group-actions [data-tooltip]:focus-visible::after,
+.card-actions [data-tooltip]:hover::after,
+.card-actions [data-tooltip]:focus-visible::after {
+  transform: translateY(0);
+}
+
+.statusbar > [data-tooltip]:first-child::after {
+  left: 0;
+  transform: translateY(2px);
+}
+
+.statusbar > [data-tooltip]:first-child:hover::after,
+.statusbar > [data-tooltip]:first-child:focus-visible::after {
+  transform: translateY(0);
 }
 
 /* ── Cards (edge states) ───────────────────────────────────────────────── */
 
+/* coss Alert anatomy: an opaque border, a faint tone fill, an icon column. */
 .cards {
   display: flex;
   flex-direction: column;
@@ -430,20 +600,30 @@ button {
 .card {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
-  border-radius: 12px;
-  background: var(--inner-surface);
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--input) 32%, transparent);
+  box-shadow: var(--shadow-xs);
+  color: var(--card-foreground);
+  font-size: var(--text-sm);
+}
+
+.card[data-tone="info"] {
+  border-color: color-mix(in srgb, var(--info) 32%, var(--border));
+  background: color-mix(in srgb, var(--info) 8%, transparent);
 }
 
 .card[data-tone="warning"] {
-  border-color: color-mix(in srgb, var(--destructive) 45%, var(--border));
+  border-color: color-mix(in srgb, var(--warning) 32%, var(--border));
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
 }
 
 .card[data-tone="idle"] {
   border-color: transparent;
   background: transparent;
+  box-shadow: none;
   padding: 0;
   align-items: center;
 }
@@ -452,16 +632,20 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   flex: 0 0 auto;
-  border-radius: 50%;
+  border-radius: var(--radius-sm);
   background: var(--inner-surface-strong);
-  color: var(--primary);
+  color: var(--muted-foreground);
+}
+
+.card[data-tone="info"] .card-icon {
+  color: var(--info);
 }
 
 .card[data-tone="warning"] .card-icon {
-  color: var(--destructive);
+  color: var(--warning);
 }
 
 .card-body {
@@ -471,39 +655,40 @@ button {
 
 .card-message {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-base);
   font-weight: 600;
   color: var(--foreground);
 }
 
 .card-hint {
   margin: var(--space-1) 0 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted-foreground);
 }
 
-/* Notes-mode hint: informational, never red, with a real switch button. */
+/* Notes-mode hint: informational, never red, with a real switch button.
+ * coss Alert, info variant. */
 .mode-toast {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   flex: 0 0 auto;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
-  border-radius: 12px;
-  background: var(--inner-surface);
+  border: 1px solid color-mix(in srgb, var(--info) 32%, var(--border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--info) 8%, transparent);
 }
 
 .mode-toast-icon {
   display: inline-flex;
-  color: var(--primary);
+  color: var(--info);
   flex: 0 0 auto;
 }
 
 .mode-toast-text {
   margin: 0;
   flex: 1 1 auto;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--foreground);
 }
 
@@ -513,10 +698,11 @@ button {
 
 .card-hint code,
 .tab-hint code,
-.signin code {
+.signin code,
+.empty-description code {
   padding: 1px var(--space-1);
   border: 1px solid var(--border);
-  border-radius: var(--space-1);
+  border-radius: var(--radius-sm);
   background: var(--inner-surface-strong);
   font-family: var(--font-mono);
   font-size: 0.92em;
@@ -534,7 +720,7 @@ button {
 
 .card-error {
   margin: var(--space-2) 0 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--destructive);
 }
 
@@ -545,7 +731,7 @@ button {
 
 .signin-label {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted-foreground);
 }
 
@@ -556,13 +742,13 @@ button {
   margin: var(--space-1) 0 var(--space-2);
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   background: var(--inner-surface-strong);
 }
 
 .signin-code-value {
   font-family: var(--font-mono);
-  font-size: 18px;
+  font-size: var(--text-xl);
   font-weight: 700;
   letter-spacing: 0.12em;
   color: var(--foreground);
@@ -571,7 +757,7 @@ button {
 
 .signin-status {
   margin: var(--space-2) 0 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted-foreground);
 }
 
@@ -614,7 +800,7 @@ button {
 
 .heard-line {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-base);
   line-height: 1.45;
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
@@ -631,8 +817,13 @@ button {
 /* No boxes or side bars: the words get the whole width, and a hairline
  * separates what to say from the details. */
 .detail {
+  flex: 0 1 auto;
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
   padding-top: var(--space-2);
-  border-top: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent);
+  border-top: 1px solid var(--border);
 }
 
 .say {
@@ -644,8 +835,8 @@ button {
 .say-body {
   overflow-y: auto;
   min-height: 0;
-  font-size: 17px;
-  line-height: 1.55;
+  font-size: var(--text-lg);
+  line-height: 1.45;
   color: var(--foreground);
 }
 
@@ -653,9 +844,8 @@ button {
 .say-empty {
   margin: 0;
   padding: var(--space-2) 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--muted-foreground);
-  font-style: italic;
 }
 
 .ask-bar {
@@ -670,15 +860,16 @@ button {
   min-width: 0;
 }
 
+/* coss Alert, error variant. */
 .say-error {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
   margin-top: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid color-mix(in srgb, var(--destructive) 55%, var(--border));
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--destructive) 32%, var(--border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--destructive) 8%, transparent);
   flex: 0 0 auto;
 }
 
@@ -689,63 +880,77 @@ button {
 
 .say-error-message {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--foreground);
 }
 
 .say-error-hint {
   margin: var(--space-1) 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted-foreground);
 }
 
 /* ── Detail tabs ───────────────────────────────────────────────────────── */
 
-.detail {
-  flex: 0 1 auto;
-  min-height: 200px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
+/* coss Tabs, underline variant: no track, a 2px primary indicator under the
+ * active tab. The indicator is drawn with the tab's ::after. */
 .tabs {
   display: flex;
+  align-items: center;
   align-self: flex-start;
   gap: 2px;
   flex: 0 0 auto;
-  padding: 2px;
-  border-radius: 999px;
-  background: var(--inner-surface);
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted-foreground);
 }
 
 .tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--space-1);
-  padding: 4px var(--space-2);
+  height: var(--control-sm);
+  padding: 0 var(--space-3);
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: 500;
   cursor: pointer;
+  transition: color 120ms, background-color 120ms;
 }
 
 .tab:hover {
-  background: var(--inner-surface-strong);
+  background: color-mix(in srgb, var(--accent) 50%, transparent);
   color: var(--foreground);
 }
 
 .tab[aria-selected="true"] {
-  background: var(--inner-surface-strong);
+  background: transparent;
   color: var(--foreground);
+}
+
+.tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
 }
 
 .tab[data-has-content="true"]:not([aria-selected="true"])::after {
   content: "";
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
   width: 4px;
   height: 4px;
   border-radius: 50%;
@@ -765,15 +970,15 @@ button {
   min-height: 0;
   overflow-y: auto;
   padding: var(--space-2);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--inner-surface);
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: var(--detail-size, var(--text-base));
+  line-height: 1.45;
 }
 
 .tab-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--muted-foreground);
   font-style: italic;
 }
@@ -831,7 +1036,7 @@ button {
 
 .markdown code {
   padding: 0.1em 0.3em;
-  border-radius: var(--space-1);
+  border-radius: var(--radius-sm);
   background: var(--inner-surface-strong);
   font-family: var(--font-mono);
   font-size: 0.92em;
@@ -841,7 +1046,7 @@ button {
   margin: var(--space-2) 0;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   background: var(--code-surface);
   line-height: 1.4;
   /* The overlay never scrolls sideways: code wraps. */
@@ -859,7 +1064,7 @@ button {
   margin: var(--space-2) 0;
   padding: var(--space-2) var(--space-3);
   border-left: 3px solid var(--muted-foreground);
-  border-radius: 0 var(--radius) var(--radius) 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
   background: var(--inner-surface);
   color: var(--muted-foreground);
 }
@@ -889,10 +1094,10 @@ button {
   margin-left: var(--space-2);
   padding: 1px var(--space-1);
   border: 1px solid var(--border);
-  border-radius: var(--space-1);
+  border-radius: var(--radius-sm);
   background: var(--inner-surface-strong);
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
@@ -929,7 +1134,7 @@ button {
 .mermaid-block {
   margin: var(--space-2) 0;
   padding: var(--space-2);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   background: var(--inner-surface);
   text-align: center;
   overflow-x: auto;
@@ -1018,16 +1223,6 @@ button {
   }
 }
 
-/* Secondary text must stay readable on glass over bright windows. */
-.panel {
-  --muted-foreground: color-mix(in srgb, var(--foreground) 76%, transparent);
-}
-
-/* Nothing to listen to or clear until there is an account. */
-.panel:has(.card[data-kind="signed-out"]) :is(#listen-button, #clear-button) {
-  display: none;
-}
-
 /* ── Permission checklist ─────────────────────────────────────────────── */
 
 .card[data-kind="permissions"] .card-icon { display: none; }
@@ -1037,7 +1232,7 @@ button {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) 0;
-  border-top: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+  border-top: 1px solid var(--border);
 }
 .permission-icon {
   display: grid;
@@ -1054,10 +1249,10 @@ button {
 }
 .permission[data-state="denied"] .permission-icon { color: var(--destructive); }
 .permission-text { flex: 1 1 auto; min-width: 0; }
-.permission-name { margin: 0; font-size: 13px; font-weight: 600; }
-.permission-why { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.permission-name { margin: 0; font-size: var(--text-base); font-weight: 600; }
+.permission-why { margin: 0; font-size: var(--text-sm); color: var(--muted-foreground); }
 .permission-actions { display: flex; gap: var(--space-2); flex: 0 0 auto; }
-.permission-done { margin: 0; font-size: 12px; color: var(--muted-foreground); }
+.permission-done { margin: 0; font-size: var(--text-sm); color: var(--muted-foreground); }
 
 /* ── Stealth mode and the shortcut list ───────────────────────────────── */
 
@@ -1067,9 +1262,33 @@ button {
 }
 .help { flex: 0 1 auto; flex-direction: column; min-height: 0; overflow-y: auto; }
 .help-list { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-1) var(--space-4); }
-.help-row { display: flex; justify-content: space-between; gap: var(--space-2); font-size: 12px; }
+.help-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .help-row span { color: var(--muted-foreground); }
-kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
+
+/* coss Kbd: a small raised key cap. */
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 20px;
+  height: 20px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* A key hint inside a button borrows the button's own colour. */
+.button kbd {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  color: inherit;
+}
 
 /* Scrolling is by shortcut, since the mouse clicks through: no scroll bars. */
 ::-webkit-scrollbar {
@@ -1084,24 +1303,9 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
   color: var(--primary);
 }
 
-/* Dense enough for a whole answer and its code on one screen. */
-.panel {
-  gap: var(--space-2);
-}
-
-.say-body {
-  font-size: 15px;
-  line-height: 1.45;
-}
-
 .say-body :is(p, ul, ol),
 .tab-panel :is(p, ul, ol, pre, h1, h2, h3) {
   margin-block: 0 var(--space-2);
-}
-
-.tab-panel {
-  font-size: var(--detail-size, 13px);
-  line-height: 1.45;
 }
 
 .tab-panel :is(pre, code) {
@@ -1111,34 +1315,35 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
   overflow-wrap: anywhere;
 }
 
+/* The answer's sections as a coss segmented control. */
 .sections {
   display: flex;
   flex: 0 0 auto;
   align-self: flex-start;
   max-width: 100%;
   overflow-x: auto;
-  border: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
-  border-radius: 8px;
-  background: var(--inner-surface);
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--muted);
 }
 
 .sections button {
-  padding: 4px 12px;
+  height: 24px;
+  padding: 0 var(--space-2);
   border: 0;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted-foreground);
-  font: 600 12px var(--font-sans);
+  font: 500 var(--text-sm) var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
 }
 
-.sections button + button {
-  border-left: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
-}
-
 .sections button[aria-pressed="true"] {
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: var(--shadow-xs);
   text-shadow: none;
 }
 
@@ -1194,20 +1399,14 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
 
 .home-title {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--text-xl);
   font-weight: 700;
   line-height: 1.2;
 }
 
 .home-subtitle {
   margin: var(--space-1) 0 0;
-  font-size: 11.5px;
-  color: var(--muted-foreground);
-}
-
-.home-empty {
-  margin: var(--space-2) 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted-foreground);
 }
 
@@ -1245,7 +1444,7 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
 }
 
 .meeting-folder-name {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1256,7 +1455,7 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
 }
 
 .meeting-count {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   color: var(--muted-foreground);
   opacity: 0.8;
 }
@@ -1274,13 +1473,13 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-2);
-  border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
-  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   background: var(--inner-surface);
 }
 
 .meeting-row:hover {
-  border-color: color-mix(in srgb, var(--foreground) 22%, transparent);
+  border-color: var(--input);
 }
 
 .meeting-open {
@@ -1292,7 +1491,7 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
   min-width: 0;
   padding: var(--space-1) var(--space-1);
   border: 0;
-  border-radius: var(--space-1);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -1308,7 +1507,7 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--foreground);
 }
@@ -1318,26 +1517,18 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted-foreground);
 }
 
 .meeting-folder-select {
   max-width: 110px;
   padding: 2px var(--space-1);
-  border: 1px solid var(--border);
-  border-radius: var(--space-1);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-sm);
   background: var(--inner-surface-strong);
   color: var(--muted-foreground);
-  font: 11px var(--font-sans);
-}
-
-.group-empty {
-  margin: 0;
-  padding: 0 var(--space-2) var(--space-1);
-  font-size: 11.5px;
-  color: var(--muted-foreground);
-  font-style: italic;
+  font: var(--text-xs) var(--font-sans);
 }
 
 .inline-edit,
@@ -1361,7 +1552,7 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
 
 .inline-confirm-text {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--foreground);
 }
 
@@ -1381,28 +1572,83 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
   align-items: center;
 }
 
-.call-prompt .card-actions kbd {
-  margin-left: var(--space-1);
-  padding: 0 3px;
-  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-  border-radius: 3px;
-  font-size: 10px;
-  font-weight: 600;
-  opacity: 0.8;
+/* ── Empty states (coss Empty) ─────────────────────────────────────────── */
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
 }
 
-/* Danger button (delete confirmation). */
-.button-danger {
-  background: transparent;
-  border-color: color-mix(in srgb, var(--destructive) 55%, var(--border));
-  color: var(--destructive);
+.empty-media {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--inner-surface-strong);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
 }
 
-.button-danger:hover {
-  background: var(--destructive);
-  border-color: var(--destructive);
-  color: var(--destructive-foreground);
+.empty-media::before,
+.empty-media::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid var(--border);
+  border-radius: inherit;
+  background: var(--inner-surface-strong);
 }
+
+.empty-media::before {
+  transform: translate(-2px, 1px) rotate(-10deg) scale(0.84);
+  transform-origin: bottom left;
+}
+
+.empty-media::after {
+  transform: translate(2px, 1px) rotate(10deg) scale(0.84);
+  transform-origin: bottom right;
+}
+
+.empty-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  color: var(--foreground);
+}
+
+.empty-description {
+  margin: 0;
+  max-width: 34ch;
+  font-size: var(--text-sm);
+  color: var(--muted-foreground);
+}
+
+/* Inline empty text that is not a full Empty block. */
+.home-empty,
+.group-empty,
+.folder-picker-empty {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted-foreground);
+}
+
+.group-empty {
+  padding: 0 var(--space-2) var(--space-1);
+}
+
+/* ── Scrolling surfaces ───────────────────────────────────────────────── */
 
 /* The meetings list, the folder picker and Settings scroll with a visible,
  * thin bar. */
@@ -1438,30 +1684,32 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
   flex-wrap: wrap;
 }
 
-/* ── Folder picker (a small in-window dialog) ──────────────────────────── */
+/* ── Folder picker (a small in-window dialog, coss Dialog) ─────────────── */
 
 .folder-picker,
 .save-folder-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
-  border-radius: var(--radius);
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   background: var(--inner-surface-strong);
+  box-shadow: var(--shadow-lg);
 }
 
 .folder-picker-title,
 .save-folder-title {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-xl);
   font-weight: 700;
+  line-height: 1.2;
 }
 
 .folder-picker-hint,
 .save-folder-hint {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   color: var(--muted-foreground);
 }
 
@@ -1478,19 +1726,20 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  padding: var(--space-2);
-  border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
-  border-radius: var(--space-1);
+  height: var(--control-lg);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   background: var(--inner-surface);
   color: var(--foreground);
-  font: 600 12px var(--font-sans);
+  font: 500 var(--text-sm) var(--font-sans);
   text-align: left;
   cursor: pointer;
 }
 
 .folder-pick:hover,
 .folder-pick:focus-visible {
-  border-color: color-mix(in srgb, var(--foreground) 30%, transparent);
+  border-color: var(--input);
   background: var(--inner-surface-strong);
 }
 
@@ -1503,14 +1752,7 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
 }
 
 .folder-pick-count {
-  font-size: 11px;
-  color: var(--muted-foreground);
-}
-
-.folder-picker-empty {
-  margin: 0;
-  font-size: 11.5px;
-  font-style: italic;
+  font-size: var(--text-xs);
   color: var(--muted-foreground);
 }
 
@@ -1536,4 +1778,3 @@ kbd { font-family: var(--font-sans); font-weight: 600; white-space: nowrap; }
 .save-folder-panel .card-error {
   margin: 0;
 }
-

@@ -23,7 +23,7 @@
         <!-- One slim header row: brand or breadcrumb on the left, status and
              actions on the right. It stays draggable. -->
         <header class="statusbar">
-            <button id="back-button" class="icon-button" type="button" aria-label="Back" title="Back" hidden>
+            <button id="back-button" class="icon-button" type="button" aria-label="Back" data-tooltip="Back" hidden>
                 <span data-icon="arrow-left"></span>
             </button>
 
@@ -40,7 +40,7 @@
                 <span id="crumb-meeting" class="crumb crumb-meeting" hidden></span>
                 <span id="crumb-question-sep" class="crumb-sep" aria-hidden="true" hidden>›</span>
                 <span id="crumb-question" class="crumb crumb-question" hidden></span>
-                <span id="readonly-badge" class="readonly-badge" role="img" aria-label="Read-only saved meeting" title="Read-only saved meeting" hidden>
+                <span id="readonly-badge" class="readonly-badge" role="img" aria-label="Read-only saved meeting" data-tooltip="Read-only saved meeting" hidden>
                     <span data-icon="eye" data-size="12"></span>
                 </span>
             </nav>
@@ -48,28 +48,28 @@
             <div class="status">
                 <button id="mode-button" class="mode-button status-badge" type="button"
                         aria-pressed="false" aria-label="Assist mode" hidden
-                        title="Notes — transcribing only · Assist — live answers">
+                        data-tooltip="Notes — transcribing only · Assist — live answers">
                     <span data-icon="sparkles" data-size="14"></span>
                 </button>
-                <span id="connection" class="status-icon" data-state="connecting" role="status" aria-live="polite" tabindex="0" aria-label="Connecting…" title="Connecting…">
+                <span id="connection" class="status-icon" data-state="connecting" role="status" aria-live="polite" tabindex="0" aria-label="Connecting…" data-tooltip="Connecting…">
                     <span id="connection-glyph" class="status-glyph" aria-hidden="true">
                         <span data-icon="loader-circle" data-size="15"></span>
                     </span>
                     <span class="connection-dot" aria-hidden="true"></span>
                     <span id="connection-label" class="visually-hidden">Connecting…</span>
                 </span>
-                <span id="slow-speech-pill" class="status-badge status-badge-warning" role="img" tabindex="0" aria-label="Slow transcription" title="Slow transcription" hidden>
+                <span id="slow-speech-pill" class="status-badge status-badge-warning" role="img" tabindex="0" aria-label="Slow transcription" data-tooltip="Slow transcription" hidden>
                     <span data-icon="ear" data-size="14"></span>
                 </span>
-                <span id="memory-chip" class="status-badge memory-chip" role="img" tabindex="0" aria-label="Used notes from earlier meetings" title="Used notes from earlier meetings" hidden>
+                <span id="memory-chip" class="status-badge memory-chip" role="img" tabindex="0" aria-label="Used notes from earlier meetings" data-tooltip="Used notes from earlier meetings" hidden>
                     <span data-icon="notebook-text" data-size="14"></span>
                     <span id="memory-chip-count" class="memory-chip-count">0</span>
                 </span>
-                <span id="stealth-pill" class="status-badge" role="img" tabindex="0" aria-label="Stealth mode" title="Stealth mode" hidden>
+                <span id="stealth-pill" class="status-badge" role="img" tabindex="0" aria-label="Stealth mode" data-tooltip="Stealth mode" hidden>
                     <span data-icon="eye-off" data-size="14"></span>
                 </span>
                 <span id="balance-warning" class="status-badge status-badge-warning" hidden>
-                    <button id="balance-add" class="status-badge-button" type="button" aria-label="Out of credits — add credits" title="Out of credits — add credits">
+                    <button id="balance-add" class="status-badge-button" type="button" aria-label="Out of credits — add credits" data-tooltip="Out of credits — add credits">
                         <span data-icon="wallet" data-size="14"></span>
                     </button>
                     <span id="balance-text" class="visually-hidden">Out of credits</span>
@@ -77,25 +77,25 @@
             </div>
 
             <div class="toolbar">
-                <span id="toast" class="icon-button shot-flash" role="status" title="Screenshot taken" aria-label="Screenshot taken" hidden>
+                <span id="toast" class="icon-button shot-flash" role="status" data-tooltip="Screenshot taken" aria-label="Screenshot taken" hidden>
                     <span data-icon="camera"></span>
                 </span>
-                <button id="listen-button" class="icon-button" type="button" aria-label="Start listening" title="Start listening">
+                <button id="listen-button" class="icon-button" type="button" aria-label="Start listening" data-tooltip="Start listening">
                     <span data-icon="mic-off"></span>
                 </button>
-                <button id="clear-button" class="icon-button" type="button" aria-label="Clear the session" title="Clear the session">
+                <button id="clear-button" class="icon-button" type="button" aria-label="Clear the session" data-tooltip="Clear the session">
                     <span data-icon="trash-2"></span>
                 </button>
-                <button id="settings-button" class="icon-button" type="button" aria-label="Open settings" title="Settings">
+                <button id="settings-button" class="icon-button" type="button" aria-label="Open settings" data-tooltip="Settings">
                     <span data-icon="settings"></span>
                 </button>
-                <button id="end-meeting-button" class="icon-button" type="button" aria-label="End meeting" title="End meeting" hidden>
+                <button id="end-meeting-button" class="icon-button" type="button" aria-label="End meeting" data-tooltip="End meeting" hidden>
                     <span data-icon="log-out"></span>
                 </button>
-                <button id="save-folder-button" class="icon-button" type="button" aria-label="Save as folder" title="Save as folder" hidden>
+                <button id="save-folder-button" class="icon-button" type="button" aria-label="Save as folder" data-tooltip="Save as folder" hidden>
                     <span data-icon="folder"></span>
                 </button>
-                <button id="hide-button" class="icon-button" type="button" aria-label="Hide the overlay" title="Hide the overlay">
+                <button id="hide-button" class="icon-button" type="button" aria-label="Hide the overlay" data-tooltip="Hide the overlay">
                     <span data-icon="x"></span>
                 </button>
             </div>
@@ -111,7 +111,7 @@
             <span class="mode-toast-icon" data-icon="pencil-line" data-size="14"></span>
             <p id="mode-toast-text" class="mode-toast-text">Switch to Assist to ask</p>
             <button id="mode-toast-switch" class="button button-secondary" type="button">Switch to Assist</button>
-            <button id="mode-toast-dismiss" class="icon-button" type="button" aria-label="Dismiss" title="Dismiss">
+            <button id="mode-toast-dismiss" class="icon-button" type="button" aria-label="Dismiss" data-tooltip="Dismiss">
                 <span data-icon="x" data-size="14"></span>
             </button>
         </div>
@@ -141,7 +141,7 @@
                     </button>
                     <button id="folder-meeting-button" class="button button-secondary" type="button"
                             aria-haspopup="dialog"
-                            title="Pick or create a folder, then start a meeting in it">
+                            data-tooltip="Pick or create a folder, then start a meeting in it">
                         <span data-icon="folder" data-size="14"></span>Folder meeting
                     </button>
                 </div>
@@ -164,9 +164,13 @@
                 </div>
             </div>
 
-            <p id="home-empty" class="home-empty" hidden>
-                No meetings yet. Press <strong>Quick meeting</strong> (or <code>fclues listen</code>) to start one.
-            </p>
+            <div id="home-empty" class="home-empty empty" hidden>
+                <div class="empty-media" aria-hidden="true"><span data-icon="calendar" data-size="18"></span></div>
+                <p class="empty-title">No meetings yet</p>
+                <p class="empty-description">
+                    Press <strong>Quick meeting</strong> (or <code>fclues listen</code>) to start one.
+                </p>
+            </div>
             <div id="home-error" class="card-error" role="alert" hidden></div>
             <div id="meeting-list" class="meeting-list" aria-live="polite"></div>
             <div class="home-footer">
