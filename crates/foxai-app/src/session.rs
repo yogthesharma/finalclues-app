@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use foxai_capture::meeting::DetectedCall;
 use foxai_capture::permissions::{self, Permission};
@@ -40,6 +40,24 @@ use crate::windows;
 /// How long a folder meeting waits for its cloud folder before starting
 /// without one (the queue reconciles it later).
 const FOLDER_CREATE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How often the background sync thread pulls server folders and meetings.
+const PULL_INTERVAL: Duration = Duration::from_secs(120);
+/// Shortest gap between two pulls, however often the UI asks for one.
+const PULL_MIN_GAP: Duration = Duration::from_secs(15);
+/// How often the sync thread wakes up to flush the queue and check for a pull.
+const CLOUD_TICK: Duration = Duration::from_secs(3);
+
+/// What one server pull attempt did, so the sync loop can schedule the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PullAttempt {
+    /// Not signed in: nothing was called.
+    SignedOut,
+    /// The server view was applied (or matched the local one).
+    Done,
+    /// The pull failed; local data is untouched and the next tick retries.
+    Failed,
+}
 
 /// How the supervisor should continue after a session ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,6 +398,8 @@ pub struct Session {
     rates: ModeRatesCache,
     voice_listening: AtomicBool,
     connected: AtomicBool,
+    /// Set when the UI asked for a server pull; the sync thread clears it.
+    pull_requested: AtomicBool,
     /// Wakes the supervisor so a Retry (or a fresh sign-in) reconnects at once
     /// instead of waiting for the next poll.
     retry: tokio::sync::Notify,
@@ -430,6 +450,7 @@ impl Session {
             rates: ModeRatesCache::default(),
             voice_listening: AtomicBool::new(false),
             connected: AtomicBool::new(false),
+            pull_requested: AtomicBool::new(false),
             retry: tokio::sync::Notify::new(),
             request_seq: AtomicU64::new(0),
         }
@@ -530,7 +551,12 @@ impl Session {
     // ── Meetings ──────────────────────────────────────────────────────────
 
     /// The home route's folders and meetings.
+    ///
+    /// Reading the list also asks the background sync thread for a pull, so a
+    /// folder or meeting added on the website shows up shortly after the home
+    /// route is opened (debounced; the request never blocks this call).
     pub fn meetings_view(&self) -> Result<MeetingsView, String> {
+        self.request_pull();
         let store = self
             .meetings
             .lock()
@@ -538,6 +564,54 @@ impl Session {
             .store
             .clone();
         store.list().map_err(|error| error.to_string())
+    }
+
+    /// Ask the background sync thread to pull fox-api soon (non-blocking).
+    pub fn request_pull(&self) {
+        self.pull_requested.store(true, Ordering::Release);
+    }
+
+    /// Clear a pending pull request; true when there was one.
+    fn take_pull_request(&self) -> bool {
+        self.pull_requested.swap(false, Ordering::AcqRel)
+    }
+
+    /// Reconcile the local store with fox-api (server → app).
+    ///
+    /// Called from the background sync thread: it must not hold the meetings
+    /// lock while fox-api is called, so the active meeting's id is taken first
+    /// and only local documents are written afterwards. A failed call leaves
+    /// local data untouched and is retried on the next tick.
+    fn pull_cloud(&self) -> PullAttempt {
+        if !self.auth.is_logged_in() {
+            return PullAttempt::SignedOut;
+        }
+        let active = self.active_meeting_id();
+        match self
+            .cloud
+            .pull(active.as_deref(), crate::meetings::now_millis())
+        {
+            Ok(outcome) => {
+                if outcome.changed {
+                    tracing::debug!(
+                        imported = outcome.imported,
+                        "cloud pull updated local meetings"
+                    );
+                    self.notify_meetings_changed();
+                }
+                PullAttempt::Done
+            }
+            Err(error) => {
+                tracing::warn!(error = %error, "cloud pull failed; will retry next tick");
+                PullAttempt::Failed
+            }
+        }
+    }
+
+    /// Tell the home route to re-read its folders and meetings.
+    fn notify_meetings_changed(&self) {
+        self.emitter
+            .emit(WindowTarget::All, "meetings-changed", serde_json::json!({}));
     }
 
     /// True while a meeting is being recorded.
@@ -702,22 +776,31 @@ impl Session {
     }
 
     /// Delete a meeting (ending it first when it is the active one).
+    ///
+    /// A meeting that streamed to the cloud is also deleted there; one that
+    /// only exists locally (memory-off folder) is never sent anywhere.
     pub fn delete_meeting(self: &Arc<Self>, id: &str) -> Result<MeetingsView, String> {
         if self.active_meeting_id().as_deref() == Some(id) {
             self.end_meeting();
         }
-        self.store()?
-            .delete(id)
-            .map_err(|error| error.to_string())?;
+        let store = self.store()?;
+        let cloud_id = store
+            .load(id)
+            .ok()
+            .filter(|meeting| meeting.cloud_started)
+            .and_then(|meeting| meeting.cloud_id);
+        store.delete(id).map_err(|error| error.to_string())?;
+        if let Some(cloud_id) = cloud_id {
+            self.cloud.enqueue_delete_meeting(&cloud_id);
+        }
         self.meetings_view()
     }
 
     /// Rename a meeting.
     pub fn rename_meeting(&self, id: &str, title: &str) -> Result<MeetingsView, String> {
-        let renamed = self
-            .store()?
-            .rename(id, title)
-            .map_err(|error| error.to_string())?;
+        let store = self.store()?;
+        let before = store.load(id).ok().map(|meeting| meeting.title);
+        let renamed = store.rename(id, title).map_err(|error| error.to_string())?;
         if let Some(active) = self
             .meetings
             .lock()
@@ -726,15 +809,25 @@ impl Session {
             .as_mut()
             && active.id == id
         {
-            *active = renamed;
+            *active = renamed.clone();
+        }
+        if before.as_deref() != Some(renamed.title.as_str())
+            && renamed.cloud_started
+            && let Some(cloud_id) = renamed.cloud_id.as_deref()
+        {
+            self.cloud.enqueue_rename_meeting(cloud_id, &renamed.title);
         }
         self.meetings_view()
     }
 
     /// Move a meeting into a folder (`None` gives it a hidden auto folder).
+    ///
+    /// When the meeting streamed to the cloud the move goes to fox-api too. A
+    /// folder with no cloud id yet is created first (the queue keeps the order),
+    /// so the move op only has to resolve the id when it runs.
     pub fn move_meeting(&self, id: &str, folder: Option<String>) -> Result<MeetingsView, String> {
-        let moved = self
-            .store()?
+        let store = self.store()?;
+        let moved = store
             .move_to_folder(id, folder)
             .map_err(|error| error.to_string())?;
         if let Some(active) = self
@@ -745,9 +838,21 @@ impl Session {
             .as_mut()
             && active.id == id
         {
-            *active = moved;
+            *active = moved.clone();
         }
         self.refresh_shown_meeting(id);
+        if moved.cloud_started
+            && let Some(cloud_id) = moved.cloud_id.as_deref()
+            && let Ok(Some(folder)) = store.folder(&moved.folder)
+        {
+            if folder.cloud_id.is_none() {
+                // Moving to "no folder" makes a fresh hidden auto folder; the
+                // server has no way to create an auto folder, so it becomes a
+                // named cloud folder (the same thing "save as folder" does).
+                self.cloud.enqueue_create(&folder.id, &folder.name);
+            }
+            self.cloud.enqueue_move_meeting(cloud_id, &folder.id);
+        }
         self.meetings_view()
     }
 
@@ -915,7 +1020,7 @@ impl Session {
                 Some(cloud_folder.id)
             }
             Ok(Ok(Err(error))) => {
-                tracing::warn!(error, folder = %folder.name, "could not create the cloud folder; starting without it");
+                tracing::warn!(error = %error, folder = %folder.name, "could not create the cloud folder; starting without it");
                 self.cloud.enqueue_create(&folder.id, &folder.name);
                 None
             }
@@ -2074,13 +2179,36 @@ pub async fn watch_credits(session: Arc<Session>) {
     }
 }
 
-/// Retry queued cloud folder changes every few seconds (C9). Failures back off
-/// on their own; this loop only asks the queue what is due.
+/// Retry queued cloud changes and reconcile with fox-api (C9).
+///
+/// Every tick flushes the push queue (failures back off on their own; this loop
+/// only asks the queue what is due). A pull runs at start-up, every
+/// [`PULL_INTERVAL`], and soon after the UI asked for one — but never closer
+/// together than [`PULL_MIN_GAP`] — and only while signed in. A failed pull is
+/// retried on the next tick; a signed-out start pulls as soon as the user signs
+/// in.
 pub fn spawn_cloud_loop(session: Arc<Session>) {
     std::thread::spawn(move || {
+        let mut last_pull: Option<Instant> = None;
         loop {
             session.cloud.flush(crate::meetings::now_millis());
-            std::thread::sleep(Duration::from_secs(3));
+            let since = last_pull
+                .map(|at: Instant| at.elapsed())
+                .unwrap_or(PULL_INTERVAL);
+            let wanted = session.take_pull_request();
+            if since >= PULL_INTERVAL || (wanted && since >= PULL_MIN_GAP) {
+                match session.pull_cloud() {
+                    PullAttempt::Done => last_pull = Some(Instant::now()),
+                    // A failure (or a signed-out start) is retried on the next
+                    // tick, so a network blip does not cost two minutes.
+                    PullAttempt::Failed | PullAttempt::SignedOut => last_pull = None,
+                }
+            } else if wanted {
+                // Asked too soon after the last pull: keep the request for a
+                // later tick instead of pulling now.
+                session.request_pull();
+            }
+            std::thread::sleep(CLOUD_TICK);
         }
     });
 }

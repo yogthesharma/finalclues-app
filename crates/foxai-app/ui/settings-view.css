@@ -1,12 +1,13 @@
 /* Settings (and the other configuration views) inside the single overlay
- * window. Restyled to the coss design language (dark-first): one type scale,
- * consistent control heights, opaque borders and hover/focus/disabled states.
- * Colours and radii come from theme.css tokens; spacing stays on the 4/8 scale
- * defined in overlay.css (4, 8, 12, 16, 24).
+ * window. Restyled to the new brand: plain-system-sans headings at weight 500,
+ * mono small-caps labels, a card surface with hairline dividers between rows,
+ * labels above their controls, 44px hit targets and lime switches. Colours and
+ * radii come from theme.css tokens; spacing stays on the 4/8 scale defined in
+ * overlay.css (4, 8, 12, 16, 24).
  *
- * The newer tokens live in theme.css (--text-*, --control-*, --radius-sm/md/lg,
- * --info/--success/--warning and --focus-ring); every use carries a fallback so
- * this file still renders if a token is missing. */
+ * The tokens live in theme.css (--text-*, --control-*, --radius-panel/card/
+ * control/chip, --lime, --info/--success/--warning and --focus-ring); every use
+ * carries a fallback so this file still renders if a token is missing. */
 
 /* ── Scroll container ─────────────────────────────────────────────────── */
 
@@ -40,8 +41,10 @@
 
 .settings-title {
   margin: 0;
+  font-family: var(--font-heading, var(--font-sans));
   font-size: var(--text-xl, 18px);
-  font-weight: 700;
+  font-weight: 500;
+  letter-spacing: -0.015em;
   line-height: 1.2;
   color: var(--foreground);
 }
@@ -66,9 +69,12 @@
   align-items: center;
   gap: var(--space-1);
   margin: 0;
-  font-size: var(--text-xs, 11px);
-  font-weight: 600;
-  letter-spacing: 0.08em;
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm, 12px);
+  font-weight: 500;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-foreground);
 }
@@ -101,28 +107,36 @@
   gap: var(--space-2);
 }
 
-/* A field is a coss Field: label + control + description, on a card surface
- * so related fields read as one group. */
+/* A field is one settings row: label above its control, with a hairline between
+ * rows (the divider disappears on the last row). */
 .field {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 8px);
-  background: var(--card);
-  color: var(--card-foreground);
+  padding: var(--space-3) 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--foreground);
 }
 
+.field:last-child {
+  border-bottom: 0;
+}
+
+/* The label sits above the control: it takes the full row width and the
+ * control(s) wrap onto the next line. */
 .field-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
 
 .field-label {
-  flex: 0 0 auto;
-  min-width: 150px;
+  flex: 1 0 100%;
+  min-width: 0;
   font-size: var(--text-base, 13px);
   font-weight: 500;
   line-height: 1.3;
@@ -135,15 +149,15 @@
   flex: 1 1 auto;
   min-width: 0;
   height: var(--control-md, 32px);
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-3);
   border: 1px solid var(--input);
-  border-radius: var(--radius-md, 6px);
-  background: var(--background);
+  border-radius: var(--radius-control, 10px);
+  background: var(--muted);
   color: var(--foreground);
   font-family: var(--font-mono);
   font-size: var(--text-base, 13px);
   line-height: 1.4;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color var(--motion-fast, 150ms) var(--ease, ease), background-color var(--motion-fast, 150ms) var(--ease, ease);
 }
 
 .field-input::placeholder {
@@ -182,7 +196,8 @@
 .slider-value {
   min-width: 42px;
   text-align: right;
-  font-size: var(--text-xs, 11px);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm, 12px);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
@@ -231,8 +246,8 @@
   padding: 1px;
   border: 0;
   border-radius: 999px;
-  background: var(--input);
-  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+  background: color-mix(in srgb, var(--foreground) 16%, transparent);
+  transition: background-color var(--motion-fast, 150ms) var(--ease, ease);
 }
 
 .toggle-thumb {
@@ -244,14 +259,16 @@
   border-radius: 50%;
   background: var(--background);
   box-shadow: var(--shadow-sm, 0 1px 2px rgb(0 0 0 / 0.1));
-  transition: transform 0.15s ease, background-color 0.15s ease;
+  transition: transform var(--motion-fast, 150ms) var(--ease, ease), background-color var(--motion-fast, 150ms) var(--ease, ease);
 }
 
+/* On: the lime accent. */
 .toggle input:checked + .toggle-track {
-  background: var(--primary);
+  background: var(--lime, var(--primary));
 }
 
 .toggle input:checked + .toggle-track .toggle-thumb {
+  background: var(--lime-foreground, var(--primary-foreground));
   transform: translateX(calc(var(--thumb-size) - 4px));
 }
 
@@ -282,12 +299,11 @@
   align-items: stretch;
   gap: var(--space-2);
   margin: 0;
-  padding: var(--space-3);
+  padding: var(--space-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 8px);
+  border-radius: var(--radius-card, 12px);
   background: var(--card);
   color: var(--card-foreground);
-  box-shadow: var(--shadow-xs, 0 1px 3px rgb(0 0 0 / 0.05));
 }
 
 .card-title {
@@ -295,8 +311,10 @@
   align-items: center;
   gap: var(--space-1);
   margin: 0;
+  font-family: var(--font-heading, var(--font-sans));
   font-size: var(--text-base, 13px);
-  font-weight: 600;
+  font-weight: 500;
+  letter-spacing: -0.01em;
   line-height: 1.3;
   color: var(--foreground);
 }
@@ -348,7 +366,7 @@
   overflow-y: auto;
   padding: var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md, 6px);
+  border-radius: var(--radius-control, 10px);
   background: var(--muted);
   font-size: var(--text-sm, 12px);
   line-height: 1.5;
@@ -395,14 +413,16 @@
 .settings-footer {
   position: sticky;
   bottom: 0;
-  padding-top: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
   background: color-mix(in srgb, var(--background) 92%, transparent);
 }
 
 .status-line {
   margin: 0;
   min-height: 16px;
-  font-size: var(--text-xs, 11px);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm, 12px);
   color: var(--muted-foreground);
 }
 
@@ -412,4 +432,22 @@
 
 .status-line.is-error {
   color: var(--destructive);
+}
+
+/* ── Hit targets ──────────────────────────────────────────────────────── */
+
+/* Every control in Settings keeps a 44px minimum hit target. */
+.route-settings :is(.field-input, .field-select, .field-slider),
+.route-settings .button,
+.route-settings .toggle {
+  min-height: 44px;
+}
+
+.route-settings .tab {
+  min-height: 44px;
+}
+
+/* The row itself is a comfortable target even when the control is small. */
+.route-settings .field-row {
+  min-height: 44px;
 }

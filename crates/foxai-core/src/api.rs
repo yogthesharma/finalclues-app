@@ -36,6 +36,11 @@ impl ApiError {
     pub fn is_unauthorized(&self) -> bool {
         matches!(self, Self::Status { status: 401, .. })
     }
+
+    /// True for `404`: the object does not exist (any more) for this account.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::Status { status: 404, .. })
+    }
 }
 
 fn decode_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
@@ -302,9 +307,51 @@ pub struct FoldersResponse {
     /// Folders in activity order.
     #[serde(default)]
     pub folders: Vec<CloudFolder>,
+    /// Page number, `1` when an older server omits it.
+    #[serde(default)]
+    pub page: u32,
+    /// Page size, `0` when an older server omits it.
+    #[serde(default)]
+    pub page_size: u32,
+    /// Total number of folders matching the query.
+    #[serde(default)]
+    pub total: i64,
 }
 
-/// A cloud meeting as `GET /api/meetings/{id}` returns it (C9).
+/// One transcript segment in `GET /api/meetings/{id}` (C9).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CloudSegment {
+    /// Backend turn id.
+    #[serde(default)]
+    pub turn_id: String,
+    /// The transcribed words.
+    #[serde(default)]
+    pub text: String,
+    /// RFC 3339 time the segment was stored.
+    #[serde(default)]
+    pub at: Option<String>,
+}
+
+/// One answer in `GET /api/meetings/{id}` (C9).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CloudAnswer {
+    /// Turn the answer belongs to.
+    #[serde(default)]
+    pub turn_id: String,
+    /// Overlay view (`say`, `workflow`, `code`, `qa`, …).
+    #[serde(default)]
+    pub view: String,
+    /// Final markdown.
+    #[serde(default)]
+    pub markdown: String,
+    /// RFC 3339 time the answer was stored.
+    #[serde(default)]
+    pub at: Option<String>,
+}
+
+/// A cloud meeting, as `GET /api/meetings` lists it and `GET /api/meetings/{id}`
+/// returns it (C9). The detail carries the transcript and answers; the list
+/// leaves both empty.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct CloudMeeting {
     /// Meeting UUID.
@@ -322,10 +369,54 @@ pub struct CloudMeeting {
     /// Detected call app, for example `zoom`.
     #[serde(default)]
     pub source_app: String,
+    /// RFC 3339 start time.
+    #[serde(default)]
+    pub started: Option<String>,
+    /// RFC 3339 end time, when the meeting ended.
+    #[serde(default)]
+    pub ended: Option<String>,
     /// `"live"` or `"ended"`.
     #[serde(default)]
     pub status: String,
+    /// True while the server still builds the meeting digest.
+    #[serde(default)]
+    pub digest_pending: bool,
+    /// Transcript segments the server holds.
+    #[serde(default)]
+    pub segment_count: i64,
+    /// Answers the server holds.
+    #[serde(default)]
+    pub answer_count: i64,
+    /// Full transcript, oldest first (detail only).
+    #[serde(default)]
+    pub segments: Vec<CloudSegment>,
+    /// Answers, oldest first (detail only).
+    #[serde(default)]
+    pub answers: Vec<CloudAnswer>,
 }
+
+/// `GET /api/meetings` response (C9).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MeetingsResponse {
+    /// Meetings, newest first.
+    #[serde(default)]
+    pub meetings: Vec<CloudMeeting>,
+    /// Page number, `1` when an older server omits it.
+    #[serde(default)]
+    pub page: u32,
+    /// Page size, `0` when an older server omits it.
+    #[serde(default)]
+    pub page_size: u32,
+    /// Total number of meetings matching the query.
+    #[serde(default)]
+    pub total: i64,
+}
+
+/// The largest page fox-api accepts (`MAX_PAGE_SIZE` in `meetings/api.py`).
+pub const MAX_PAGE_SIZE: u32 = 100;
+
+/// Safety stop for the page loops; far above any real account.
+const MAX_PAGES: u32 = 1_000;
 
 #[derive(Debug, Serialize)]
 struct FolderCreateRequest<'a> {
@@ -342,6 +433,16 @@ struct FolderPatchRequest<'a> {
 #[derive(Debug, Serialize)]
 struct SaveAsFolderRequest<'a> {
     name: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+struct MeetingPatchRequest<'a> {
+    title: &'a str,
+}
+
+#[derive(Debug, Serialize)]
+struct MoveMeetingRequest<'a> {
+    folder_id: &'a str,
 }
 
 /// Per-mode billing rates from `GET /api/billing/rates` (C7 v3).
@@ -613,14 +714,74 @@ impl ApiClient {
         self.send_json(request).await
     }
 
-    /// `GET /api/meetings/folders` (C9, C1 Bearer mount). Hidden auto folders
-    /// are included so a saved-as-folder meeting can find its cloud folder.
-    pub async fn folders(&self, access_token: &str) -> Result<FoldersResponse, ApiError> {
+    /// `GET /api/meetings/folders`, one page (C9, C1 Bearer mount). Hidden auto
+    /// folders are included so a saved-as-folder meeting can find its cloud
+    /// folder.
+    pub async fn folders_page(
+        &self,
+        access_token: &str,
+        page: u32,
+        page_size: u32,
+    ) -> Result<FoldersResponse, ApiError> {
         let request = self
             .http
-            .get(self.endpoint("/api/meetings/folders?include_auto=true"))
+            .get(self.endpoint(&format!(
+                "/api/meetings/folders?include_auto=true&page={page}&page_size={page_size}"
+            )))
             .bearer_auth(access_token);
         self.send_json(request).await
+    }
+
+    /// Every cloud folder, including hidden auto folders, by paging through
+    /// `GET /api/meetings/folders` until the server runs out.
+    ///
+    /// The pull reconciles the whole account, so a first page only would let
+    /// folders past the first page look deleted.
+    pub async fn all_folders(&self, access_token: &str) -> Result<Vec<CloudFolder>, ApiError> {
+        let mut folders = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let response = self.folders_page(access_token, page, MAX_PAGE_SIZE).await?;
+            let received = response.folders.len();
+            folders.extend(response.folders);
+            if received < MAX_PAGE_SIZE as usize
+                || (response.total > 0 && folders.len() as i64 >= response.total)
+            {
+                break;
+            }
+        }
+        Ok(folders)
+    }
+
+    /// `GET /api/meetings`, one page (C9), newest first.
+    pub async fn meetings_page(
+        &self,
+        access_token: &str,
+        page: u32,
+        page_size: u32,
+    ) -> Result<MeetingsResponse, ApiError> {
+        let request = self
+            .http
+            .get(self.endpoint(&format!("/api/meetings?page={page}&page_size={page_size}")))
+            .bearer_auth(access_token);
+        self.send_json(request).await
+    }
+
+    /// Every cloud meeting, by paging through `GET /api/meetings`.
+    pub async fn all_meetings(&self, access_token: &str) -> Result<Vec<CloudMeeting>, ApiError> {
+        let mut meetings = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let response = self
+                .meetings_page(access_token, page, MAX_PAGE_SIZE)
+                .await?;
+            let received = response.meetings.len();
+            meetings.extend(response.meetings);
+            if received < MAX_PAGE_SIZE as usize
+                || (response.total > 0 && meetings.len() as i64 >= response.total)
+            {
+                break;
+            }
+        }
+        Ok(meetings)
     }
 
     /// `POST /api/meetings/folders` (C9).
@@ -688,13 +849,63 @@ impl ApiClient {
         self.send_json(request).await
     }
 
-    /// `GET /api/meetings/{id}` (C9), used to find the auto folder a meeting
-    /// streamed into before "save as folder".
+    /// `GET /api/meetings/{id}` (C9) with its full transcript and answers.
+    /// Used by the pull to import a meeting the website created and by
+    /// "save as folder" to find the auto folder a meeting streamed into.
     pub async fn meeting(&self, access_token: &str, id: &str) -> Result<CloudMeeting, ApiError> {
         let request = self
             .http
             .get(self.endpoint(&format!("/api/meetings/{id}")))
             .bearer_auth(access_token);
+        self.send_json(request).await
+    }
+
+    /// `POST /api/meetings/{id}/move` (C9): move a meeting to another folder.
+    pub async fn move_meeting(
+        &self,
+        access_token: &str,
+        id: &str,
+        folder_id: &str,
+    ) -> Result<CloudMeeting, ApiError> {
+        let request = self
+            .http
+            .post(self.endpoint(&format!("/api/meetings/{id}/move")))
+            .bearer_auth(access_token)
+            .json(&MoveMeetingRequest { folder_id });
+        self.send_json(request).await
+    }
+
+    /// `DELETE /api/meetings/{id}` (C9). A `404` is reported through
+    /// [`ApiError::is_not_found`] so the caller can treat an already deleted
+    /// meeting as success.
+    pub async fn delete_meeting(&self, access_token: &str, id: &str) -> Result<(), ApiError> {
+        let response = self
+            .http
+            .delete(self.endpoint(&format!("/api/meetings/{id}")))
+            .bearer_auth(access_token)
+            .send()
+            .await?;
+        let status = response.status();
+        if status.is_success() {
+            Ok(())
+        } else {
+            let body = response.bytes().await?;
+            Err(error_from(status.as_u16(), &body))
+        }
+    }
+
+    /// `PATCH /api/meetings/{id}` (C9): rename a meeting; returns the meeting.
+    pub async fn rename_meeting(
+        &self,
+        access_token: &str,
+        id: &str,
+        title: &str,
+    ) -> Result<CloudMeeting, ApiError> {
+        let request = self
+            .http
+            .patch(self.endpoint(&format!("/api/meetings/{id}")))
+            .bearer_auth(access_token)
+            .json(&MeetingPatchRequest { title });
         self.send_json(request).await
     }
 }

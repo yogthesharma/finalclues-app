@@ -242,12 +242,11 @@ impl AuthManager {
             .await
     }
 
-    /// `GET /api/meetings/folders` (C9), with token refresh.
+    /// `GET /api/meetings/folders` (C9), with token refresh. Every page is
+    /// fetched, so the pull never mistakes a folder past page one for deleted.
     pub async fn cloud_folders(&self) -> Result<Vec<CloudFolder>, AuthError> {
-        let response = self
-            .call_with_refresh(|token| async move { self.api.folders(&token).await })
-            .await?;
-        Ok(response.folders)
+        self.call_with_refresh(|token| async move { self.api.all_folders(&token).await })
+            .await
     }
 
     /// `POST /api/meetings/folders` (C9), with token refresh.
@@ -292,6 +291,42 @@ impl AuthManager {
     pub async fn cloud_meeting(&self, id: &str) -> Result<CloudMeeting, AuthError> {
         self.call_with_refresh(|token| async move { self.api.meeting(&token, id).await })
             .await
+    }
+
+    /// `GET /api/meetings` (C9), every page, with token refresh.
+    pub async fn cloud_meetings(&self) -> Result<Vec<CloudMeeting>, AuthError> {
+        self.call_with_refresh(|token| async move { self.api.all_meetings(&token).await })
+            .await
+    }
+
+    /// `POST /api/meetings/{id}/move` (C9), with token refresh.
+    pub async fn move_cloud_meeting(
+        &self,
+        id: &str,
+        folder_id: &str,
+    ) -> Result<CloudMeeting, AuthError> {
+        self.call_with_refresh(
+            |token| async move { self.api.move_meeting(&token, id, folder_id).await },
+        )
+        .await
+    }
+
+    /// `DELETE /api/meetings/{id}` (C9), with token refresh.
+    pub async fn delete_cloud_meeting(&self, id: &str) -> Result<(), AuthError> {
+        self.call_with_refresh(|token| async move { self.api.delete_meeting(&token, id).await })
+            .await
+    }
+
+    /// `PATCH /api/meetings/{id}` (C9), with token refresh.
+    pub async fn rename_cloud_meeting(
+        &self,
+        id: &str,
+        title: &str,
+    ) -> Result<CloudMeeting, AuthError> {
+        self.call_with_refresh(
+            |token| async move { self.api.rename_meeting(&token, id, title).await },
+        )
+        .await
     }
 
     /// `POST /api/notice/accept`; caches the new access token.

@@ -877,6 +877,100 @@ impl MeetingStore {
         Ok(meeting)
     }
 
+    /// Every meeting document, newest first.
+    pub fn meetings(&self) -> Result<Vec<Meeting>, MeetingError> {
+        self.migrate()?;
+        let mut meetings: Vec<Meeting> = self
+            .read_meetings()?
+            .into_iter()
+            .map(|(_, meeting)| meeting)
+            .collect();
+        meetings.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.id.cmp(&a.id)));
+        Ok(meetings)
+    }
+
+    /// Take over a folder's cloud-owned metadata (name, memory switch, auto
+    /// flag) from fox-api without any cloud side effect. Returns true when
+    /// something changed.
+    ///
+    /// The local name keeps its uniqueness invariant: a name another visible
+    /// folder already uses is suffixed, so two server folders can never collide
+    /// locally.
+    pub fn apply_cloud_folder(
+        &self,
+        id: &str,
+        name: &str,
+        memory: bool,
+        auto: bool,
+    ) -> Result<bool, MeetingError> {
+        self.migrate()?;
+        let mut folders = self.read_folders()?;
+        let Some(index) = folders.iter().position(|folder| folder.id == id) else {
+            return Ok(false);
+        };
+        let mut changed = false;
+        let name = name.trim();
+        if !name.is_empty() {
+            let wanted = unique_folder_name(&folders, name, Some(id));
+            if folders[index].name != wanted {
+                folders[index].name = wanted;
+                changed = true;
+            }
+        }
+        if folders[index].memory != memory {
+            folders[index].memory = memory;
+            changed = true;
+        }
+        if folders[index].auto != auto {
+            folders[index].auto = auto;
+            changed = true;
+        }
+        if changed {
+            self.save_folders(&folders)?;
+        }
+        Ok(changed)
+    }
+
+    /// Create the local folder that mirrors a cloud folder (pull); an existing
+    /// folder with the same cloud id is returned unchanged.
+    pub fn import_folder(
+        &self,
+        cloud_id: &str,
+        name: &str,
+        memory: bool,
+        auto: bool,
+    ) -> Result<Folder, MeetingError> {
+        self.migrate()?;
+        let cloud_id = cloud_id.trim();
+        let mut folders = self.read_folders()?;
+        if let Some(folder) = folders
+            .iter()
+            .find(|folder| folder.cloud_id.as_deref() == Some(cloud_id))
+        {
+            return Ok(folder.clone());
+        }
+        let now = now_millis();
+        let folder = Folder {
+            id: folder_id(now),
+            name: unique_folder_name(&folders, name, None),
+            auto,
+            cloud_id: (!cloud_id.is_empty()).then(|| cloud_id.to_owned()),
+            memory,
+            created: now,
+        };
+        folders.push(folder.clone());
+        self.save_folders(&folders)?;
+        Ok(folder)
+    }
+
+    /// Delete a local folder without any cloud side effect: its meetings each
+    /// get a new hidden auto folder, exactly like [`Self::delete_folder`]. Used
+    /// when the website deleted (or archived) the folder, where queueing a
+    /// server delete would be wrong.
+    pub fn forget_folder(&self, id: &str) -> Result<Vec<Folder>, MeetingError> {
+        self.delete_folder(id)
+    }
+
     fn load_all(&self) -> Result<Vec<Meeting>, MeetingError> {
         Ok(self
             .read_meetings()?
@@ -1495,5 +1589,71 @@ mod tests {
             store.load("../config"),
             Err(MeetingError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn cloud_folders_can_be_mirrored_without_any_cloud_side_effect() {
+        let (_dir, store) = store();
+        let imported = store
+            .import_folder("3f2504e0-4f89-41d3-9a0c-0305e82c3301", "Work", false, false)
+            .expect("import");
+        assert_eq!(
+            imported.cloud_id.as_deref(),
+            Some("3f2504e0-4f89-41d3-9a0c-0305e82c3301")
+        );
+        assert!(!imported.memory);
+        assert!(!imported.auto);
+        // Importing the same cloud folder twice reuses the local folder.
+        let again = store
+            .import_folder("3f2504e0-4f89-41d3-9a0c-0305e82c3301", "Work", false, false)
+            .expect("import again");
+        assert_eq!(again.id, imported.id);
+        assert_eq!(store.folders().expect("folders").len(), 1);
+
+        // A server rename and memory switch are applied in one write.
+        assert!(
+            store
+                .apply_cloud_folder(&imported.id, "Job", true, true)
+                .expect("apply")
+        );
+        let updated = store.folder(&imported.id).expect("folder").expect("exists");
+        assert_eq!(updated.name, "Job");
+        assert!(updated.memory);
+        assert!(updated.auto);
+        assert!(
+            !store
+                .apply_cloud_folder(&imported.id, "Job", true, true)
+                .expect("apply"),
+            "an unchanged folder is not rewritten"
+        );
+
+        // Forgetting it keeps its meetings, each in a new hidden auto folder.
+        let meeting = store
+            .create_in_folder("Weekly", &imported.id, 1_000)
+            .expect("meeting");
+        store.forget_folder(&imported.id).expect("forget");
+        assert!(store.folder(&imported.id).expect("folder").is_none());
+        let moved = store.load(&meeting.id).expect("meeting kept");
+        assert!(
+            store
+                .folder(&moved.folder)
+                .expect("folder")
+                .expect("replacement")
+                .auto
+        );
+    }
+
+    #[test]
+    fn meetings_are_listed_newest_first() {
+        let (_dir, store) = store();
+        let older = store.create("Older", None, 1_000).expect("older");
+        let newer = store.create("Newer", None, 2_000).expect("newer");
+        let ids: Vec<String> = store
+            .meetings()
+            .expect("meetings")
+            .into_iter()
+            .map(|meeting| meeting.id)
+            .collect();
+        assert_eq!(ids, vec![newer.id, older.id]);
     }
 }

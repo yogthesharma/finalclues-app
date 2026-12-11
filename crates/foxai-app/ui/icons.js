@@ -2,6 +2,9 @@
 // pages need no network access, package manager or build step.
 // Generated from vendor/lucide/*.svg; every icon is a 24x24 stroke drawing
 // that inherits its colour from `currentColor`.
+// The brand normalises every icon: a 1.75 stroke width and one of two pixel
+// sizes (16 for inline/UI icons, 20 for larger standalone icons). A requested
+// size is snapped to the nearest of those two so the set stays consistent.
 /* exported Icons */
 
 window.Icons = (function () {
@@ -52,14 +55,16 @@ window.Icons = (function () {
   // is decorative and hidden from them).
   function svg(name, options) {
     const opts = options || {};
-    const size = opts.size || 16;
+    const requested = opts.size || 16;
+    // Snap every icon to the two brand sizes: 16 (inline) or 20 (larger).
+    const size = requested > 16 ? 20 : 16;
     const el = document.createElementNS(NAMESPACE, "svg");
     el.setAttribute("viewBox", "0 0 24 24");
     el.setAttribute("width", String(size));
     el.setAttribute("height", String(size));
     el.setAttribute("fill", "none");
     el.setAttribute("stroke", "currentColor");
-    el.setAttribute("stroke-width", "2");
+    el.setAttribute("stroke-width", "1.75");
     el.setAttribute("stroke-linecap", "round");
     el.setAttribute("stroke-linejoin", "round");
     el.setAttribute("class", "icon lucide lucide-" + name);

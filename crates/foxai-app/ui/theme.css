@@ -1,184 +1,210 @@
 /* FinalClues design tokens (shared by fox-site, fox-app, fox-api pages).
-   Based on contracts/brand/theme.css. Light is :root; dark follows the
-   operating system via prefers-color-scheme and can be forced on a window with
-   the .dark class (used by the always-on-top overlays). Never invent colours:
-   extend this file only from the shared brand; the code-token colours at the
-   end of each block are the overlay's muted syntax palette. */
+   Brand: deep green ink on white (light) or on #0f1f10 (dark) grounds, with a
+   lime accent (#c6f19d) and fully-rounded pill controls/chips. Light is
+   :root; dark follows the operating system via prefers-color-scheme and can be
+   forced on a window with the .dark class (used by the always-on-top overlays).
+   Every value here is the shared brand: fox-site is moving to these exact
+   tokens, so extend this file only from the shared brand. The --code-* colours
+   at the end of each block are the overlay's lime-tinted syntax palette and are
+   tuned to read at >= 4.5:1 on the deep-green code grounds below. */
 :root {
   color-scheme: light dark;
-  --background: oklch(0.9821 0 0);
-  --foreground: oklch(0.2435 0 0);
-  --card: oklch(0.9911 0 0);
-  --card-foreground: oklch(0.2435 0 0);
-  --popover: oklch(0.9911 0 0);
-  --popover-foreground: oklch(0.2435 0 0);
-  --primary: oklch(0.4341 0.0392 41.9938);
-  --primary-foreground: oklch(1 0 0);
-  --secondary: oklch(0.92 0.0651 74.3695);
-  --secondary-foreground: oklch(0.3499 0.0685 40.8288);
-  --muted: oklch(0.9521 0 0);
-  --muted-foreground: oklch(0.5032 0 0);
-  --accent: oklch(0.931 0 0);
-  --accent-foreground: oklch(0.2435 0 0);
-  --destructive: oklch(0.6271 0.1936 33.339);
-  --destructive-foreground: oklch(1 0 0);
-  --border: oklch(0.8822 0 0);
-  --input: oklch(0.8822 0 0);
-  --ring: oklch(0.4341 0.0392 41.9938);
-  --chart-1: oklch(0.4341 0.0392 41.9938);
-  --chart-2: oklch(0.92 0.0651 74.3695);
-  --chart-3: oklch(0.931 0 0);
-  --chart-4: oklch(0.9367 0.0523 75.5009);
-  --chart-5: oklch(0.4338 0.0437 41.6746);
-  --sidebar: oklch(0.9881 0 0);
-  --sidebar-foreground: oklch(0.2645 0 0);
-  --sidebar-primary: oklch(0.325 0 0);
-  --sidebar-primary-foreground: oklch(0.9881 0 0);
-  --sidebar-accent: oklch(0.9761 0 0);
-  --sidebar-accent-foreground: oklch(0.325 0 0);
-  --sidebar-border: oklch(0.9401 0 0);
-  --sidebar-ring: oklch(0.7731 0 0);
-  /* Minimal code highlighting (see markdown.js). Muted on purpose: the
-     overlay's code blocks are translucent dark surfaces. */
-  --code-comment: oklch(0.5 0.02 160);
-  --code-string: oklch(0.48 0.08 95);
-  --code-number: oklch(0.5 0.09 60);
-  --code-keyword: oklch(0.47 0.09 290);
+  --background: #ffffff;
+  --foreground: #0f1f10;
+  --card: #f1f2ef;
+  --card-foreground: #0f1f10;
+  --popover: #ffffff;
+  --popover-foreground: #0f1f10;
+  --primary: #0f1f10;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f2ef;
+  --secondary-foreground: #0f1f10;
+  --muted: #f1f2ef;
+  --muted-foreground: #566256;
+  --accent: #f1f2ef;
+  --accent-foreground: #0f1f10;
+  --destructive: #b42318;
+  --destructive-foreground: #ffffff;
+  --border: rgba(15, 31, 16, 0.13);
+  --input: rgba(15, 31, 16, 0.13);
+  --ring: #0f1f10;
+  /* The brand lime: a filled chip/dot and the "on" accent. */
+  --lime: #c6f19d;
+  --lime-foreground: #0f1f10;
+  --chart-1: #0f1f10;
+  --chart-2: #566256;
+  --chart-3: #8aa08c;
+  --chart-4: #b8e58c;
+  --chart-5: #c6f19d;
+  --sidebar: #f1f2ef;
+  --sidebar-foreground: #0f1f10;
+  --sidebar-primary: #0f1f10;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e6e8e2;
+  --sidebar-accent-foreground: #0f1f10;
+  --sidebar-border: rgba(15, 31, 16, 0.1);
+  --sidebar-ring: #0f1f10;
+  /* Code blocks: a deep-green ground with lime-tinted syntax (>= 4.5:1). */
+  --code-background: #0f1f10;
+  --code-foreground: #e7f2e7;
+  --code-comment: #8aa08c;
+  --code-string: #b8e58c;
+  --code-number: #e2eea6;
+  --code-keyword: #c6f19d;
   /* coss extras: info / success / warning, copied from the shared brand
-     (fox-site app/globals.css). Dark overrides live in the `.dark` blocks. */
-  --info: oklch(0.56 0.15 255);
-  --info-foreground: oklch(0.42 0.16 255);
-  --success: oklch(0.62 0.14 155);
-  --success-foreground: oklch(0.44 0.12 155);
-  --warning: oklch(0.72 0.16 75);
-  --warning-foreground: oklch(0.5 0.13 70);
+     (fox-site app/globals.css). Every *-foreground variant holds >= 4.5:1 on
+     its own tint. Dark overrides live in the `.dark` blocks. */
+  --info: #1b6fd6;
+  --info-foreground: #1259ab;
+  --success: #1f8a4c;
+  --success-foreground: #14663a;
+  --warning: #b26a00;
+  --warning-foreground: #7a4a00;
   /* System stack, no network fonts: Inter when it is installed, then the
-     operating system UI font. */
+     operating system UI font. Headings use the plain system sans (no
+     ui-rounded) at weight 500. */
   --font-sans: "Inter", "Inter Variable", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --font-heading: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  --radius: 0.5rem;
+  --radius: 12px;
   /* One type ramp for the whole overlay (coss). */
   --text-xs: 11px;
   --text-sm: 12px;
   --text-base: 13px;
   --text-lg: 15px;
   --text-xl: 18px;
-  /* Radius scale, derived from the brand --radius (sm 4px, md 6px, lg 8px). */
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
+  /* Shape scale: panels 16px, cards 12px, controls 10px, chips fully rounded.
+     --radius-sm/md/lg stay as sensible fallbacks for older rules. */
+  --radius-panel: 16px;
+  --radius-card: 12px;
+  --radius-control: 10px;
+  --radius-chip: 999px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
   /* Control heights (buttons, icon buttons, fields, tabs). */
   --control-sm: 28px;
   --control-md: 32px;
   --control-lg: 36px;
   /* Focus ring: coss ring + offset, used by every focusable control. */
   --focus-ring-width: 2px;
-  --focus-ring-offset: 1px;
+  --focus-ring-offset: 2px;
   --focus-ring-color: var(--ring);
   --focus-ring: var(--focus-ring-width) solid var(--focus-ring-color);
-  /* The overlay panel is glass over unknown windows: a black text shadow
-     keeps its text readable. Kept here so overlay.css has no raw colours. */
-  --overlay-text-shadow: 0 1px 2px hsl(0 0% 0% / 0.85);
-  --shadow-2xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
-  --shadow-xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
-  --shadow-sm: 0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 1px 2px -1px hsl(0 0% 0% / 0.1);
-  --shadow: 0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 1px 2px -1px hsl(0 0% 0% / 0.1);
-  --shadow-md: 0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 2px 4px -1px hsl(0 0% 0% / 0.1);
-  --shadow-lg: 0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 4px 6px -1px hsl(0 0% 0% / 0.1);
-  --shadow-xl: 0 1px 3px 0px hsl(0 0% 0% / 0.1), 0 8px 10px -1px hsl(0 0% 0% / 0.1);
-  --shadow-2xl: 0 1px 3px 0px hsl(0 0% 0% / 0.25);
+  /* Motion: 150-200ms on hover/press only (disabled by prefers-reduced-motion
+     in overlay.css). */
+  --motion-fast: 150ms;
+  --motion: 180ms;
+  --ease: ease;
+  /* The glass panel is tinted with the new background; dark keeps a soft text
+     shadow for legibility over unknown windows, light does not need one. */
+  --overlay-text-shadow: none;
+  --shadow-2xs: 0 1px 3px 0px rgba(15, 31, 16, 0.05);
+  --shadow-xs: 0 1px 3px 0px rgba(15, 31, 16, 0.05);
+  --shadow-sm: 0 1px 3px 0px rgba(15, 31, 16, 0.1), 0 1px 2px -1px rgba(15, 31, 16, 0.1);
+  --shadow: 0 1px 3px 0px rgba(15, 31, 16, 0.1), 0 1px 2px -1px rgba(15, 31, 16, 0.1);
+  --shadow-md: 0 1px 3px 0px rgba(15, 31, 16, 0.1), 0 2px 4px -1px rgba(15, 31, 16, 0.1);
+  --shadow-lg: 0 1px 3px 0px rgba(15, 31, 16, 0.1), 0 4px 6px -1px rgba(15, 31, 16, 0.1);
+  --shadow-xl: 0 1px 3px 0px rgba(15, 31, 16, 0.1), 0 8px 10px -1px rgba(15, 31, 16, 0.1);
+  --shadow-2xl: 0 1px 3px 0px rgba(15, 31, 16, 0.25);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: oklch(0.1776 0 0);
-    --foreground: oklch(0.9491 0 0);
-    --card: oklch(0.2134 0 0);
-    --card-foreground: oklch(0.9491 0 0);
-    --popover: oklch(0.2134 0 0);
-    --popover-foreground: oklch(0.9491 0 0);
-    --primary: oklch(0.9247 0.0524 66.1732);
-    --primary-foreground: oklch(0.2029 0.024 200.1962);
-    --secondary: oklch(0.3163 0.019 63.6992);
-    --secondary-foreground: oklch(0.9247 0.0524 66.1732);
-    --muted: oklch(0.252 0 0);
-    --muted-foreground: oklch(0.7699 0 0);
-    --accent: oklch(0.285 0 0);
-    --accent-foreground: oklch(0.9491 0 0);
-    --destructive: oklch(0.6271 0.1936 33.339);
-    --destructive-foreground: oklch(1 0 0);
-    --border: oklch(0.2351 0.0115 91.7467);
-    --input: oklch(0.4017 0 0);
-    --ring: oklch(0.9247 0.0524 66.1732);
-    --chart-1: oklch(0.9247 0.0524 66.1732);
-    --chart-2: oklch(0.3163 0.019 63.6992);
-    --chart-3: oklch(0.285 0 0);
-    --chart-4: oklch(0.3481 0.0219 67.0001);
-    --chart-5: oklch(0.9245 0.0533 67.0855);
-    --sidebar: oklch(0.2103 0.0059 285.8852);
-    --sidebar-foreground: oklch(0.9674 0.0013 286.3752);
-    --sidebar-primary: oklch(0.4882 0.2172 264.3763);
-    --sidebar-primary-foreground: oklch(1 0 0);
-    --sidebar-accent: oklch(0.2739 0.0055 286.0326);
-    --sidebar-accent-foreground: oklch(0.9674 0.0013 286.3752);
-    --sidebar-border: oklch(0.2739 0.0055 286.0326);
-    --sidebar-ring: oklch(0.8711 0.0055 286.286);
-    /* Minimal code highlighting (see markdown.js). */
-    --code-comment: oklch(0.68 0.02 160);
-    --code-string: oklch(0.8 0.08 95);
-    --code-number: oklch(0.79 0.09 60);
-    --code-keyword: oklch(0.77 0.09 290);
-    --info: oklch(0.68 0.13 255);
-    --info-foreground: oklch(0.8 0.1 255);
-    --success: oklch(0.7 0.13 155);
-    --success-foreground: oklch(0.83 0.09 155);
-    --warning: oklch(0.78 0.13 78);
-    --warning-foreground: oklch(0.87 0.09 82);
+    --background: #0f1f10;
+    --foreground: #ffffff;
+    --card: #162a17;
+    --card-foreground: #ffffff;
+    --popover: #162a17;
+    --popover-foreground: #ffffff;
+    --primary: #c6f19d;
+    --primary-foreground: #0f1f10;
+    --secondary: #162a17;
+    --secondary-foreground: #ffffff;
+    --muted: #162a17;
+    --muted-foreground: #9aa39a;
+    --accent: #162a17;
+    --accent-foreground: #ffffff;
+    --destructive: #ff9d94;
+    --destructive-foreground: #2a0b08;
+    --border: rgba(255, 255, 255, 0.12);
+    --input: rgba(255, 255, 255, 0.12);
+    --ring: #c6f19d;
+    --chart-1: #c6f19d;
+    --chart-2: #9aa39a;
+    --chart-3: #566256;
+    --chart-4: #b8e58c;
+    --chart-5: #e2eea6;
+    --sidebar: #162a17;
+    --sidebar-foreground: #ffffff;
+    --sidebar-primary: #c6f19d;
+    --sidebar-primary-foreground: #0f1f10;
+    --sidebar-accent: #1d3520;
+    --sidebar-accent-foreground: #ffffff;
+    --sidebar-border: rgba(255, 255, 255, 0.1);
+    --sidebar-ring: #c6f19d;
+    /* Code blocks on the dark ground. */
+    --code-background: #08120a;
+    --code-foreground: #e7f2e7;
+    --code-comment: #8aa08c;
+    --code-string: #b8e58c;
+    --code-number: #e2eea6;
+    --code-keyword: #c6f19d;
+    --info: #7db8ff;
+    --info-foreground: #a9cdff;
+    --success: #86e0a2;
+    --success-foreground: #b6ecc6;
+    --warning: #f0c46b;
+    --warning-foreground: #f7d79a;
+    --overlay-text-shadow: 0 1px 2px rgba(4, 12, 5, 0.6);
   }
 }
 .dark {
   color-scheme: dark;
-  --background: oklch(0.1776 0 0);
-  --foreground: oklch(0.9491 0 0);
-  --card: oklch(0.2134 0 0);
-  --card-foreground: oklch(0.9491 0 0);
-  --popover: oklch(0.2134 0 0);
-  --popover-foreground: oklch(0.9491 0 0);
-  --primary: oklch(0.9247 0.0524 66.1732);
-  --primary-foreground: oklch(0.2029 0.024 200.1962);
-  --secondary: oklch(0.3163 0.019 63.6992);
-  --secondary-foreground: oklch(0.9247 0.0524 66.1732);
-  --muted: oklch(0.252 0 0);
-  --muted-foreground: oklch(0.7699 0 0);
-  --accent: oklch(0.285 0 0);
-  --accent-foreground: oklch(0.9491 0 0);
-  --destructive: oklch(0.6271 0.1936 33.339);
-  --destructive-foreground: oklch(1 0 0);
-  --border: oklch(0.2351 0.0115 91.7467);
-  --input: oklch(0.4017 0 0);
-  --ring: oklch(0.9247 0.0524 66.1732);
-  --chart-1: oklch(0.9247 0.0524 66.1732);
-  --chart-2: oklch(0.3163 0.019 63.6992);
-  --chart-3: oklch(0.285 0 0);
-  --chart-4: oklch(0.3481 0.0219 67.0001);
-  --chart-5: oklch(0.9245 0.0533 67.0855);
-  --sidebar: oklch(0.2103 0.0059 285.8852);
-  --sidebar-foreground: oklch(0.9674 0.0013 286.3752);
-  --sidebar-primary: oklch(0.4882 0.2172 264.3763);
-  --sidebar-primary-foreground: oklch(1 0 0);
-  --sidebar-accent: oklch(0.2739 0.0055 286.0326);
-  --sidebar-accent-foreground: oklch(0.9674 0.0013 286.3752);
-  --sidebar-border: oklch(0.2739 0.0055 286.0326);
-  --sidebar-ring: oklch(0.8711 0.0055 286.286);
-  /* Minimal code highlighting (see markdown.js). */
-  --code-comment: oklch(0.68 0.02 160);
-  --code-string: oklch(0.8 0.08 95);
-  --code-number: oklch(0.79 0.09 60);
-  --code-keyword: oklch(0.77 0.09 290);
-  --info: oklch(0.68 0.13 255);
-  --info-foreground: oklch(0.8 0.1 255);
-  --success: oklch(0.7 0.13 155);
-  --success-foreground: oklch(0.83 0.09 155);
-  --warning: oklch(0.78 0.13 78);
-  --warning-foreground: oklch(0.87 0.09 82);
+  --background: #0f1f10;
+  --foreground: #ffffff;
+  --card: #162a17;
+  --card-foreground: #ffffff;
+  --popover: #162a17;
+  --popover-foreground: #ffffff;
+  --primary: #c6f19d;
+  --primary-foreground: #0f1f10;
+  --secondary: #162a17;
+  --secondary-foreground: #ffffff;
+  --muted: #162a17;
+  --muted-foreground: #9aa39a;
+  --accent: #162a17;
+  --accent-foreground: #ffffff;
+  --destructive: #ff9d94;
+  --destructive-foreground: #2a0b08;
+  --border: rgba(255, 255, 255, 0.12);
+  --input: rgba(255, 255, 255, 0.12);
+  --ring: #c6f19d;
+  --chart-1: #c6f19d;
+  --chart-2: #9aa39a;
+  --chart-3: #566256;
+  --chart-4: #b8e58c;
+  --chart-5: #e2eea6;
+  --sidebar: #162a17;
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #c6f19d;
+  --sidebar-primary-foreground: #0f1f10;
+  --sidebar-accent: #1d3520;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgba(255, 255, 255, 0.1);
+  --sidebar-ring: #c6f19d;
+  /* Code blocks on the dark ground. */
+  --code-background: #08120a;
+  --code-foreground: #e7f2e7;
+  --code-comment: #8aa08c;
+  --code-string: #b8e58c;
+  --code-number: #e2eea6;
+  --code-keyword: #c6f19d;
+  --info: #7db8ff;
+  --info-foreground: #a9cdff;
+  --success: #86e0a2;
+  --success-foreground: #b6ecc6;
+  --warning: #f0c46b;
+  --warning-foreground: #f7d79a;
+  --overlay-text-shadow: 0 1px 2px rgba(4, 12, 5, 0.6);
 }
