@@ -44,6 +44,7 @@ import {
 } from "../state/overlay";
 import { Button } from "./ui/Button";
 import { Hint } from "./Hint";
+import { SignInPanel } from "./SignInPanel";
 
 const CARD_META: Record<CardKind, { icon: typeof Mic; tone: "info" | "warning" | "idle" }> = {
   permissions: { icon: ShieldCheck, tone: "info" },
@@ -562,6 +563,13 @@ export function Cards(): React.ReactElement {
   const state = useOverlay((s) => s);
   const card = state.overlay.card;
   if (!card) return <div id="cards" aria-live="polite" />;
+  if (card.kind === "signed-out") {
+    return (
+      <div id="cards" aria-live="polite" className="flex shrink-0 flex-col gap-2 py-2">
+        <SignInPanel info={state.overlay.signIn} />
+      </div>
+    );
+  }
   if (card.kind === "idle") {
     const hasContent =
       state.heard.length > 0 ||

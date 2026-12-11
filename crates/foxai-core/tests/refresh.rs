@@ -182,3 +182,42 @@ fn clear_tokens_deletes_the_refresh_token_without_revoking() {
         "the cached token is forgotten"
     );
 }
+
+/// fox-api revokes the device when a rotated refresh token is used twice, so
+/// concurrent callers right after sign-in must share one refresh.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_callers_refresh_only_once() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/token/refresh"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(std::time::Duration::from_millis(150))
+                .set_body_json(json!({
+                    "access_token": "access_once",
+                    "expires_in": 3600,
+                    "refresh_token": "frt_next"
+                })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let store = Arc::new(MemoryTokenStore::with_token("frt_first"));
+    let auth = Arc::new(AuthManager::new(
+        ApiClient::new(server.uri()),
+        store.clone(),
+    ));
+
+    let tasks: Vec<_> = (0..6)
+        .map(|_| {
+            let auth = auth.clone();
+            tokio::spawn(async move { auth.access_token().await })
+        })
+        .collect();
+    for task in tasks {
+        assert_eq!(task.await.unwrap().expect("token"), "access_once");
+    }
+    assert_eq!(store.token().as_deref(), Some("frt_next"));
+    server.verify().await;
+}

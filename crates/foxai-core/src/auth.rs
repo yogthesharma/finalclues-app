@@ -75,6 +75,10 @@ pub struct AuthManager {
     api: ApiClient,
     store: Arc<dyn TokenStore>,
     access: RwLock<Option<CachedAccess>>,
+    /// Serialises refreshes. fox-api rotates the refresh token on every use and
+    /// treats a second use of the old one as theft (it revokes the device), so
+    /// two concurrent refreshes would sign the user out.
+    refresh_lock: tokio::sync::Mutex<()>,
 }
 
 impl AuthManager {
@@ -85,6 +89,7 @@ impl AuthManager {
             api,
             store,
             access: RwLock::new(None),
+            refresh_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -149,12 +154,36 @@ impl AuthManager {
         if let Some(token) = self.cached_access_token() {
             return Ok(token);
         }
-        self.refresh_access_token().await
+        let _guard = self.refresh_lock.lock().await;
+        // Another caller may have refreshed while we waited for the lock.
+        if let Some(token) = self.cached_access_token() {
+            return Ok(token);
+        }
+        self.refresh_locked().await
+    }
+
+    /// Refresh after fox-api rejected `rejected` with `401`. When another
+    /// caller already refreshed meanwhile, its token is returned instead of
+    /// spending the refresh token a second time.
+    async fn refresh_after_rejected(&self, rejected: &str) -> Result<String, AuthError> {
+        let _guard = self.refresh_lock.lock().await;
+        if let Some(token) = self.cached_access_token()
+            && token != rejected
+        {
+            return Ok(token);
+        }
+        self.refresh_locked().await
     }
 
     /// Refresh unconditionally from the stored refresh token. Stores the
     /// rotated refresh token before returning the new access token.
     pub async fn refresh_access_token(&self) -> Result<String, AuthError> {
+        let _guard = self.refresh_lock.lock().await;
+        self.refresh_locked().await
+    }
+
+    /// The refresh itself; callers must hold `refresh_lock`.
+    async fn refresh_locked(&self) -> Result<String, AuthError> {
         let refresh_token = self
             .store
             .get_refresh_token()?
@@ -220,10 +249,10 @@ impl AuthManager {
         Fut: std::future::Future<Output = Result<T, ApiError>>,
     {
         let token = self.access_token().await?;
-        match call(token).await {
+        match call(token.clone()).await {
             Ok(value) => Ok(value),
             Err(err) if err.is_unauthorized() => {
-                let token = self.refresh_access_token().await?;
+                let token = self.refresh_after_rejected(&token).await?;
                 Ok(call(token).await?)
             }
             Err(err) => Err(err.into()),
