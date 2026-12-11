@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FinalClues</title>
+    <!--
+      Apply the last known theme before the first paint so a reload never
+      flashes the wrong colours. The real choice lives in the config file
+      (`ui.theme`); the app writes it here as a cache and re-applies it once the
+      config has loaded.
+    -->
+    <script>
+      (function () {
+        var choice = "light";
+        try {
+          var stored = localStorage.getItem("fclues-theme");
+          if (stored === "light" || stored === "dark" || stored === "system") {
+            choice = stored;
+          }
+        } catch (_) {}
+        var dark =
+          choice === "dark" ||
+          (choice === "system" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        var root = document.documentElement;
+        root.classList.toggle("dark", dark);
+        root.style.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -7,9 +7,9 @@ use std::path::Path;
 use std::process::Command as ProcessCommand;
 
 use anyhow::{Context, Result, bail};
-use foxai_core::api::{DeviceCodeRequest, MeResponse, NoticeResponse};
+use foxai_core::api::{BillingRates, DeviceCodeRequest, MeResponse, NoticeResponse};
 use foxai_core::auth::{AuthError, PollTiming};
-use foxai_core::balance::balance_line as core_balance_line;
+use foxai_core::balance::{balance_line as core_balance_line, credits_line as core_credits_line};
 use foxai_core::config::{ConfigFile, account_url};
 use foxai_core::paths;
 use foxai_core::platform;
@@ -56,6 +56,35 @@ pub async fn run(command: Command) -> Result<()> {
 fn balance_line(balance_cents: i64, mins_left: i64, account_url: Option<&str>) -> String {
     core_balance_line(balance_cents, mins_left, account_url)
         .replace("`finalclues ", &format!("`{} ", invoked_name()))
+}
+
+/// The credits line (C7 v4), with its `finalclues buy` hint renamed.
+fn credits_line(rates: &BillingRates, account_url: Option<&str>) -> String {
+    let total = rates
+        .credits
+        .as_ref()
+        .map(|credits| credits.total)
+        .unwrap_or(0);
+    core_credits_line(
+        total,
+        rates.mins_left_assist,
+        rates.mins_left_notes,
+        account_url,
+    )
+    .replace("`finalclues ", &format!("`{} ", invoked_name()))
+}
+
+/// The account line: credits when the server published them (C7 v4), the
+/// dollar line otherwise (an older server, or a failed rates read).
+fn account_line(
+    rates: Option<&BillingRates>,
+    me: &MeResponse,
+    account_url: Option<&str>,
+) -> String {
+    match rates.filter(|rates| rates.credits.is_some()) {
+        Some(rates) => credits_line(rates, account_url),
+        None => balance_line(me.balance_cents, me.mins_left, account_url),
+    }
 }
 
 /// Start the app. When the app is already running this is a successful no-op
@@ -409,10 +438,10 @@ async fn perform_login(app: &mut App, no_browser: bool, check_notice: bool) -> R
         .ok()
         .and_then(|config| account_url(&config.account.site_url));
     match app.auth.me().await {
-        Ok(me) => println!(
-            "{}",
-            balance_line(me.balance_cents, me.mins_left, site_url.as_deref())
-        ),
+        Ok(me) => {
+            let rates = app.auth.billing_rates().await.ok();
+            println!("{}", account_line(rates.as_ref(), &me, site_url.as_deref()));
+        }
         Err(err) => tracing::debug!(error = %err, "could not load the credit balance"),
     }
 
@@ -501,19 +530,16 @@ async fn whoami() -> Result<()> {
     let app = App::load()?;
     let config = app.config()?;
     let me = app.auth.me().await.context("could not load the account")?;
-    print_me(&me, &config.account.site_url);
+    let rates = app.auth.billing_rates().await.ok();
+    print_me(&me, rates.as_ref(), &config.account.site_url);
     Ok(())
 }
 
-fn print_me(me: &MeResponse, site_url: &str) {
+fn print_me(me: &MeResponse, rates: Option<&BillingRates>, site_url: &str) {
     println!("email:   {}", me.email);
     println!(
         "{}",
-        balance_line(
-            me.balance_cents,
-            me.mins_left,
-            account_url(site_url).as_deref()
-        )
+        account_line(rates, me, account_url(site_url).as_deref())
     );
     println!("notice:  v{}", me.notice_version);
     if me.devices.is_empty() {
@@ -603,11 +629,12 @@ async fn status() -> Result<()> {
         }
         match app.auth.me().await {
             Ok(me) => {
+                let rates = app.auth.billing_rates().await.ok();
                 println!(
                     "{}",
-                    balance_line(
-                        me.balance_cents,
-                        me.mins_left,
+                    account_line(
+                        rates.as_ref(),
+                        &me,
                         account_url(&config.account.site_url).as_deref()
                     )
                 );

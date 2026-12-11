@@ -1,0 +1,1043 @@
+import { invoke, invokeLogged, listen } from "../lib/bridge";
+import { minutesLeftLabel, creditsRateLabel, rateLabel } from "../lib/format";
+import { mermaidNodeMatches } from "../lib/focus";
+import type {
+  Card,
+  FocusPayload,
+  LlmChunkPayload,
+  LlmResponsePayload,
+  MeetingsView,
+  MemoryUsedPayload,
+  ModeRates,
+  OverlayState,
+  Route,
+  ScrollPayload,
+  StoredMeeting,
+  TranscriptPayload,
+  WindowPayload,
+} from "../lib/types";
+import { createStore, useStore } from "./store";
+
+export type TabName = "design" | "code" | "notes";
+export const TABS: TabName[] = ["design", "code", "notes"];
+export const MAX_HEARD_TURNS = 8;
+
+export interface TabState {
+  content: string;
+  streamed: string;
+  loading: boolean;
+  sections: string[];
+  section: number;
+}
+
+export interface HeardTurn {
+  id: string;
+  text: string;
+  partial: boolean;
+}
+
+export interface MemoryUsed {
+  count: number;
+  titles: string[];
+  dates: string[];
+}
+
+export interface OverlayStoreState {
+  overlay: OverlayState;
+  route: Route;
+  routeStack: Route[];
+  meetingReadOnly: boolean;
+  currentSection: string | null;
+  reveal: { section: string; nonce: number } | null;
+  meetings: MeetingsView;
+  meetingsLoaded: boolean;
+  homeError: string | null;
+  modeRates: ModeRates | null;
+  modeRatesLoaded: boolean;
+  tabs: Record<TabName, TabState>;
+  activeTab: TabName;
+  heard: HeardTurn[];
+  topicText: string;
+  meetingTopic: string;
+  say: { final: string; buffer: string; live: boolean };
+  sayError: string | null;
+  pendingFocus: string;
+  memoryUsed: MemoryUsed | null;
+  modeToast: string | null;
+  toast: string | null;
+  active: boolean;
+  opacity: number;
+  helpOpen: boolean;
+  askFocused: boolean;
+}
+
+function emptyTab(): TabState {
+  return { content: "", streamed: "", loading: false, sections: [], section: 0 };
+}
+
+function emptyTabs(): Record<TabName, TabState> {
+  return { design: emptyTab(), code: emptyTab(), notes: emptyTab() };
+}
+
+const INITIAL_OVERLAY: OverlayState = {
+  route: "home",
+  connection: "connecting",
+  listening: false,
+  speechEngine: "",
+  speechSlow: false,
+  signedIn: false,
+  email: "",
+  balance: "",
+  balanceWarning: false,
+  noticePending: false,
+  stealth: false,
+  listenShortcut: "",
+  modeShortcut: "",
+};
+
+export const overlayStore = createStore<OverlayStoreState>({
+  overlay: INITIAL_OVERLAY,
+  route: "home",
+  routeStack: [],
+  meetingReadOnly: false,
+  currentSection: null,
+  reveal: null,
+  meetings: { folders: [], meetings: [] },
+  meetingsLoaded: false,
+  homeError: null,
+  modeRates: null,
+  modeRatesLoaded: false,
+  tabs: emptyTabs(),
+  activeTab: "design",
+  heard: [],
+  topicText: "",
+  meetingTopic: "",
+  say: { final: "", buffer: "", live: false },
+  sayError: null,
+  pendingFocus: "",
+  memoryUsed: null,
+  modeToast: null,
+  toast: null,
+  active: false,
+  opacity: 0.95,
+  helpOpen: false,
+  askFocused: false,
+});
+
+export function useOverlay<S>(selector: (state: OverlayStoreState) => S): S {
+  return useStore(overlayStore, selector);
+}
+
+function set(updater: (state: OverlayStoreState) => OverlayStoreState): void {
+  overlayStore.set(updater);
+}
+
+// ── Derived helpers ────────────────────────────────────────────────────────
+
+export function liveMeeting(state: OverlayStoreState): boolean {
+  return state.route === "meeting" && !state.meetingReadOnly;
+}
+
+export function meetingMode(state: OverlayStoreState): "notes" | "assist" {
+  const mode = state.overlay.meeting?.mode;
+  return mode === "notes" ? "notes" : "assist";
+}
+
+export function isNotesMode(state: OverlayStoreState): boolean {
+  return liveMeeting(state) && meetingMode(state) === "notes";
+}
+
+export function modeLabel(mode: "notes" | "assist"): string {
+  return mode === "notes" ? "Notes" : "Assist";
+}
+
+export function tabText(tab: TabState): string {
+  return tab.streamed || tab.content;
+}
+
+/** The current activity line shown in the connection tooltip. */
+export function activityText(state: OverlayStoreState): string {
+  if (isNotesMode(state)) return "Notes mode — transcribing";
+  const writing = TABS.find((name) => state.tabs[name].loading);
+  if (writing) {
+    return {
+      design: "Drawing the design…",
+      code: "Writing code…",
+      notes: "Writing notes…",
+    }[writing];
+  }
+  if (state.say.live) return "Writing your answer…";
+  const last = state.heard[state.heard.length - 1];
+  if (last?.partial) return "Hearing the question…";
+  return "";
+}
+
+/** The per-mode rate hint for the mode button, or "". */
+export function currentRateHint(state: OverlayStoreState): string {
+  const rates = state.modeRates;
+  if (!rates) return "";
+  const notes = meetingMode(state) === "notes";
+  const credits = creditsRateLabel(
+    notes ? rates.notesCreditsPerMinute : rates.assistCreditsPerMinute,
+  );
+  const cents = rateLabel(
+    notes ? rates.notesCentsPerMinute : rates.assistCentsPerMinute,
+  );
+  const rate = credits || cents;
+  const left = minutesLeftLabel(
+    notes ? rates.minsLeftNotes : rates.minsLeftAssist,
+  );
+  if (!rate && !left) return "";
+  const parts: string[] = [];
+  if (rate) parts.push(`≈ ${rate}`);
+  if (left) parts.push(left);
+  return `${modeLabel(meetingMode(state))} ${parts.join(" · ")}`;
+}
+
+/** The meeting name: the user's title when meaningful, else the AI topic. */
+export function meetingDisplayName(state: OverlayStoreState): string {
+  const title = state.overlay.meeting?.title?.trim() ?? "";
+  if (title && !isPlaceholderTitle(title)) return title;
+  return state.meetingTopic;
+}
+
+function isPlaceholderTitle(title: string): boolean {
+  const PLACEHOLDER = /^(?:meeting|new meeting|meeting\s+\d{4}-\d{2}-\d{2})$/i;
+  const CALL =
+    /^(?:zoom|microsoft teams|teams|webex|facetime|slack huddle|google meet) call$/i;
+  return PLACEHOLDER.test(title) || CALL.test(title);
+}
+
+// ── Route handling ─────────────────────────────────────────────────────────
+
+const ROUTES: Route[] = ["home", "meeting", "settings"];
+
+function applyRoute(
+  route: string,
+  section: string | null,
+  options: { push?: boolean } = {},
+): void {
+  const opts = options;
+  const next: Route = ROUTES.includes(route as Route) ? (route as Route) : "home";
+  const current = overlayStore.peek();
+  if (next === current.route && next !== "settings") {
+    set((state) => ({ ...state, currentSection: section ?? null }));
+    return;
+  }
+  if (next === current.route && next === "settings") {
+    const target = section ?? current.currentSection;
+    set((state) => ({
+      ...state,
+      currentSection: target,
+      reveal: target ? { section: target, nonce: (state.reveal?.nonce ?? 0) + 1 } : state.reveal,
+    }));
+    return;
+  }
+  const stack = current.routeStack.slice();
+  if (opts.push !== false && next !== current.route) {
+    if (next === "home") stack.length = 0;
+    else if (current.route) stack.push(current.route);
+  }
+  set((state) => ({
+    ...state,
+    route: next,
+    routeStack: stack,
+    currentSection: section ?? null,
+    helpOpen: false,
+  }));
+  if (next === "home") void loadMeetings();
+}
+
+export function goBack(): void {
+  const state = overlayStore.peek();
+  const stack = state.routeStack.slice();
+  const target = stack.pop() ?? "home";
+  set((s) => ({ ...s, route: target, routeStack: stack, currentSection: null }));
+  void invoke("overlay_navigate", { route: target, section: null }).catch(() => {});
+}
+
+// ── Actions ────────────────────────────────────────────────────────────────
+
+export function toggleVoice(): void {
+  void invoke("overlay_toggle_voice").catch(() => {});
+}
+
+export function clearSession(): void {
+  void invoke("overlay_clear_session").catch(() => {});
+}
+
+export function openSettings(section?: string): void {
+  void invoke("open_settings", section ? { section } : {}).catch(() => {});
+}
+
+export function closeWindow(): void {
+  void invoke("close_window").catch(() => {});
+}
+
+export function openBuyPage(): void {
+  void invoke("open_buy_page").catch((error) => console.warn(error));
+}
+
+export function retry(): void {
+  void invoke("overlay_retry").catch(() => {});
+}
+
+export function openPrivacy(kind: "microphone" | "screen"): void {
+  void invoke("open_privacy_settings", { kind }).catch(() => {});
+}
+
+export function dismissOverlay(): void {
+  void invoke("overlay_dismiss").catch(() => {});
+}
+
+export function quitApp(): void {
+  void invoke("quit_app").catch(() => {});
+}
+
+export function openUrl(url: string): void {
+  void invoke("open_url", { url }).catch((error) => console.warn(error));
+}
+
+export function copyText(text: string): void {
+  void invoke("copy_text", { text }).catch(() => {});
+}
+
+export function setOverlayFocus(focusable: boolean): void {
+  void invoke("overlay_focus", { focusable }).catch(() => {});
+}
+
+export function overlayPage(next: boolean): void {
+  void invoke("overlay_page", { next }).catch(() => {});
+}
+
+export function overlayFit(height: number): void {
+  void invoke("overlay_fit", { height }).catch(() => {});
+}
+
+export function overlayRegions(regions: number[][]): void {
+  void invoke("overlay_regions", { regions }).catch(() => {});
+}
+
+export function overlayDrag(): void {
+  void invoke("overlay_drag").catch(() => {});
+}
+
+export function setModeToast(message: string | null): void {
+  set((state) => ({ ...state, modeToast: message }));
+}
+
+export function setHelpOpen(open: boolean): void {
+  set((state) => ({ ...state, helpOpen: open }));
+}
+
+export function setActiveTab(name: TabName): void {
+  if (!TABS.includes(name)) return;
+  set((state) => ({ ...state, activeTab: name }));
+}
+
+export function cycleTab(): void {
+  const state = overlayStore.peek();
+  const withContent = TABS.filter((name) => tabText(state.tabs[name]).trim().length > 0);
+  if (!withContent.length) return;
+  const at = withContent.indexOf(state.activeTab);
+  setActiveTab(withContent[(at + 1) % withContent.length]);
+}
+
+export function switchMode(mode: "notes" | "assist"): void {
+  if (!liveMeeting(overlayStore.peek())) return;
+  void invoke("meeting_set_mode", { mode })
+    .then(() => setModeToast(null))
+    .catch((error) => console.warn("[overlay] could not switch mode", error));
+}
+
+export function requestAskFocus(): void {
+  const state = overlayStore.peek();
+  if (!liveMeeting(state)) return;
+  if (isNotesMode(state)) showModeToast();
+  if (state.askFocused) return;
+  set((s) => ({ ...s, askFocused: true }));
+  void invoke("overlay_focus", { focusable: true }).catch(() => {});
+}
+
+export function releaseAskFocus(): void {
+  const state = overlayStore.peek();
+  if (!state.askFocused) return;
+  set((s) => ({ ...s, askFocused: false }));
+  void invoke("overlay_focus", { focusable: !liveMeeting(state) }).catch(() => {});
+}
+
+export function showModeToast(message?: string): void {
+  set((state) => ({
+    ...state,
+    modeToast: message || "Switch to Assist to ask",
+  }));
+}
+
+export function hideModeToast(): void {
+  set((state) => ({ ...state, modeToast: null }));
+}
+
+export async function submitQuestion(text: string): Promise<boolean> {
+  const value = text.trim();
+  if (!value) return false;
+  const state = overlayStore.peek();
+  if (isNotesMode(state)) {
+    showModeToast();
+    return false;
+  }
+  try {
+    await invoke("meeting_ask", { text: value });
+    set((s) => ({ ...s, sayError: null }));
+    return true;
+  } catch (error) {
+    if (String(error).includes("mode_notes")) showModeToast();
+    else showModeToast("Could not ask just now. Try again in a moment.");
+    return false;
+  }
+}
+
+export function loadModeRates(): void {
+  if (overlayStore.peek().modeRatesLoaded) return;
+  set((state) => ({ ...state, modeRatesLoaded: true }));
+  void invoke<ModeRates>("mode_rates")
+    .then((rates) => set((state) => ({ ...state, modeRates: rates ?? null })))
+    .catch(() => set((state) => ({ ...state, modeRates: null })));
+}
+
+export function loadMeetings(): Promise<void> {
+  return invoke<MeetingsView>("meetings_list")
+    .then((view) => {
+      set((state) => ({
+        ...state,
+        meetings: view && typeof view === "object" ? view : { folders: [], meetings: [] },
+        meetingsLoaded: true,
+        homeError: null,
+      }));
+    })
+    .catch((error) => {
+      set((state) => ({ ...state, homeError: String(error), meetingsLoaded: true }));
+    });
+}
+
+export function setHomeError(message: string | null): void {
+  set((state) => ({ ...state, homeError: message }));
+}
+
+export async function startMeeting(
+  folderId: string | null,
+  sourceApp?: string,
+  title?: string,
+): Promise<void> {
+  closeFolderPicker();
+  resetSession();
+  try {
+    await invoke("meeting_start", {
+      title: title || null,
+      folder: folderId || null,
+      sourceApp: sourceApp || null,
+    });
+    set((state) => ({ ...state, route: "meeting", meetingReadOnly: false, currentSection: null }));
+  } catch (error) {
+    if (!String(error).includes("memory-notice")) {
+      setHomeError(`Could not start the meeting: ${error}`);
+    }
+  }
+}
+
+export async function endMeeting(): Promise<void> {
+  try {
+    await invoke("meeting_end");
+    set((state) => ({
+      ...state,
+      route: "home",
+      meetingReadOnly: false,
+      modeRates: null,
+      modeRatesLoaded: false,
+    }));
+  } catch (error) {
+    setHomeError(`Could not end the meeting: ${error}`);
+  }
+}
+
+export async function openMeeting(id: string): Promise<void> {
+  try {
+    const meeting = await invoke<StoredMeeting>("meeting_open", { id });
+    renderStoredMeeting(meeting);
+    set((state) => ({
+      ...state,
+      route: "meeting",
+      meetingReadOnly: true,
+      routeStack: [...state.routeStack, state.route],
+      currentSection: null,
+    }));
+  } catch (error) {
+    setHomeError(`Could not open the meeting: ${error}`);
+  }
+}
+
+export function dismissCallPrompt(): void {
+  void invoke("meeting_dismiss_prompt").catch(() => {});
+}
+
+export function newCallMeeting(): void {
+  const call = overlayStore.peek().overlay.call;
+  void startMeeting(null, call?.app ?? "", call?.title ?? "");
+}
+
+export function continueCall(folderId: string): void {
+  const call = overlayStore.peek().overlay.call;
+  void startMeeting(folderId, call?.app ?? "", call?.title ?? "");
+}
+
+export function pickCallFolder(): void {
+  const state = overlayStore.peek();
+  if (state.route !== "home") {
+    void invoke("overlay_navigate", { route: "home", section: null }).catch(() => {});
+  }
+  openFolderPicker();
+}
+
+// Folder picker visibility lives in a tiny separate store to keep it local.
+export const folderPickerStore = createStore<{ open: boolean }>({ open: false });
+export function openFolderPicker(): void {
+  folderPickerStore.set(() => ({ open: true }));
+  const state = overlayStore.peek();
+  if (!state.meetingsLoaded) void loadMeetings();
+}
+export function closeFolderPicker(): void {
+  folderPickerStore.set(() => ({ open: false }));
+}
+
+// "Save as folder" panel visibility (the live meeting route).
+export const saveFolderStore = createStore<{ open: boolean }>({ open: false });
+export function openSaveFolder(): void {
+  const meeting = overlayStore.peek().overlay.meeting;
+  if (!meeting?.folderAuto) return;
+  saveFolderStore.set(() => ({ open: true }));
+  // The live meeting is normally non-focusable; the name field needs keys.
+  void invoke("overlay_focus", { focusable: true }).catch(() => {});
+}
+export function closeSaveFolder(): void {
+  saveFolderStore.set(() => ({ open: false }));
+  const live = liveMeeting(overlayStore.peek());
+  void invoke("overlay_focus", { focusable: !live }).catch(() => {});
+}
+export function saveAsFolder(name: string): Promise<void> {
+  const meeting = overlayStore.peek().overlay.meeting;
+  if (!meeting) return Promise.resolve();
+  return saveMeetingAsFolder(meeting.id, name).then(() => closeSaveFolder());
+}
+
+export function createFolder(name: string): void {
+  const value = name.trim();
+  if (!value) return;
+  void invoke<MeetingsView>("folder_create", { name: value })
+    .then((view) => set((state) => ({ ...state, meetings: view })))
+    .catch((error) => setHomeError(`Could not create the folder: ${error}`));
+}
+
+export function createFolderAndStart(name: string): void {
+  const value = name.trim();
+  if (!value) return;
+  void invoke<MeetingsView>("folder_create", { name: value })
+    .then((view) => {
+      set((state) => ({ ...state, meetings: view }));
+      const folder = (view.folders ?? []).find((entry) => entry.name === value);
+      if (!folder) {
+        setHomeError("Could not find the new folder.");
+        return;
+      }
+      const call = overlayStore.peek().overlay.call;
+      void startMeeting(folder.id, call?.app ?? "", call?.title ?? "");
+    })
+    .catch((error) => setHomeError(`Could not create the folder: ${error}`));
+}
+
+export function renameMeeting(id: string, title: string): void {
+  void invoke<MeetingsView>("meeting_rename", { id, title })
+    .then((view) => set((state) => ({ ...state, meetings: view })))
+    .catch((error) => setHomeError(String(error)));
+}
+
+export function renameFolder(id: string, to: string): void {
+  void invoke<MeetingsView>("folder_rename", { id, to })
+    .then((view) => set((state) => ({ ...state, meetings: view })))
+    .catch((error) => setHomeError(String(error)));
+}
+
+export function deleteFolder(id: string): void {
+  void invoke<MeetingsView>("folder_delete", { id })
+    .then((view) => set((state) => ({ ...state, meetings: view })))
+    .catch((error) => setHomeError(String(error)));
+}
+
+export function deleteMeeting(id: string): void {
+  void invoke<MeetingsView>("meeting_delete", { id })
+    .then((view) => set((state) => ({ ...state, meetings: view })))
+    .catch((error) => setHomeError(String(error)));
+}
+
+export function moveMeeting(id: string, folder: string | null): void {
+  void invoke<MeetingsView>("meeting_move", { id, folder })
+    .then((view) => set((state) => ({ ...state, meetings: view })))
+    .catch((error) => setHomeError(String(error)));
+}
+
+export function saveMeetingAsFolder(id: string, name: string): Promise<void> {
+  return invoke<MeetingsView>("meeting_save_as_folder", { id, name }).then((view) => {
+    set((state) => ({ ...state, meetings: view }));
+  });
+}
+
+export function memoryNoticeAccept(): Promise<void> {
+  return invoke("memory_notice_accept").then(() => {});
+}
+
+export function acceptNotice(): Promise<void> {
+  return invoke<{ version: number }>("notice").then((notice) =>
+    invoke("notice_accept", { version: notice.version }).then(() => {}),
+  );
+}
+
+export function startSignIn(): void {
+  void invoke("account_sign_in").catch((error) => {
+    console.warn("[overlay] could not start sign in", error);
+  });
+}
+
+export function cancelSignIn(): void {
+  void invoke("account_sign_in_cancel").catch((error) => {
+    console.warn("[overlay] could not cancel sign in", error);
+  });
+}
+
+// ── Session (heard / say / tabs) ───────────────────────────────────────────
+
+function upsertTurn(turnId: string, text: string, partial: boolean): void {
+  const value = String(text ?? "").trim();
+  if (!value) return;
+  set((state) => {
+    const id = String(turnId ?? "");
+    const heard = state.heard.slice();
+    const existing = heard.findIndex((entry) => entry.id === id && id !== "");
+    if (existing === -1) {
+      heard.push({ id, text: value, partial });
+    } else {
+      heard[existing] = { ...heard[existing], text: value, partial };
+    }
+    while (heard.length > MAX_HEARD_TURNS) heard.shift();
+    return { ...state, heard };
+  });
+}
+
+export function resetSession(): void {
+  set((state) => ({
+    ...state,
+    heard: [],
+    topicText: "",
+    meetingTopic: "",
+    meetingReadOnly: false,
+    say: { final: "", buffer: "", live: false },
+    sayError: null,
+    modeRates: null,
+    modeRatesLoaded: false,
+    tabs: emptyTabs(),
+    pendingFocus: "",
+    memoryUsed: null,
+    modeToast: null,
+    askFocused: false,
+  }));
+  clearFocusClasses();
+}
+
+function renderStoredMeeting(meeting: StoredMeeting): void {
+  resetSession();
+  const turns = Array.isArray(meeting.transcript) ? meeting.transcript : [];
+  const heard: HeardTurn[] = turns.slice(-MAX_HEARD_TURNS).map((turn) => ({
+    id: String(turn.turnId ?? turn.at ?? ""),
+    text: turn.text,
+    partial: false,
+  }));
+  const topics = Array.isArray(meeting.topics) ? meeting.topics : [];
+  const meetingTopic = topics.length ? String(topics[topics.length - 1]) : "";
+  const tabs = emptyTabs();
+  let sayFinal = "";
+  (Array.isArray(meeting.answers) ? meeting.answers : []).forEach((answer) => {
+    const text = String(answer.text ?? "");
+    if (!text.trim()) return;
+    if (String(answer.view) === "say") {
+      sayFinal = text;
+      return;
+    }
+    const name = tabFromView(answer.view);
+    tabs[name].content = tabs[name].content
+      ? `${tabs[name].content}\n\n---\n\n${text}`
+      : text;
+  });
+  const first = TABS.find((name) => tabText(tabs[name]).trim().length > 0);
+  set((state) => ({
+    ...state,
+    heard,
+    meetingTopic,
+    topicText: meetingTopic,
+    say: { final: sayFinal, buffer: "", live: false },
+    tabs,
+    activeTab: first ?? "notes",
+  }));
+}
+
+function tabFromView(view: unknown): TabName {
+  const name = String(view ?? "").toLowerCase();
+  if (name === "workflow") return "design";
+  if (name === "code" || name === "project") return "code";
+  return "notes";
+}
+
+function tabName(payload: WindowPayload | undefined): TabName {
+  const name = payload?.tab ? String(payload.tab) : "";
+  return TABS.includes(name as TabName) ? (name as TabName) : "notes";
+}
+
+// ── Diagram focus ──────────────────────────────────────────────────────────
+
+function clearFocusClasses(): void {
+  document.querySelectorAll(".fox-focus").forEach((el) => el.classList.remove("fox-focus"));
+}
+
+function focusNodeMatches(node: string, group: Element): boolean {
+  return mermaidNodeMatches(node, group.getAttribute("data-id"), group.id);
+}
+
+function applyFocus(node: string): boolean {
+  clearFocusClasses();
+  if (!node) return true;
+  let matched = false;
+  const scope = document.querySelector("#tab-design") ?? document;
+  scope.querySelectorAll("svg g.node").forEach((group) => {
+    if (!focusNodeMatches(node, group)) return;
+    group.classList.add("fox-focus");
+    matched = true;
+  });
+  return matched;
+}
+
+function focusLLMNode(node: string): void {
+  const wanted = String(node ?? "");
+  const applied = applyFocus(wanted);
+  set((state) => ({ ...state, pendingFocus: applied ? "" : wanted }));
+}
+
+export function applyPendingFocus(): void {
+  const pending = overlayStore.peek().pendingFocus;
+  if (!pending) return;
+  if (applyFocus(pending)) set((state) => ({ ...state, pendingFocus: "" }));
+}
+
+// ── Scrolling ──────────────────────────────────────────────────────────────
+
+function scrollCurrent(message: ScrollPayload | undefined): void {
+  if (!message) return;
+  if (message.toBottom) {
+    document.querySelectorAll<HTMLElement>("[data-scroll]").forEach((el) => {
+      if (!el.hidden && el.offsetParent !== null) el.scrollTop = el.scrollHeight;
+    });
+    return;
+  }
+  const state = overlayStore.peek();
+  let target: HTMLElement | null = null;
+  if (state.route === "meeting") {
+    const panel = document.querySelector<HTMLElement>(
+      `#tab-${state.activeTab}:not([hidden])`,
+    );
+    target =
+      panel ??
+      document.querySelector<HTMLElement>("#say:not([hidden])") ??
+      document.querySelector<HTMLElement>("#heard:not([hidden])");
+  }
+  if (!target) return;
+  target.scrollBy({
+    top: Number(message.dy) || 0,
+    left: Number(message.dx) || 0,
+    behavior: "auto",
+  });
+}
+
+// ── Overlay state ──────────────────────────────────────────────────────────
+
+function applyState(state: OverlayState): void {
+  set((s) => ({ ...s, overlay: state ?? INITIAL_OVERLAY }));
+  const route = String(state?.route ?? "home");
+  if (route !== overlayStore.peek().route) {
+    applyRoute(route, null, { push: true });
+  }
+  if (liveMeeting(overlayStore.peek())) loadModeRates();
+}
+
+function applyMemoryUsed(payload: MemoryUsedPayload | undefined): void {
+  if (!payload) return;
+  const toList = (value: unknown): string[] => {
+    if (Array.isArray(value)) {
+      return value
+        .map((entry) => {
+          if (typeof entry === "string") return entry;
+          if (entry && typeof entry === "object") {
+            const record = entry as { title?: string; date?: string };
+            return String(record.title ?? record.date ?? "");
+          }
+          return "";
+        })
+        .filter(Boolean);
+    }
+    return typeof value === "string" && value ? [value] : [];
+  };
+  let titles = toList(payload.titles);
+  let dates = toList(payload.dates);
+  if (!titles.length && Array.isArray(payload.meetings)) {
+    titles = payload.meetings.map((m) => (m?.title ? String(m.title) : "")).filter(Boolean);
+    dates = payload.meetings.map((m) => (m?.date ? String(m.date) : ""));
+  }
+  const count = Number(payload.count) || titles.length || 0;
+  set((state) => ({
+    ...state,
+    memoryUsed: count > 0 ? { count, titles, dates } : null,
+  }));
+}
+
+function applyMeetingMode(): void {
+  const state = overlayStore.peek();
+  const next = meetingMode(state);
+  if (next === "notes") {
+    set((s) => ({
+      ...s,
+      tabs: {
+        design: { ...s.tabs.design, loading: false, streamed: "" },
+        code: { ...s.tabs.code, loading: false, streamed: "" },
+        notes: { ...s.tabs.notes, loading: false, streamed: "" },
+      },
+      say: { ...s.say, live: false, buffer: "" },
+      sayError: null,
+    }));
+  } else {
+    set((s) => ({ ...s, modeToast: null }));
+  }
+}
+
+// ── Command palette (global shortcuts and the menu bar) ────────────────────
+
+export function runCommand(name: string | undefined): void {
+  const state = overlayStore.peek();
+  if (name === "help") {
+    if (state.route !== "meeting") {
+      void invoke("overlay_navigate", { route: "settings", section: "shortcuts" }).catch(() => {});
+      return;
+    }
+    set((s) => ({ ...s, helpOpen: !s.helpOpen }));
+  } else if (name === "confirm") {
+    const primary = document.querySelector<HTMLButtonElement>(
+      "#cards .button-primary:not(:disabled)",
+    );
+    primary?.click();
+  } else if (name === "dismiss") {
+    if (state.helpOpen) {
+      set((s) => ({ ...s, helpOpen: false }));
+      return;
+    }
+    const close = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("#cards .button"),
+    ).find((el) => /^(Done|Dismiss|Cancel|Hide)$/.test(el.textContent?.trim() ?? ""));
+    close?.click();
+  } else if (name === "copy") {
+    const code =
+      state.activeTab === "code"
+        ? document.querySelector<HTMLElement>("#tab-code pre code")
+        : null;
+    const text = code ? code.textContent : state.say.final || state.say.buffer;
+    if (text) copyText(text);
+  }
+}
+
+// ── Event wiring ───────────────────────────────────────────────────────────
+
+let wired = false;
+
+/** Subscribe to every overlay event. Idempotent; returns a cleanup. */
+export function initOverlay(): () => void {
+  if (wired) return () => {};
+  wired = true;
+  const unsubscribers: (() => void)[] = [];
+  const add = <T,>(name: string, handler: (payload: T) => void) => {
+    void listen<T>(name, handler).then((off) => unsubscribers.push(off));
+  };
+
+  add("overlay-state", (payload: OverlayState) => applyState(payload));
+  add("route-changed", (payload: { route?: string; section?: string | null }) => {
+    if (!payload?.route) return;
+    applyRoute(String(payload.route), payload.section ?? null, { push: true });
+  });
+  add("overlay-cycle-tab", () => cycleTab());
+  add("overlay-command", (payload: { name?: string }) => runCommand(payload?.name));
+  add("memory-used", (payload: MemoryUsedPayload) => applyMemoryUsed(payload));
+  add("meeting-mode", (payload: { mode?: string }) => {
+    const state = overlayStore.peek();
+    if (!payload?.mode || !state.overlay.meeting) return;
+    set((s) => ({
+      ...s,
+      overlay: {
+        ...s.overlay,
+        meeting: { ...s.overlay.meeting!, mode: payload.mode as "notes" | "assist" },
+      },
+    }));
+    applyMeetingMode();
+  });
+  add("mode-notes", (payload: { message?: string }) => showModeToast(payload?.message));
+  add("panel-opacity", (payload: { alpha?: number }) => {
+    const value = Number(payload?.alpha);
+    if (!Number.isFinite(value)) return;
+    set((s) => ({ ...s, opacity: value }));
+  });
+  add("llm-scroll", (payload: ScrollPayload) => scrollCurrent(payload));
+  add("llm-focus", (payload: FocusPayload) => focusLLMNode(payload?.node ?? ""));
+  add("transcription-received", (payload: TranscriptPayload) => {
+    if (!payload) return;
+    upsertTurn(payload.turn_id ?? "", payload.text ?? "", false);
+  });
+  add("transcript-partial", (payload: TranscriptPayload) => {
+    if (!payload) return;
+    upsertTurn(payload.turn_id ?? "", payload.text ?? "", true);
+  });
+  add("transcription-llm-response-start", () => {
+    set((s) => ({ ...s, say: { ...s.say, live: false, buffer: "" }, sayError: null }));
+  });
+  add("transcription-llm-response-chunk", (payload: LlmChunkPayload) => {
+    const delta = payload?.delta ? String(payload.delta) : "";
+    if (!delta) return;
+    set((s) => ({
+      ...s,
+      say: {
+        final: s.say.live ? s.say.final : "",
+        buffer: s.say.buffer + delta,
+        live: true,
+      },
+      sayError: null,
+    }));
+  });
+  add("transcription-llm-response", (payload: LlmResponsePayload) => {
+    set((s) => ({
+      ...s,
+      say: {
+        final: payload?.response ? String(payload.response) : "",
+        buffer: "",
+        live: false,
+      },
+      sayError: null,
+    }));
+  });
+  add("script-error", (payload: { message?: string }) => {
+    const message = payload?.message ? String(payload.message) : "The answer failed.";
+    set((s) => ({ ...s, sayError: message }));
+  });
+  add("topic", (payload: { title?: string }) => {
+    const title = String(payload?.title ?? "").trim();
+    if (!title) return;
+    set((s) => ({ ...s, meetingTopic: title, topicText: title }));
+  });
+  add("window-start", (payload: WindowPayload) => {
+    const title = String(payload?.title ?? "").trim();
+    const name = tabName(payload);
+    set((s) => ({
+      ...s,
+      topicText: title || s.topicText,
+      tabs: { ...s.tabs, [name]: { ...s.tabs[name], streamed: "", loading: true } },
+      activeTab: name,
+    }));
+  });
+  add("window-delta", (payload: WindowPayload) => {
+    if (!payload) return;
+    const name = tabName(payload);
+    const delta = payload.delta ? String(payload.delta) : "";
+    if (!delta) return;
+    set((s) => {
+      const tab = s.tabs[name];
+      return {
+        ...s,
+        tabs: {
+          ...s.tabs,
+          [name]: {
+            ...tab,
+            streamed: (payload.first ? "" : tab.streamed) + delta,
+            loading: true,
+          },
+        },
+      };
+    });
+  });
+  add("display-llm-response", (payload: WindowPayload) => {
+    if (!payload) return;
+    const name = tabName(payload);
+    set((s) => {
+      const tab = s.tabs[name];
+      let content = payload.content ? String(payload.content) : tab.streamed;
+      const paged = content.match(
+        /^((?:[^\n]*›[^\n]*\n\n)?)([^\n]+?)\s+\((\d+)\/(\d+)\)\s*\n/,
+      );
+      const titles = paged ? paged[2].split(" · ") : [];
+      let sections: string[] = [];
+      let section = 0;
+      if (paged && titles.length === Number(paged[4])) {
+        sections = titles.map((title) => title.replace(/\*\*/g, ""));
+        section = Number(paged[3]) - 1;
+        content = paged[1] + content.slice(paged[0].length).replace(/^\n+/, "");
+      }
+      return {
+        ...s,
+        tabs: {
+          ...s.tabs,
+          [name]: { content, streamed: "", loading: false, sections, section },
+        },
+        activeTab: name,
+      };
+    });
+  });
+  add("session-cleared", () => resetSession());
+  add("toast", (payload: { message?: string }) => {
+    const message = payload?.message ?? "";
+    set((s) => ({ ...s, toast: message }));
+    window.setTimeout(() => {
+      set((s) => (s.toast === message ? { ...s, toast: null } : s));
+    }, 2500);
+  });
+  add("overlay-activity", (payload: { active?: boolean }) => {
+    const state = overlayStore.peek();
+    const live = state.route === "meeting" && !state.meetingReadOnly;
+    set((s) => ({ ...s, active: live && Boolean(payload?.active) }));
+  });
+  add("reveal-section", (payload: { section?: string }) => {
+    const state = overlayStore.peek();
+    if (payload?.section && state.route === "settings") {
+      set((s) => ({
+        ...s,
+        currentSection: payload.section!,
+        reveal: { section: payload.section!, nonce: (s.reveal?.nonce ?? 0) + 1 },
+      }));
+    }
+  });
+  add("meetings-changed", () => {
+    if (overlayStore.peek().route === "home") void loadMeetings();
+  });
+
+  return () => {
+    wired = false;
+    for (const off of unsubscribers) off();
+  };
+}
+
+/** Load the initial state and start the event stream. */
+export function bootOverlay(): void {
+  initOverlay();
+  void invokeLogged<OverlayState>("overlay_state")
+    .then(applyState)
+    .catch((error) => console.warn("[overlay] could not load the state", error));
+}
+
+export { applyRoute };
+export type { Card };

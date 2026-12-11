@@ -445,17 +445,53 @@ struct MoveMeetingRequest<'a> {
     folder_id: &'a str,
 }
 
-/// Per-mode billing rates from `GET /api/billing/rates` (C7 v3).
+/// The two credit buckets from `GET /api/billing/rates` (C7 v4).
+///
+/// `total` is `plan + max(pack, 0)`; `unlimited` is true for an account whose
+/// plan never runs out. Every field defaults to zero so an older server that
+/// omits `credits` still parses.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct CreditsBalance {
+    /// Total spendable credits (`plan + max(pack, 0)`).
+    #[serde(default)]
+    pub total: i64,
+    /// Credits granted by the current subscription period.
+    #[serde(default)]
+    pub plan: i64,
+    /// Credits in the never-expiring pack bucket (may be negative after debt).
+    #[serde(default)]
+    pub pack: i64,
+    /// True when the plan has unlimited credits.
+    #[serde(default)]
+    pub unlimited: bool,
+}
+
+/// Per-mode billing rates from `GET /api/billing/rates` (C7 v3/v4).
 ///
 /// Every numeric value is optional: an older server (`404`) or a response
 /// without a published rate must lead the app to show no rate text rather than
-/// guess one. `plan` is `null` while `PLANS_ENABLED` is off.
+/// guess one. `plan` is `null` while `PLANS_ENABLED` is off. C7 v4 adds the
+/// `credits` buckets and the `*_credits_per_min` rates; the older
+/// `*_cents_per_min` fields are kept so an already-installed app still reads
+/// them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct BillingRates {
-    /// Assist cents per minute.
+    /// `"credits"` on a v4 server; absent on older ones.
+    #[serde(default)]
+    pub unit: Option<String>,
+    /// The caller's credit buckets (C7 v4).
+    #[serde(default)]
+    pub credits: Option<CreditsBalance>,
+    /// Assist credits per minute (C7 v4).
+    #[serde(default)]
+    pub assist_credits_per_min: Option<i64>,
+    /// Notes credits per minute (C7 v4).
+    #[serde(default)]
+    pub notes_credits_per_min: Option<i64>,
+    /// Assist cents per minute (C7 v3; kept for older servers).
     #[serde(default)]
     pub assist_cents_per_min: Option<i64>,
-    /// Notes cents per minute.
+    /// Notes cents per minute (C7 v3; kept for older servers).
     #[serde(default)]
     pub notes_cents_per_min: Option<i64>,
     /// Assist minutes left from the balance (`-1` unlimited).
@@ -472,10 +508,10 @@ pub struct BillingRates {
     pub plans_enabled: bool,
 }
 
-/// `plan` in `GET /api/billing/rates` (C7 v3).
+/// `plan` in `GET /api/billing/rates` (C7 v3/v4).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct BillingPlanSummary {
-    /// Plan code, for example `daily`.
+    /// Plan code, for example `plus`.
     #[serde(default)]
     pub code: String,
     /// Human name.
@@ -484,6 +520,9 @@ pub struct BillingPlanSummary {
     /// Monthly price in integer cents.
     #[serde(default)]
     pub price_cents: i64,
+    /// Credits granted each period (C7 v4).
+    #[serde(default)]
+    pub monthly_credits: Option<i64>,
     /// Subscription status.
     #[serde(default)]
     pub status: Option<String>,
@@ -493,6 +532,9 @@ pub struct BillingPlanSummary {
     /// RFC 3339 period end.
     #[serde(default)]
     pub period_end: Option<String>,
+    /// True when the plan ends at the period end (C7 v4).
+    #[serde(default)]
+    pub cancel_at_period_end: bool,
     /// Allowance seconds and agent questions left in this period.
     #[serde(default)]
     pub allowances_remaining: Option<BillingAllowancesRemaining>,
@@ -956,5 +998,48 @@ mod tests {
             serde_json::from_str(r#"{"plans_enabled": false, "plan": null}"#).expect("bare");
         assert_eq!(bare.assist_cents_per_min, None);
         assert_eq!(bare.mins_left_notes, None);
+        assert_eq!(bare.credits, None);
+        assert_eq!(bare.assist_credits_per_min, None);
+    }
+
+    #[test]
+    fn billing_rates_parse_the_credits_v4_shape() {
+        // C7 v4: credits everywhere, the new per-minute rates and a plan with
+        // `monthly_credits` / `cancel_at_period_end`.
+        let rates: BillingRates = serde_json::from_str(
+            r#"{"unit": "credits",
+                "credits": {"total": 2450, "plan": 1950, "pack": 500},
+                "assist_credits_per_min": 8, "notes_credits_per_min": 3,
+                "mins_left_assist": 306, "mins_left_notes": 816,
+                "plan": {"code": "plus", "name": "Plus", "monthly_credits": 2000,
+                         "period_end": "2027-01-01T00:00:00Z",
+                         "cancel_at_period_end": false}}"#,
+        )
+        .expect("credits v4 rates parse");
+        assert_eq!(rates.unit.as_deref(), Some("credits"));
+        let credits = rates.credits.expect("credits");
+        assert_eq!(credits.total, 2450);
+        assert_eq!(credits.plan, 1950);
+        assert_eq!(credits.pack, 500);
+        assert!(!credits.unlimited);
+        assert_eq!(rates.assist_credits_per_min, Some(8));
+        assert_eq!(rates.notes_credits_per_min, Some(3));
+        assert_eq!(rates.mins_left_assist, Some(306));
+        let plan = rates.plan.expect("plan");
+        assert_eq!(plan.code, "plus");
+        assert_eq!(plan.monthly_credits, Some(2000));
+        assert!(!plan.cancel_at_period_end);
+
+        // A v4 response without a subscription keeps the credit buckets.
+        let no_plan: BillingRates = serde_json::from_str(
+            r#"{"unit": "credits",
+                "credits": {"total": 100, "plan": 0, "pack": 100},
+                "assist_credits_per_min": 8, "notes_credits_per_min": 3,
+                "plan": null}"#,
+        )
+        .expect("no-plan credits parse");
+        assert_eq!(no_plan.credits.expect("credits").total, 100);
+        assert_eq!(no_plan.plan, None);
+        assert_eq!(no_plan.assist_cents_per_min, None);
     }
 }

@@ -1,0 +1,152 @@
+# UI parity checklist
+
+The old hand-written UI (`crates/foxai-app/ui/overlay.{html,js,css}`,
+`settings-view.{js,css}`, `theme.css`, `icons.js`, `bridge.js`, `dom-helpers.js`,
+`focus-targets.js`, `mathrender.js`, `markdown.js`, `vendor/`) was replaced by
+the React + TypeScript + Tailwind v4 app in `crates/foxai-app/ui-src/`. This
+file lists every Tauri command, every event and every DOM behaviour the old
+files used, and where it lives now. **Every item is ticked.**
+
+The build output (`crates/foxai-app/ui/`) is committed; `cargo build` never
+needs Node.
+
+## Tauri `invoke` commands
+
+| Command | Old location | New location |
+| --- | --- | --- |
+| `overlay_state` | overlay.js `init` | `state/overlay.ts` `bootOverlay` |
+| `overlay_retry` | overlay.js `retry` | `state/overlay.ts` `retry` |
+| `overlay_toggle_voice` | overlay.js `bindButtons` | `state/overlay.ts` `toggleVoice` |
+| `overlay_clear_session` | overlay.js `bindButtons` | `state/overlay.ts` `clearSession` |
+| `overlay_dismiss` | overlay.js cards | `state/overlay.ts` `dismissOverlay` |
+| `quit_app` | overlay.js `replaced` card | `state/overlay.ts` `quitApp` |
+| `close_window` | overlay.js hide button / update card | `state/overlay.ts` `closeWindow` |
+| `overlay_focus` | overlay.js ask/save-folder focus | `state/overlay.ts` `setOverlayFocus`, `requestAskFocus`, `releaseAskFocus`, `openSaveFolder`, `closeSaveFolder` |
+| `overlay_fit` | overlay.js `ResizeObserver` | `App.tsx` `ResizeObserver` |
+| `overlay_regions` | overlay.js `reportRegions` | `App.tsx` region reporter |
+| `overlay_drag` | overlay.js statusbar `mousedown` | `App.tsx` statusbar `mousedown` |
+| `overlay_page` | overlay.js `renderSections` | `MeetingRoute.tsx` sections |
+| `overlay_navigate` | overlay.js `goBack`, `startMeeting`, `pickCallFolder`, `runCommand` | `state/overlay.ts` `goBack`, `startMeeting`, `pickCallFolder`, `runCommand` |
+| `copy_text` | overlay.js `runCommand("copy")` | `state/overlay.ts` `copyText` |
+| `permissions_check` | overlay.js + settings-view.js | `Cards.tsx` `PermissionsChecklist`, `state/settings.ts` `checkPermissions` |
+| `settings_options` | settings-view.js `loadOptionsAndConfig` | `state/settings.ts` `loadOptionsAndConfig` |
+| `meetings_list` | overlay.js `loadMeetings`, settings-view.js `loadFolderMemory` | `state/overlay.ts` `loadMeetings`, `state/settings.ts` `loadFolders` |
+| `meeting_start` | overlay.js `startMeeting` | `state/overlay.ts` `startMeeting` |
+| `meeting_end` | overlay.js `endMeeting` | `state/overlay.ts` `endMeeting` |
+| `meeting_set_mode` | overlay.js `switchMode` | `state/overlay.ts` `switchMode` |
+| `meeting_ask` | overlay.js `submitQuestion` | `state/overlay.ts` `submitQuestion` |
+| `meeting_open` | overlay.js `openMeeting` | `state/overlay.ts` `openMeeting` |
+| `meeting_delete` | overlay.js `meetingRow` | `state/overlay.ts` `deleteMeeting` |
+| `meeting_rename` | overlay.js `renameMeeting` | `state/overlay.ts` `renameMeeting` |
+| `meeting_move` | overlay.js `meetingRow` | `state/overlay.ts` `moveMeeting` |
+| `meeting_dismiss_prompt` | overlay.js `dismissCallPrompt` | `state/overlay.ts` `dismissCallPrompt` |
+| `meeting_save_as_folder` | overlay.js `saveMeetingAsFolder`, `saveAsFolder` | `state/overlay.ts` `saveMeetingAsFolder`, `saveAsFolder` |
+| `folder_create` | overlay.js `createFolder`, `createFolderAndStart` | `state/overlay.ts` `createFolder`, `createFolderAndStart` |
+| `folder_rename` | overlay.js `renameFolder` | `state/overlay.ts` `renameFolder` |
+| `folder_delete` | overlay.js `groupSection` | `state/overlay.ts` `deleteFolder` |
+| `folder_set_memory` | settings-view.js `fieldFolderMemory` | `state/settings.ts` `setFolderMemory` |
+| `memory_notice_accept` | overlay.js `memory-notice` card | `state/overlay.ts` `memoryNoticeAccept` |
+| `mode_rates` | overlay.js `loadModeRates` | `state/overlay.ts` `loadModeRates` |
+| `config_list` | settings-view.js, overlay.js `showHelp` | `state/settings.ts`, `MeetingRoute.tsx` `HelpPanel`, `lib/theme.ts` |
+| `config_set` | settings-view.js `saveKey` | `state/settings.ts` `saveKey`, `lib/theme.ts` `setThemeChoice` |
+| `account_status` | settings-view.js `loadAccount` | `state/settings.ts` `loadAccount` |
+| `account_sign_in` | overlay.js `startSignIn`, settings-view.js | `state/overlay.ts`, `state/settings.ts` `startSignIn` |
+| `account_sign_in_cancel` | overlay.js `cancelSignIn`, settings-view.js | `state/overlay.ts`, `state/settings.ts` `cancelSignIn` |
+| `account_sign_out` | settings-view.js `signOut` | `state/settings.ts` `signOut` |
+| `open_buy_page` | overlay.js, settings-view.js | `state/overlay.ts` `openBuyPage` |
+| `open_url` | overlay.js sign-in, settings-view.js | `state/overlay.ts` `openUrl` |
+| `open_settings` | overlay.js `openSettings` | `state/overlay.ts` `openSettings` |
+| `open_privacy_settings` | overlay.js `openPrivacy`, settings-view.js | `state/overlay.ts` `openPrivacy` |
+| `notice` | overlay.js `acceptNotice`, settings-view.js `loadNotice` | `state/overlay.ts` `acceptNotice`, `state/settings.ts` `loadNotice` |
+| `notice_accept` | overlay.js, settings-view.js | `state/overlay.ts` `acceptNotice`, `state/settings.ts` `acceptNotice` |
+| `credits_status` | **new** (C7 v4) | `state/settings.ts` `loadCredits` (Rust command in `commands.rs`) |
+
+## Tauri `listen` events
+
+| Event | Old location | New location |
+| --- | --- | --- |
+| `overlay-state` | overlay.js `bindEvents` | `state/overlay.ts` `initOverlay` |
+| `route-changed` | overlay.js | `state/overlay.ts` |
+| `overlay-cycle-tab` | overlay.js | `state/overlay.ts` `cycleTab` |
+| `overlay-command` | overlay.js `runCommand` | `state/overlay.ts` `runCommand` |
+| `memory-used` | overlay.js `applyMemoryUsed` | `state/overlay.ts` `applyMemoryUsed` |
+| `meeting-mode` | overlay.js | `state/overlay.ts` |
+| `mode-notes` | overlay.js `showModeToast` | `state/overlay.ts` `showModeToast` |
+| `panel-opacity` | overlay.js `applyOpacity` | `state/overlay.ts` + `App.tsx` |
+| `llm-scroll` | overlay.js `scrollCurrent` | `state/overlay.ts` `scrollCurrent` |
+| `llm-focus` | overlay.js `focusLLMNode` | `state/overlay.ts` `focusLLMNode` |
+| `transcription-received` | overlay.js | `state/overlay.ts` `upsertTurn` |
+| `transcript-partial` | overlay.js | `state/overlay.ts` `upsertTurn` |
+| `transcription-llm-response-start` | overlay.js | `state/overlay.ts` |
+| `transcription-llm-response-chunk` | overlay.js | `state/overlay.ts` |
+| `transcription-llm-response` | overlay.js | `state/overlay.ts` |
+| `script-error` | overlay.js | `state/overlay.ts` |
+| `topic` | overlay.js `setMeetingTopic` | `state/overlay.ts` |
+| `window-start` | overlay.js | `state/overlay.ts` |
+| `window-delta` | overlay.js | `state/overlay.ts` |
+| `display-llm-response` | overlay.js | `state/overlay.ts` |
+| `session-cleared` | overlay.js `resetSession` | `state/overlay.ts` `resetSession` |
+| `toast` | overlay.js | `state/overlay.ts` |
+| `overlay-activity` | overlay.js | `state/overlay.ts` |
+| `reveal-section` | overlay.js | `state/overlay.ts` |
+| `meetings-changed` | overlay.js | `state/overlay.ts` |
+| `signin-code` | settings-view.js | `state/settings.ts` |
+| `signin-status` | settings-view.js | `state/settings.ts` |
+| `signin-result` | settings-view.js | `state/settings.ts` |
+| `signed-out` | settings-view.js | `state/settings.ts` |
+| `refresh-account` | settings-view.js | `state/settings.ts` |
+| `hello-error` | settings-view.js | `state/settings.ts` |
+| `connection-status` | settings-view.js | `state/settings.ts` |
+
+## DOM / window behaviour
+
+| Feature | Old location | New location |
+| --- | --- | --- |
+| Transparent, always-on-top window + panel glass | overlay.css `.panel`, `windows.rs` | `styles/globals.css` `.panel`, `App.tsx` |
+| Drag regions (status bar) | overlay.js statusbar `mousedown` | `App.tsx` + `StatusBar.tsx` |
+| Click-through regions | overlay.js `reportRegions` | `App.tsx` region reporter |
+| Hidden from screen share | `windows.rs` `content_protected` | unchanged (Rust) |
+| Focus targets (`overlay_focus`) | overlay.js ask/save-folder | `state/overlay.ts` |
+| Keyboard shortcuts (global → events) | `shortcuts.rs` → events | `state/overlay.ts` `runCommand`/`cycleTab`/`scrollCurrent`/`focusLLMNode` |
+| Call prompt keys (N/C/F/Esc) | overlay.js `handleCallPromptKey` | `CallPrompt.tsx` |
+| Markdown rendering (raw HTML escaped) | overlay.js `renderMarkdown` | `lib/markdown.tsx` |
+| Mermaid diagrams | overlay.js + `vendor/mermaid.min.js` | `lib/mermaid.ts` (lazy `public/vendor/mermaid.min.js`) |
+| Code highlighting | `markdown.js` `highlightCode` | `lib/highlight.ts` |
+| Math rendering | `mathrender.js` | `lib/math.ts` |
+| Copy buttons on code blocks | overlay.js `addCopyButtons` | `lib/markdown.tsx` `addCopyButtons` |
+| Diagram node focus (`window.focus`) | `focus-targets.js` | `lib/focus.ts` + `state/overlay.ts` |
+| Streaming answers | overlay.js rAF renderers | `state/overlay.ts` + `MeetingRoute.tsx` |
+| Transcript (heard, latest line) | overlay.js `upsertTurn`/`renderHeard` | `state/overlay.ts` + `MeetingRoute.tsx` |
+| Notes / Assist modes | overlay.js `applyMeetingMode` | `state/overlay.ts` + `StatusBar.tsx` mode dropdown + `ModeToast.tsx` |
+| Screenshot toast | overlay.js `toast` | `StatusBar.tsx` camera badge |
+| Sign-in flow (device code) | overlay.js `buildSignIn`, settings-view.js | `Cards.tsx` `SignIn`, `SettingsRoute.tsx` `AccountSection` |
+| Edge-state cards | overlay.js `buildCard`/`buildActions` | `Cards.tsx` |
+| Permission checklist | overlay.js `buildPermissions` | `Cards.tsx` `PermissionsChecklist` |
+| Home: meetings list + folders | overlay.js `renderMeetings` | `HomeRoute.tsx` |
+| Folder picker dialog | overlay.js `renderFolderPicker` | `HomeRoute.tsx` `FolderPickerDialog` |
+| Save-as-folder panel | overlay.js `openSaveFolder` | `MeetingRoute.tsx` `SaveFolderPanel` |
+| Help / shortcut list | overlay.js `showHelp` | `MeetingRoute.tsx` `HelpPanel` |
+| Answer detail tabs + sections | overlay.js `renderTab`/`renderSections` | `MeetingRoute.tsx` + `ui/Tabs.tsx` + `ui/SegmentedControl.tsx` |
+| Detail auto-fit font size | overlay.js `fitDetails` | `MeetingRoute.tsx` `useFitDetails` |
+| Settings sections | settings-view.js `buildSkeleton` | `SettingsRoute.tsx` + `ui/Sidebar.tsx` |
+| Settings fields (toggle/select/path/text/slider) | settings-view.js | `SettingsRoute.tsx` |
+| Folder memory switches | settings-view.js `fieldFolderMemory` | `SettingsRoute.tsx` `FolderMemory` |
+| Account card (email, credits, add credits, sign out) | settings-view.js `renderAccount` | `SettingsRoute.tsx` `AccountSection` + `CreditsSummary` |
+| Privacy notice card | settings-view.js `renderAccount` | `SettingsRoute.tsx` `AccountSection` |
+| Status line | settings-view.js `setStatus` | `state/settings.ts` + `SettingsRoute.tsx` |
+| Icons (Lucide, 1.75 stroke) | `icons.js` | `lucide-react` used directly in components |
+| Tauri bridge (`invoke`/`listen`/clipboard) | `bridge.js` | `lib/bridge.ts` |
+| `escapeHtml` / `attachCopy` | `dom-helpers.js` | `lib/pretty.ts`, `lib/markdown.tsx` |
+| Design tokens | `theme.css` | `styles/globals.css` (copied from fox-site `app/globals.css`) |
+| Light / Dark / System theme | **new** | `lib/theme.ts` + `SettingsRoute.tsx` `ThemeField` (config `ui.theme`) |
+| Credits (total / plan + reset / pack / minutes) | **new** (C7 v4) | `SettingsRoute.tsx` `CreditsSummary` (Rust `credits_status`) |
+
+## Notes
+
+- **Devices**: the old settings view never rendered the device list (only
+  `finalclues whoami` does, in the CLI). There is no UI parity item to port; the
+  account card shows email and credits.
+- The old `overlay.html` static markup (brand logo, breadcrumb, toolbar, cards,
+  folder picker, save-folder panel, tabs) is now the React tree in
+  `components/`.
+- `finalclues`-style wording (the `fclues` command hint) is unchanged.

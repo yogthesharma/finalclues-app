@@ -302,6 +302,11 @@ pub const KEYS: &[KeySpec] = &[
         description: "suggest the folder last used for a detected meeting app",
     },
     KeySpec {
+        path: "ui.theme",
+        kind: ValueKind::String,
+        description: "colour theme: `light` (default), `dark` or `system`",
+    },
+    KeySpec {
         path: "notice.accepted_version",
         kind: ValueKind::Int,
         description: "privacy and usage notice version the user accepted",
@@ -438,6 +443,8 @@ pub struct UiConfig {
     pub detect_calls: bool,
     /// Suggest the folder last used for the detected meeting app.
     pub suggest_folders: bool,
+    /// Colour theme: `light` (the default), `dark` or `system`.
+    pub theme: String,
 }
 
 impl Default for UiConfig {
@@ -449,6 +456,8 @@ impl Default for UiConfig {
             click_through: false,
             detect_calls: true,
             suggest_folders: true,
+            // Light is the default; the site and the app both start light.
+            theme: "light".to_owned(),
         }
     }
 }
@@ -696,6 +705,19 @@ fn validate_value(key: &str, kind: ValueKind, raw: &str) -> Result<Value, Config
                 }
                 return Ok(Value::from(mode));
             }
+            // The theme is an enum too; anything else would silently fall back
+            // to a default the user did not pick.
+            if key == "ui.theme" {
+                let theme = raw.trim().to_ascii_lowercase();
+                if theme != "light" && theme != "dark" && theme != "system" {
+                    return Err(ConfigError::InvalidValue {
+                        key: key.to_owned(),
+                        expected: "`light`, `dark` or `system`",
+                        value: raw.to_owned(),
+                    });
+                }
+                return Ok(Value::from(theme));
+            }
             Ok(Value::from(raw.to_owned()))
         }
         ValueKind::StringList => {
@@ -871,6 +893,8 @@ click_through = false
 detect_calls = true
 # Suggest the folder last used for a detected meeting app.
 suggest_folders = true
+# Colour theme: "light" (default), "dark" or "system".
+theme = "light"
 
 [notice]
 # Privacy and usage notice version accepted by the user; 0 means none.
@@ -1115,6 +1139,21 @@ mod tests {
         file.set("meeting.quick_mode", "Notes").expect("case folds");
         assert_eq!(file.get("meeting.quick_mode").expect("get"), "notes");
         assert!(file.set("meeting.quick_mode", "always").is_err());
+    }
+
+    #[test]
+    fn theme_accepts_only_light_dark_or_system() {
+        let mut file = ConfigFile::from_text("config.toml", "").expect("parse");
+        file.set("ui.theme", "Dark").expect("case folds");
+        assert_eq!(file.get("ui.theme").expect("get"), "dark");
+        file.set("ui.theme", "system").expect("system is valid");
+        assert_eq!(file.get("ui.theme").expect("get"), "system");
+        let error = file.set("ui.theme", "sepia").expect_err("must fail");
+        assert!(error.to_string().contains("`light`, `dark` or `system`"));
+        // The default config template ships light.
+        let default =
+            ConfigFile::from_text("config.toml", DEFAULT_CONFIG).expect("template parses");
+        assert_eq!(default.get("ui.theme").expect("get"), "light");
     }
 
     #[test]

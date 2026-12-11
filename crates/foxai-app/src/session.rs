@@ -490,6 +490,20 @@ impl Session {
         self.rates.invalidate();
     }
 
+    /// A fresh credits read for the settings account card (C7 v4).
+    ///
+    /// Unlike [`Self::mode_rates`] this bypasses the five-minute cache so the
+    /// card always shows the balance the server has right now. Any failure
+    /// (signed out, `404` from an older server, `401`, a malformed body) yields
+    /// the empty value so the card falls back to the `account_status` line.
+    pub async fn credits_status(&self) -> ModeRates {
+        if !self.auth.is_logged_in() {
+            return ModeRates::default();
+        }
+        let rates = self.auth.billing_rates().await.ok();
+        crate::rates::mode_rates_from(rates.as_ref())
+    }
+
     /// True while the realtime connection is up.
     pub fn is_connected(&self) -> bool {
         self.connected.load(Ordering::Acquire)

@@ -1,0 +1,245 @@
+/**
+ * Shapes returned by the Rust commands and emitted on Tauri events. They mirror
+ * the `Serialize` structs in `crates/foxai-app/src` (camelCase) and the CLI
+ * payloads; keeping them in one place makes the parity checklist easy to audit.
+ */
+
+export type Connection = "connecting" | "connected" | "reconnecting" | "offline";
+
+export type Route = "home" | "meeting" | "settings";
+
+export type CardKind =
+  | "permissions"
+  | "signed-out"
+  | "notice"
+  | "memory-notice"
+  | "out-of-credits"
+  | "reconnecting"
+  | "offline"
+  | "microphone"
+  | "screen-recording"
+  | "helper-missing"
+  | "replaced"
+  | "update-required"
+  | "problem"
+  | "idle";
+
+export interface Card {
+  kind: CardKind;
+  message: string;
+  hint?: string;
+}
+
+export type SignInPhase =
+  | "starting"
+  | "waiting"
+  | "slow-down"
+  | "denied"
+  | "expired"
+  | "cancelled"
+  | "error";
+
+export interface SignInInfo {
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete: string;
+  phase: SignInPhase;
+  error: string;
+}
+
+export interface MeetingHeader {
+  id: string;
+  title: string;
+  folderId?: string;
+  folderName?: string;
+  folderAuto?: boolean;
+  readOnly: boolean;
+  mode?: "notes" | "assist";
+}
+
+export interface SuggestedFolder {
+  id: string;
+  name: string;
+}
+
+export interface CallPrompt {
+  app: string;
+  title?: string;
+  suggestedFolder?: SuggestedFolder;
+}
+
+export interface OverlayState {
+  route: Route;
+  meeting?: MeetingHeader;
+  call?: CallPrompt;
+  connection: Connection;
+  listening: boolean;
+  speechEngine: string;
+  speechSlow: boolean;
+  signedIn: boolean;
+  email: string;
+  balance: string;
+  balanceWarning: boolean;
+  noticePending: boolean;
+  stealth: boolean;
+  listenShortcut: string;
+  modeShortcut: string;
+  signIn?: SignInInfo;
+  card?: Card;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  memory?: boolean;
+  auto?: boolean;
+}
+
+export interface Meeting {
+  id: string;
+  title: string;
+  created?: number;
+  turns?: number;
+  topic?: string;
+  folderId?: string;
+  folderName?: string;
+  folderAuto?: boolean;
+}
+
+export interface MeetingsView {
+  folders: Folder[];
+  meetings: Meeting[];
+}
+
+export interface StoredAnswer {
+  view?: string;
+  text?: string;
+}
+
+export interface StoredTurn {
+  turnId?: string;
+  at?: number;
+  text: string;
+}
+
+export interface StoredMeeting {
+  id: string;
+  title?: string;
+  transcript?: StoredTurn[];
+  topics?: string[];
+  answers?: StoredAnswer[];
+}
+
+export interface ConfigEntry {
+  key: string;
+  value: string;
+  kind: string;
+  description: string;
+}
+
+export interface ShortcutOption {
+  key: string;
+  action: string;
+  accelerator: string;
+  description: string;
+}
+
+export interface SettingsOptions {
+  languages: string[];
+  shortcuts: ShortcutOption[];
+}
+
+export interface AccountStatus {
+  loggedIn: boolean;
+  email: string;
+  plan: string;
+  balanceCents: number;
+  minutes: number;
+  unlimited: boolean;
+  balance: string;
+  buyUrl: string;
+}
+
+export interface NoticeView {
+  version: number;
+  url: string;
+  markdown: string;
+}
+
+export type PermissionState = "granted" | "denied" | "silent" | "unknown";
+
+export interface PermissionList {
+  microphone: PermissionState;
+  screen: PermissionState;
+  systemAudio: PermissionState;
+}
+
+/** `mode_rates` / `credits_status` (C7 v3/v4). */
+export interface ModeRates {
+  assistCreditsPerMinute?: number;
+  notesCreditsPerMinute?: number;
+  assistCentsPerMinute?: number;
+  notesCentsPerMinute?: number;
+  creditsTotal?: number;
+  creditsPlan?: number;
+  creditsPack?: number;
+  creditsUnlimited?: boolean;
+  planCode?: string;
+  planName?: string;
+  planMonthlyCredits?: number;
+  planPeriodEnd?: string;
+  planCancelAtPeriodEnd?: boolean;
+  minsLeftAssist?: number;
+  minsLeftNotes?: number;
+}
+
+export interface SignInCode {
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete: string;
+}
+
+export interface SignInResult {
+  ok: boolean;
+  email?: string;
+  cancelled?: boolean;
+  error?: string;
+}
+
+export interface TranscriptPayload {
+  turn_id?: string;
+  text?: string;
+}
+
+export interface LlmChunkPayload {
+  delta?: string;
+}
+
+export interface LlmResponsePayload {
+  response?: string;
+}
+
+export interface WindowPayload {
+  tab?: string;
+  title?: string;
+  delta?: string;
+  first?: boolean;
+  content?: string;
+}
+
+export interface MemoryUsedPayload {
+  count?: number;
+  titles?: unknown;
+  dates?: unknown;
+  meetings?: { title?: string; date?: string }[];
+}
+
+export interface ScrollPayload {
+  dy?: number;
+  dx?: number;
+  toBottom?: boolean;
+}
+
+export interface FocusPayload {
+  node?: string;
+}

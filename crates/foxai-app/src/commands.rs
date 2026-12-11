@@ -256,6 +256,19 @@ pub async fn mode_rates(
     Ok(session.mode_rates().await)
 }
 
+/// A fresh credits read for the settings account card (C7 v4).
+///
+/// Reads `GET /api/billing/rates` directly (no five-minute cache) so the card
+/// always shows the current buckets, the plan and the derived minutes left.
+/// Never fails the card: a signed-out app or an older server returns the empty
+/// value and the card falls back to the `account_status` balance line.
+#[tauri::command]
+pub async fn credits_status(
+    session: tauri::State<'_, Arc<Session>>,
+) -> Result<crate::rates::ModeRates, String> {
+    Ok(session.credits_status().await)
+}
+
 /// Open the website account page in the browser so the user can add credits.
 #[tauri::command]
 pub fn open_buy_page() -> Result<(), String> {

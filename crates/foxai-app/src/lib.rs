@@ -120,6 +120,7 @@ pub fn run() {
             commands::config_set,
             commands::account_status,
             commands::mode_rates,
+            commands::credits_status,
             commands::account_sign_in,
             commands::account_sign_in_cancel,
             commands::account_sign_out,

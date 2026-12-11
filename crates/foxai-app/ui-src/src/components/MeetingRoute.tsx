@@ -1,0 +1,416 @@
+import { Code, Network, NotebookText, TriangleAlert } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { invoke } from "../lib/bridge";
+import { cn } from "../lib/cn";
+import { Markdown } from "../lib/markdown";
+import { prettyKeys } from "../lib/pretty";
+import {
+  applyPendingFocus,
+  closeSaveFolder,
+  isNotesMode,
+  liveMeeting,
+  overlayPage,
+  releaseAskFocus,
+  requestAskFocus,
+  saveAsFolder,
+  saveFolderStore,
+  setActiveTab,
+  showModeToast,
+  submitQuestion,
+  tabText,
+  TABS,
+  useOverlay,
+  type TabName,
+} from "../state/overlay";
+import { Button } from "./ui/Button";
+import { Input } from "./ui/Input";
+import { SegmentedControl } from "./ui/SegmentedControl";
+import { Tabs } from "./ui/Tabs";
+import { VisuallyHidden } from "./VisuallyHidden";
+
+const TAB_HINTS: Record<TabName, string> = {
+  design: "Flowcharts and diagrams appear here.",
+  code: "Code answers and project files appear here.",
+  notes: "Notes, interview answers and stories appear here.",
+};
+
+const TAB_ICONS: Record<TabName, typeof Network> = {
+  design: Network,
+  code: Code,
+  notes: NotebookText,
+};
+
+const NEAR_BOTTOM_PX = 48;
+
+/** Shrink the details' text until they fit, down to a size still readable. */
+function useFitDetails(deps: unknown[]): void {
+  useLayoutEffect(() => {
+    document.querySelectorAll<HTMLElement>(".tab-panel:not([hidden])").forEach((box) => {
+      let size = 13;
+      box.style.setProperty("--detail-size", `${size}px`);
+      while (size > 10 && box.scrollHeight > box.clientHeight + 1) {
+        size -= 0.5;
+        box.style.setProperty("--detail-size", `${size}px`);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
+
+function SaveFolderPanel(): React.ReactElement | null {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const meeting = useOverlay((s) => s.overlay.meeting);
+
+  useEffect(() => {
+    const unsubscribe = saveFolderStore.subscribe(() => {
+      const next = saveFolderStore.get().open;
+      setOpen(next);
+      if (next) {
+        setName(meeting?.folderName || meeting?.title || "");
+        setError(null);
+        window.setTimeout(() => {
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }, 0);
+      }
+    });
+    return unsubscribe;
+  }, [meeting]);
+
+  if (!open) return null;
+
+  const save = () => {
+    const value = name.trim();
+    if (!value) {
+      inputRef.current?.focus();
+      return;
+    }
+    void saveAsFolder(value).catch((err) => setError(`Could not save the folder: ${err}`));
+  };
+
+  return (
+    <section
+      aria-labelledby="save-folder-title"
+      className="flex shrink-0 flex-col gap-3 rounded-[16px] border border-border bg-muted/65 p-4 shadow-lg"
+    >
+      <h2 id="save-folder-title" className="font-heading text-xl leading-tight font-medium">
+        Save as folder
+      </h2>
+      <p className="text-sm text-muted-foreground">
+        Name this meeting's folder. Nothing moves; it becomes visible on Home.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          ref={inputRef}
+          value={name}
+          placeholder="Folder name"
+          aria-label="Folder name"
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              save();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              closeSaveFolder();
+            }
+          }}
+          className="flex-[1_1_160px]"
+        />
+        <Button variant="primary" onClick={save}>
+          Save
+        </Button>
+        <Button variant="secondary" onClick={closeSaveFolder}>
+          Cancel
+        </Button>
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function HelpPanel(): React.ReactElement | null {
+  const open = useOverlay((s) => s.helpOpen);
+  const [rows, setRows] = useState<{ keys: string; what: string }[]>([]);
+
+  useEffect(() => {
+    if (!open) return;
+    void invoke<{ key: string; value: string; description: string }[]>("config_list")
+      .then((entries) => {
+        setRows(
+          entries
+            .filter((entry) => entry.key.startsWith("shortcuts.") && entry.value)
+            .map((entry) => ({ keys: prettyKeys(entry.value), what: entry.description })),
+        );
+      })
+      .catch(() => {});
+  }, [open]);
+
+  if (!open) return null;
+
+  return (
+    <section
+      aria-label="Keyboard shortcuts"
+      className="flex max-h-[60vh] shrink-0 flex-col overflow-y-auto rounded-[12px] border border-border bg-muted/45 p-4"
+    >
+      <p className="text-base font-medium text-foreground">Keyboard shortcuts</p>
+      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
+        {rows.map((row) => (
+          <div
+            key={row.keys + row.what}
+            className="flex items-center justify-between gap-2 text-sm"
+          >
+            <span className="text-muted-foreground">{row.what}</span>
+            <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1 font-mono text-xs font-medium text-muted-foreground">
+              {row.keys}
+            </kbd>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function AskBar(): React.ReactElement | null {
+  const live = useOverlay((s) => liveMeeting(s));
+  const notes = useOverlay((s) => isNotesMode(s));
+  const [text, setText] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!live) setText("");
+  }, [live]);
+
+  if (!live) return null;
+
+  const placeholder = notes ? "Notes mode — switch to Assist to ask" : "Ask a question";
+
+  return (
+    <form
+      className="flex shrink-0 items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submitQuestion(text).then((ok) => {
+          if (ok) setText("");
+        });
+      }}
+    >
+      <VisuallyHidden>
+        <label htmlFor="ask-input">Ask a question</label>
+      </VisuallyHidden>
+      <Input
+        id="ask-input"
+        ref={inputRef}
+        value={text}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        onChange={(event) => {
+          setText(event.target.value);
+          if (notes && event.target.value.trim()) showModeToast();
+        }}
+        onFocus={requestAskFocus}
+        onPointerDown={requestAskFocus}
+        onBlur={releaseAskFocus}
+      />
+      <Button variant="secondary" type="submit">
+        Ask
+      </Button>
+    </form>
+  );
+}
+
+/** The meeting route: the live overlay content, or a saved read-only meeting. */
+export function MeetingRoute(): React.ReactElement {
+  const state = useOverlay((s) => s);
+  const { tabs, activeTab, heard, say, sayError } = state;
+  const notes = isNotesMode(state);
+  const sayRef = useRef<HTMLDivElement>(null);
+  const nearBottom = useRef(true);
+
+  const sayText = say.live ? say.buffer : say.final;
+  const hasSayText = String(sayText ?? "").trim().length > 0;
+
+  // Auto-scroll the spoken answer while it streams, if the user is near the end.
+  useEffect(() => {
+    const el = sayRef.current;
+    if (!el || !hasSayText) return;
+    if (nearBottom.current) el.scrollTop = el.scrollHeight;
+  }, [sayText, hasSayText]);
+
+  const anyContent = TABS.some((name) => tabText(tabs[name]).trim().length > 0);
+  const anyLoading = TABS.some((name) => tabs[name].loading && !notes);
+  const detailVisible = anyContent || anyLoading;
+
+  const shownTabs = TABS.filter(
+    (name) => tabText(tabs[name]).trim().length > 0 || (tabs[name].loading && !notes),
+  );
+  const tabsVisible = shownTabs.length >= 2;
+
+  const activeTabState = tabs[activeTab];
+  const sections = activeTabState.sections ?? [];
+  const sectionVisible = sections.length >= 2;
+
+  useFitDetails([activeTab, tabs, detailVisible]);
+
+  const latest = heard[heard.length - 1];
+  const hasHeard = Boolean(latest && String(latest.text ?? "").trim());
+
+  const sayEmptyText = notes
+    ? "Notes mode — transcribing. Switch to Assist for live answers."
+    : "";
+
+  return (
+    <section aria-label="Meeting" className="route-meeting flex min-h-[220px] flex-col gap-2">
+      <SaveFolderPanel />
+      <HelpPanel />
+
+      {hasHeard && (
+        <section aria-labelledby="heard-title" className="flex shrink-0 flex-col gap-1">
+          <VisuallyHidden>
+            <h2 id="heard-title">Heard</h2>
+          </VisuallyHidden>
+          <div id="heard" aria-label="Live transcription" className="flex h-10 flex-col gap-1 overflow-hidden">
+            <p
+              className={cn(
+                "heard-line m-0 text-base leading-[1.45] text-muted-foreground",
+                latest?.partial && "heard-line-partial",
+              )}
+            >
+              {latest?.text}
+            </p>
+          </div>
+        </section>
+      )}
+
+      {(hasSayText || sayError || notes) && (
+        <section aria-labelledby="say-title" className="flex shrink-0 flex-col gap-1">
+          <VisuallyHidden>
+            <h2 id="say-title">Say</h2>
+          </VisuallyHidden>
+          {hasSayText && (
+            <Markdown
+              text={sayText}
+              withMermaid={!say.live}
+              containerRef={sayRef}
+              id="say"
+              scrollable
+              tabIndex={0}
+              ariaLabel="Spoken answer"
+              onScroll={(event) => {
+                const el = event.currentTarget;
+                nearBottom.current =
+                  el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+              }}
+              className="say-body"
+            />
+          )}
+          {!hasSayText && notes && (
+            <p className="m-0 py-2 text-sm text-muted-foreground">{sayEmptyText}</p>
+          )}
+          {sayError && (
+            <div
+              role="alert"
+              className="mt-2 flex shrink-0 items-start gap-2 rounded-[12px] border border-destructive/32 bg-destructive/8 px-3 py-2"
+            >
+              <span className="shrink-0 text-destructive">
+                <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
+              </span>
+              <div>
+                <p className="m-0 text-sm font-semibold text-foreground">{sayError}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  The spoken answer failed; listening continues.
+                </p>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      <AskBar />
+
+      {detailVisible && (
+        <section
+          aria-label="Answer details"
+          className="flex min-h-[200px] shrink flex-col gap-2 border-t border-border pt-2"
+        >
+          {tabsVisible && (
+            <Tabs
+              ariaLabel="Answer details"
+              value={activeTab}
+              onChange={(value) => setActiveTab(value as TabName)}
+              items={TABS.map((name) => {
+                const Icon = TAB_ICONS[name];
+                return {
+                  value: name,
+                  label: name.charAt(0).toUpperCase() + name.slice(1),
+                  icon: <Icon size={13} strokeWidth={1.75} aria-hidden="true" />,
+                  hidden:
+                    tabText(tabs[name]).trim().length === 0 &&
+                    !(tabs[name].loading && !notes),
+                  hasContent:
+                    tabText(tabs[name]).trim().length > 0 && name !== activeTab,
+                };
+              })}
+            />
+          )}
+          {sectionVisible && (
+            <SegmentedControl
+              ariaLabel="Sections of this answer"
+              options={sections}
+              value={activeTabState.section}
+              onSelect={(index) => {
+                const from = activeTabState.section;
+                const step = index > from ? 1 : -1;
+                for (let i = from; i !== index; i += step) {
+                  overlayPage(index > from);
+                }
+              }}
+            />
+          )}
+          <div className="relative flex min-h-0 flex-col">
+            {TABS.map((name) => {
+              const text = tabText(tabs[name]);
+              const tab = tabs[name];
+              const visible = name === activeTab;
+              if (!visible) return null;
+              const hint = tab.loading
+                ? notes
+                  ? "Notes mode — transcribing."
+                  : "Preparing the answer…"
+                : TAB_HINTS[name];
+              return (
+                <div
+                  key={name}
+                  id={`tab-${name}`}
+                  role="tabpanel"
+                  aria-labelledby={`tab-button-${name}`}
+                  data-scroll
+                  tabIndex={0}
+                  className="markdown tab-panel min-h-0 overflow-y-auto rounded-[12px] border border-border bg-muted/45 p-3 leading-[1.45]"
+                >
+                  {String(text ?? "").trim() ? (
+                    <Markdown
+                      text={text}
+                      withMermaid={!tab.streamed}
+                      onMermaidRendered={applyPendingFocus}
+                    />
+                  ) : (
+                    <p className="m-0 text-sm text-muted-foreground italic">{hint}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </section>
+  );
+}
