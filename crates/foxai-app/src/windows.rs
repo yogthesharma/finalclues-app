@@ -7,8 +7,11 @@
 //! and sizing come from [`crate::layout`]: horizontally centred, near the top of
 //! the monitor under the cursor.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use foxai_core::config::Config;
 use serde_json::{Value, json};
@@ -185,6 +188,52 @@ pub fn hide_overlay(app: &AppHandle) {
     crate::shortcuts::sync_overlay(app, false);
 }
 
+/// How long an accelerator chord is ignored after it ran.
+///
+/// A tray item's accelerator and the matching global shortcut share a chord.
+/// While a tray menu is open macOS puts the thread in tracking mode, so it
+/// buffers the global shortcut and delivers it when the menu closes — the
+/// action would run twice (once for the menu item, once for the buffered
+/// shortcut). The gap is a few tens of milliseconds, so a short window swallows
+/// the second activation without affecting normal, deliberate repeats.
+const TOGGLE_GUARD: Duration = Duration::from_millis(250);
+
+/// The instant each accelerator chord last ran, keyed by the chord itself.
+static LAST_CHORD: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+
+/// True when `chord` ran within [`TOGGLE_GUARD`], so this activation is the
+/// duplicate half of a tray-menu/global-shortcut collision. The first
+/// activation records the instant; a blank chord is never a collision.
+pub(crate) fn should_skip_chord(chord: &str) -> bool {
+    if chord.is_empty() {
+        return false;
+    }
+    let now = Instant::now();
+    let mut last = LAST_CHORD
+        .lock()
+        .expect("chord guard mutex is not poisoned");
+    if last
+        .get(chord)
+        .is_some_and(|at| now.duration_since(*at) < TOGGLE_GUARD)
+    {
+        return true;
+    }
+    last.insert(chord.to_owned(), now);
+    false
+}
+
+/// Run a tray item's action unless its accelerator chord just ran (the buffered
+/// global-shortcut half of the pair). An item with no accelerator has no key
+/// equivalent, so there is nothing to collide with.
+fn run_tray_action(app: &AppHandle, shortcut_action: &str, run: impl FnOnce()) {
+    if let Some(chord) = tray_accelerator(&tray_config(app), shortcut_action)
+        && should_skip_chord(&chord)
+    {
+        return;
+    }
+    run();
+}
+
 /// Show/hide the overlay (the `toggle_overlay` / `toggle_visibility` shortcuts
 /// and the tray's Show/Hide item).
 pub fn toggle_overlay(app: &AppHandle) {
@@ -287,8 +336,17 @@ pub fn apply_config(app: &AppHandle, config: &Config) {
             .map(String::as_str)
             .unwrap_or_default();
         store.set_mode_shortcut(mode_shortcut);
+        let cycle_tabs_shortcut = config
+            .shortcuts
+            .get("cycle_tabs")
+            .map(String::as_str)
+            .unwrap_or_default();
+        store.set_cycle_tabs_shortcut(cycle_tabs_shortcut);
     }
     crate::shortcuts::register(app, config);
+    // The tray menu shows each item's configured accelerator, so rebuild it on
+    // every configuration reload (the watcher calls this).
+    refresh_tray_menu(app);
 }
 
 /// Send the overlay background alpha to the renderer (CSS `--panel-alpha`).
@@ -345,6 +403,41 @@ pub const TRAY_ID: &str = "finalclues-tray";
 /// Id of the tray's Start/Stop listening item.
 pub const TRAY_VOICE_ID: &str = "voice";
 
+/// The accelerator to show next to a tray item for `action`.
+///
+/// The value comes from the loaded `[shortcuts]` map. `None` when the action
+/// has no accelerator, it is blank, or it is not a valid menu accelerator: a
+/// bad value must never stop the tray menu from building (Tauri would silently
+/// drop it anyway, so returning `None` is honest and testable).
+pub fn tray_accelerator(config: &Config, action: &str) -> Option<String> {
+    let accelerator = config.shortcuts.get(action)?.trim();
+    if accelerator.is_empty()
+        || accelerator
+            .parse::<muda::accelerator::Accelerator>()
+            .is_err()
+    {
+        return None;
+    }
+    Some(accelerator.to_owned())
+}
+
+/// The configuration the tray menu reads accelerators from: the live session's
+/// copy, or the defaults before the session is managed.
+fn tray_config(app: &AppHandle) -> Config {
+    app.try_state::<Arc<crate::session::Session>>()
+        .map(|session| session.config())
+        .unwrap_or_default()
+}
+
+/// Rebuild the tray menu from the current configuration and overlay state.
+///
+/// The accelerators come from the session's configuration, so the caller must
+/// keep it current first (the config watcher does).
+pub fn refresh_tray_menu(app: &AppHandle) {
+    let listening = store(app).is_some_and(|store| store.snapshot().listening);
+    set_tray_listening(app, listening);
+}
+
 /// Create the menu-bar tray icon (the app has no Dock icon).
 pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     if app.tray_by_id(TRAY_ID).is_some() {
@@ -367,7 +460,18 @@ fn build_tray_menu(
     listening: bool,
 ) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem};
-    let show = MenuItem::with_id(app, "show_hide", "Show/Hide overlay", true, None::<&str>)?;
+    // Each item displays its configured global shortcut. The accelerators only
+    // act while the menu is open (the global shortcuts keep doing the real
+    // work); the existing `on_menu_event` handler runs the action once when the
+    // item is clicked or its key is pressed in the open menu.
+    let config = tray_config(app);
+    let show = MenuItem::with_id(
+        app,
+        "show_hide",
+        "Show/Hide overlay",
+        true,
+        tray_accelerator(&config, "toggle_overlay"),
+    )?;
     let voice = MenuItem::with_id(
         app,
         TRAY_VOICE_ID,
@@ -377,21 +481,39 @@ fn build_tray_menu(
             "Start listening"
         },
         true,
-        None::<&str>,
+        tray_accelerator(&config, "toggle_voice"),
     )?;
-    let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+    let settings = MenuItem::with_id(
+        app,
+        "settings",
+        "Settings…",
+        true,
+        tray_accelerator(&config, "settings"),
+    )?;
     let account = MenuItem::with_id(app, "account", "Account page", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, tray_accelerator(&config, "quit"))?;
     let stealth = CheckMenuItem::with_id(
         app,
         "stealth",
         "Stealth mode (clicks pass through)",
         true,
         store(app).is_some_and(|store| store.click_through()),
-        None::<&str>,
+        tray_accelerator(&config, "click_through"),
     )?;
-    let permissions = MenuItem::with_id(app, "permissions", "Permissions…", true, None::<&str>)?;
-    let help = MenuItem::with_id(app, "help", "Keyboard shortcuts", true, None::<&str>)?;
+    let permissions = MenuItem::with_id(
+        app,
+        "permissions",
+        "Permissions…",
+        true,
+        tray_accelerator(&config, "permissions"),
+    )?;
+    let help = MenuItem::with_id(
+        app,
+        "help",
+        "Keyboard shortcuts",
+        true,
+        tray_accelerator(&config, "help"),
+    )?;
     let items: Vec<&dyn IsMenuItem<tauri::Wry>> = vec![
         &show,
         &voice,
@@ -422,17 +544,21 @@ pub fn set_tray_listening(app: &AppHandle, listening: bool) {
 
 fn handle_tray_menu(app: &AppHandle, id: &str) {
     match id {
-        "show_hide" => toggle_overlay(app),
-        "stealth" => crate::shortcuts::toggle_click_through(app),
-        "help" => overlay_command(app, "help"),
+        // The items whose accelerator is also a global shortcut go through
+        // `run_tray_action`, so a key pressed in the open menu runs once.
+        "show_hide" => run_tray_action(app, "toggle_overlay", || toggle_overlay(app)),
+        "stealth" => run_tray_action(app, "click_through", || {
+            crate::shortcuts::toggle_click_through(app);
+        }),
+        "help" => run_tray_action(app, "help", || overlay_command(app, "help")),
+        "voice" => run_tray_action(app, "toggle_voice", || {
+            if let Some(session) = app.try_state::<Arc<crate::session::Session>>() {
+                session.toggle_voice();
+            }
+        }),
         "permissions" => {
             if let Some(session) = app.try_state::<Arc<crate::session::Session>>() {
                 session.show_permissions();
-            }
-        }
-        "voice" => {
-            if let Some(session) = app.try_state::<Arc<crate::session::Session>>() {
-                session.toggle_voice();
             }
         }
         "settings" => show_settings(app),
@@ -520,6 +646,91 @@ mod tests {
             "settings is a view in the overlay now"
         );
         assert_eq!(TauriEmitter::label(WindowTarget::All), None);
+    }
+
+    #[test]
+    fn a_duplicate_chord_within_the_guard_window_is_skipped() {
+        // A unique chord so parallel tests never share this entry.
+        assert!(!should_skip_chord("Test+Chord+1"));
+        assert!(
+            should_skip_chord("Test+Chord+1"),
+            "the immediate repeat is the buffered global shortcut and is dropped"
+        );
+        // A blank chord never collides.
+        assert!(!should_skip_chord(""));
+        assert!(!should_skip_chord(""));
+    }
+
+    #[test]
+    fn tray_accelerators_come_from_the_configuration() {
+        let config = Config::default();
+        // Every item that has a shortcut shows its configured accelerator.
+        assert_eq!(
+            tray_accelerator(&config, "toggle_overlay").as_deref(),
+            Some("CmdOrCtrl+Shift+Space")
+        );
+        assert_eq!(
+            tray_accelerator(&config, "toggle_voice").as_deref(),
+            Some("Ctrl+Alt+R")
+        );
+        assert_eq!(
+            tray_accelerator(&config, "click_through").as_deref(),
+            Some("Ctrl+Alt+I")
+        );
+        assert_eq!(
+            tray_accelerator(&config, "settings").as_deref(),
+            Some("Ctrl+Alt+O")
+        );
+        assert_eq!(
+            tray_accelerator(&config, "permissions").as_deref(),
+            Some("Ctrl+Alt+P")
+        );
+        assert_eq!(
+            tray_accelerator(&config, "help").as_deref(),
+            Some("Ctrl+Alt+H")
+        );
+        assert_eq!(
+            tray_accelerator(&config, "quit").as_deref(),
+            Some("CmdOrCtrl+Alt+Q")
+        );
+
+        // The account item has no shortcut, and unknown actions have none.
+        assert_eq!(tray_accelerator(&config, "account"), None);
+        assert_eq!(tray_accelerator(&config, "not_real"), None);
+    }
+
+    #[test]
+    fn tray_accelerators_drop_blank_and_unparseable_values() {
+        let mut config = Config::default();
+        config
+            .shortcuts
+            .insert("settings".to_owned(), "   ".to_owned());
+        assert_eq!(
+            tray_accelerator(&config, "settings"),
+            None,
+            "blank is unset"
+        );
+
+        config
+            .shortcuts
+            .insert("settings".to_owned(), "NotAModifier+Q".to_owned());
+        assert_eq!(
+            tray_accelerator(&config, "settings"),
+            None,
+            "an unparseable accelerator is dropped, not fatal"
+        );
+    }
+
+    #[test]
+    fn every_default_accelerator_parses_as_a_menu_accelerator() {
+        for (path, accelerator, _) in foxai_core::config::SHORTCUTS {
+            assert!(
+                accelerator
+                    .parse::<muda::accelerator::Accelerator>()
+                    .is_ok(),
+                "{path} has an accelerator the menu parser rejects: {accelerator}"
+            );
+        }
     }
 
     #[test]

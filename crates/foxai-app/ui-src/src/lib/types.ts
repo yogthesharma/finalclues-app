@@ -87,6 +87,7 @@ export interface OverlayState {
   stealth: boolean;
   listenShortcut: string;
   modeShortcut: string;
+  cycleTabsShortcut: string;
   signIn?: SignInInfo;
   card?: Card;
 }

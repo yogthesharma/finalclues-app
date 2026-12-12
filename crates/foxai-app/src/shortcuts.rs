@@ -361,19 +361,28 @@ fn reconcile(app: &AppHandle, plan: &[(String, String, Action)], visible: bool) 
 }
 
 fn register_one(app: &AppHandle, accelerator: &str, action: Action) -> Result<(), String> {
+    let chord = accelerator.to_owned();
     app.global_shortcut()
         .on_shortcut(accelerator, move |app, _shortcut, event| {
             if event.state != ShortcutState::Pressed {
                 return;
             }
-            run(app, action);
+            run(app, action, &chord);
         })
         .map_err(|error| error.to_string())
 }
 
-fn run(app: &AppHandle, action: Action) {
+fn run(app: &AppHandle, action: Action, chord: &str) {
+    // A tray item and its global shortcut share a chord; macOS buffers the
+    // shortcut while the menu is open, so the duplicate half is dropped here.
+    // Scroll and the other repeatable commands are never guarded.
     match command_for(action) {
-        Command::ToggleVisibility => crate::windows::toggle_overlay(app),
+        Command::ToggleVisibility => {
+            if crate::windows::should_skip_chord(chord) {
+                return;
+            }
+            crate::windows::toggle_overlay(app);
+        }
         Command::Screenshot { continue_thread } => {
             if let Some(session) = session(app) {
                 session.screenshot(continue_thread);
@@ -405,6 +414,9 @@ fn run(app: &AppHandle, action: Action) {
             }
         }
         Command::ToggleVoice => {
+            if crate::windows::should_skip_chord(chord) {
+                return;
+            }
             if let Some(session) = session(app) {
                 session.toggle_voice();
             }
@@ -416,7 +428,12 @@ fn run(app: &AppHandle, action: Action) {
         }
         Command::Scroll { dx, dy } => crate::windows::scroll_overlay(app, dy, dx),
         Command::ShowSettings => crate::windows::show_settings(app),
-        Command::ToggleClickThrough => toggle_click_through(app),
+        Command::ToggleClickThrough => {
+            if crate::windows::should_skip_chord(chord) {
+                return;
+            }
+            toggle_click_through(app);
+        }
         Command::CycleTabs => crate::windows::cycle_overlay_tab(app),
         Command::ToggleMode => {
             if let Some(session) = session(app)
@@ -425,7 +442,12 @@ fn run(app: &AppHandle, action: Action) {
                 tracing::info!(error, "meeting mode not switched");
             }
         }
-        Command::Page(name) => crate::windows::overlay_command(app, name),
+        Command::Page(name) => {
+            if name == "help" && crate::windows::should_skip_chord(chord) {
+                return;
+            }
+            crate::windows::overlay_command(app, name);
+        }
         Command::Permissions => {
             if let Some(session) = session(app) {
                 session.show_permissions();

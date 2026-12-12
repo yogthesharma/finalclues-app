@@ -94,10 +94,12 @@ fn reload_and_apply(app: &AppHandle) {
         }
     };
     tracing::info!("configuration reloaded; applying");
-    crate::windows::apply_config(app, &config);
+    // Update the session's copy first: the tray menu (rebuilt by `apply_config`)
+    // reads the accelerators from it, so it must see the new values.
     if let Some(session) = app.try_state::<Arc<crate::session::Session>>() {
-        session.on_config_changed(config);
+        session.on_config_changed(config.clone());
     }
+    crate::windows::apply_config(app, &config);
 }
 
 #[cfg(test)]

@@ -142,6 +142,7 @@ const INITIAL_OVERLAY: OverlayState = {
   stealth: false,
   listenShortcut: "",
   modeShortcut: "",
+  cycleTabsShortcut: "",
 };
 
 export const overlayStore = createStore<OverlayStoreState>({
