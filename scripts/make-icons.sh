@@ -18,7 +18,6 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ICON_DIR="$ROOT_DIR/crates/foxai-app/icons"
 SVG_SRC="$ICON_DIR/icon.svg"
 CANVAS=512
-PADDING=0.12
 
 log() { printf '%s\n' "$*" >&2; }
 
@@ -55,7 +54,8 @@ rasterise() {
 
   if command -v qlmanage >/dev/null 2>&1; then
     if qlmanage -t -s "$CANVAS" -o "$TMP_DIR" "$svg" >/dev/null 2>&1; then
-      local produced="$TMP_DIR/$(basename "$svg").png"
+      local produced
+      produced="$TMP_DIR/$(basename "$svg").png"
       if [ -f "$produced" ] && mv "$produced" "$out"; then return 0; fi
     fi
   fi
