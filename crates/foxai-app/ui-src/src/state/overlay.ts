@@ -109,6 +109,8 @@ export interface OverlayStoreState {
   opacity: number;
   helpOpen: boolean;
   askFocused: boolean;
+  /** True once the first `overlay_state` has arrived. */
+  booted: boolean;
 }
 
 function emptyTab(): TabState {
@@ -173,6 +175,7 @@ export const overlayStore = createStore<OverlayStoreState>({
   opacity: 0.95,
   helpOpen: false,
   askFocused: false,
+  booted: false,
 });
 
 export function useOverlay<S>(selector: (state: OverlayStoreState) => S): S {
@@ -858,7 +861,7 @@ function scrollCurrent(message: ScrollPayload | undefined): void {
 // ── Overlay state ──────────────────────────────────────────────────────────
 
 function applyState(state: OverlayState): void {
-  set((s) => ({ ...s, overlay: state ?? INITIAL_OVERLAY }));
+  set((s) => ({ ...s, overlay: state ?? INITIAL_OVERLAY, booted: true }));
   const route = String(state?.route ?? "home");
   if (route !== overlayStore.peek().route) {
     applyRoute(route, null, { push: true });

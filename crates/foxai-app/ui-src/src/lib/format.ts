@@ -2,6 +2,8 @@
  * Small formatters shared by the routes, ported from `overlay.js`.
  */
 
+import type { AccountStatus, ModeRates } from "./types";
+
 /** A meeting timestamp as "Dec 9, 2026, 14:05", or "" when unusable. */
 export function formatDate(ms: unknown): string {
   if (!ms) return "";
@@ -64,6 +66,22 @@ export function minutesLeftLabel(minutes: unknown): string {
 export function formatCredits(credits: unknown): string {
   const value = Math.max(0, Math.trunc(Number(credits) || 0));
   return value.toLocaleString("en-US");
+}
+
+/** A one-line credits/plan summary, or "" when nothing is known yet. */
+export function creditsSummary(
+  account: AccountStatus | null,
+  credits: ModeRates | null,
+): string {
+  if (credits?.creditsUnlimited) return "Unlimited credits";
+  if (credits && credits.creditsTotal !== undefined) {
+    const plan = credits.planName ? `${credits.planName} plan · ` : "";
+    return `${plan}${formatCredits(credits.creditsTotal)} credits`;
+  }
+  if (account?.plan) {
+    return `${account.plan} plan${account.balance ? ` · ${account.balance}` : ""}`;
+  }
+  return account?.balance || "";
 }
 
 /** The tab name for an answer view (`workflow` → design, `project` → code). */

@@ -1,13 +1,15 @@
+import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef } from "react";
 
 import { cn } from "./lib/cn";
 import { loadThemeFromConfig } from "./lib/theme";
+import { AppShell } from "./components/AppShell";
+import { BrandMark } from "./components/BrandMark";
 import { CallPrompt } from "./components/CallPrompt";
 import { Cards } from "./components/Cards";
-import { HomeRoute } from "./components/HomeRoute";
 import { MeetingRoute } from "./components/MeetingRoute";
 import { ModeToast } from "./components/ModeToast";
-import { SettingsRoute } from "./components/SettingsRoute";
+import { SignedOutScreen } from "./components/SignedOutScreen";
 import { StatusBar } from "./components/StatusBar";
 import {
   bootOverlay,
@@ -20,17 +22,23 @@ import {
 import { initSettings } from "./state/settings";
 
 /**
- * The overlay window: one panel with three routes. The page asks the Rust side
- * for the current state on load (`overlay_state`) and then follows
- * `overlay-state` events, so nothing emitted while the page was still loading
- * is lost.
+ * The overlay window. The page asks the Rust side for the current state on load
+ * (`overlay_state`) and then follows `overlay-state` events, so nothing emitted
+ * while the page was still loading is lost.
+ *
+ * Three shapes, in order: a short splash until the first state arrives, the
+ * sign-in screen while signed out, and the signed-in UI (the live meeting, or
+ * the browsing shell).
  */
 export function App(): React.ReactElement {
+  const reduced = useReducedMotion();
   const route = useOverlay((s) => s.route);
   const active = useOverlay((s) => s.active);
   const stealth = useOverlay((s) => s.overlay.stealth);
   const opacity = useOverlay((s) => s.opacity);
   const live = useOverlay((s) => liveMeeting(s));
+  const signedIn = useOverlay((s) => Boolean(s.overlay.signedIn));
+  const booted = useOverlay((s) => s.booted);
   const panelRef = useRef<HTMLDivElement>(null);
 
   // Boot: wire the events and load the initial state + theme.
@@ -74,7 +82,7 @@ export function App(): React.ReactElement {
     return () => observer.disconnect();
   }, []);
 
-  // Only controls and the header take the mouse; the rest clicks through.
+  // Only controls and the shell take the mouse; the rest clicks through.
   useEffect(() => {
     let sent = "";
     let queued = false;
@@ -82,7 +90,7 @@ export function App(): React.ReactElement {
       queued = false;
       const regions = Array.from(
         document.querySelectorAll(
-          ".statusbar, button, a[href], input, select, textarea",
+          ".statusbar, .shell-region, button, a[href], input, select, textarea",
         ),
       )
         .concat(
@@ -106,21 +114,22 @@ export function App(): React.ReactElement {
     const timer = window.setInterval(report, 150);
     soon();
     return () => window.clearInterval(timer);
-  }, [route]);
+  }, [route, signedIn, booted]);
 
-  // The whole status bar is the drag handle.
+  // Every drag handle moves the window (the status bar or the sidebar header).
   useEffect(() => {
-    const bar = document.querySelector<HTMLElement>(".statusbar");
-    if (!bar) return;
+    const handles = Array.from(document.querySelectorAll<HTMLElement>("[data-drag-handle]"));
+    if (!handles.length) return;
     const onMouseDown = (event: MouseEvent) => {
       if (event.button !== 0) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("button, a, input, select, textarea, [contenteditable]")) return;
       overlayDrag();
     };
-    bar.addEventListener("mousedown", onMouseDown);
-    return () => bar.removeEventListener("mousedown", onMouseDown);
-  }, []);
+    handles.forEach((handle) => handle.addEventListener("mousedown", onMouseDown));
+    return () =>
+      handles.forEach((handle) => handle.removeEventListener("mousedown", onMouseDown));
+  }, [route, signedIn, booted]);
 
   return (
     <div
@@ -135,13 +144,34 @@ export function App(): React.ReactElement {
       )}
       style={{ maxHeight: "var(--max-height, 720px)" }}
     >
-      <StatusBar />
-      <Cards />
-      <ModeToast />
-      <CallPrompt />
-      {route === "home" && <HomeRoute />}
-      {route === "meeting" && <MeetingRoute />}
-      {route === "settings" && <SettingsRoute />}
+      {!booted ? (
+        <div className="flex min-h-[160px] flex-1 items-center justify-center text-primary">
+          <BrandMark className="h-8 w-10" />
+        </div>
+      ) : !signedIn ? (
+        <SignedOutScreen />
+      ) : route === "meeting" ? (
+        <>
+          <StatusBar />
+          <Cards />
+          <ModeToast />
+          <CallPrompt />
+          <MeetingRoute />
+        </>
+      ) : (
+        <motion.div
+          key="shell"
+          initial={reduced ? false : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={reduced ? { duration: 0 } : { duration: 0.2, ease: "easeOut" }}
+          className="flex min-h-0 flex-col gap-2"
+        >
+          <Cards />
+          <ModeToast />
+          <CallPrompt />
+          <AppShell />
+        </motion.div>
+      )}
     </div>
   );
 }

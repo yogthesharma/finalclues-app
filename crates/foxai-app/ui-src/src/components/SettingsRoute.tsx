@@ -36,10 +36,16 @@ import {
 import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
 import { Select } from "./ui/Select";
-import { Sidebar } from "./ui/Sidebar";
 import { Switch } from "./ui/Switch";
 
-const SECTIONS = [
+export interface SettingsSectionDef {
+  id: string;
+  label: string;
+  icon: ReactNode;
+}
+
+/** The Settings sections, in the order the drill-in sidebar shows them. */
+export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   { id: "meeting", label: "Meeting", icon: <Mic size={18} strokeWidth={1.75} /> },
   { id: "about", label: "About you", icon: <User size={18} strokeWidth={1.75} /> },
   { id: "overlay", label: "Overlay", icon: <Eye size={18} strokeWidth={1.75} /> },
@@ -47,6 +53,44 @@ const SECTIONS = [
   { id: "permissions", label: "Permissions", icon: <ShieldCheck size={18} strokeWidth={1.75} /> },
   { id: "account", label: "Account", icon: <User size={18} strokeWidth={1.75} /> },
 ];
+
+/**
+ * The rows inside each Settings section, as the drill-in sidebar lists them.
+ * Selecting one scrolls the form to that field.
+ */
+export const SETTINGS_FIELDS: Record<string, { id: string; label: string }[]> = {
+  meeting: [
+    { id: "meeting.folder_mode", label: "Series meeting mode" },
+    { id: "meeting.quick_mode", label: "Quick meeting mode" },
+    { id: "voice.programming_language", label: "Answer language" },
+    { id: "voice.capture_mic", label: "Capture my microphone" },
+    { id: "voice.auto_screenshot", label: "Automatic screenshots" },
+    { id: "ui.detect_calls", label: "Detect calls and ask me" },
+    { id: "ui.suggest_folders", label: "Suggest series" },
+    { id: "voice.stt_keyterms", label: "Words to recognise" },
+    { id: "folders.memory", label: "Remember a series' meetings" },
+  ],
+  about: [
+    { id: "profile.resume_path", label: "Résumé file" },
+    { id: "profile.profile_path", label: "Profile file" },
+    { id: "project.workspace_dir", label: "Project folder" },
+  ],
+  overlay: [
+    { id: "ui.opacity", label: "Panel opacity" },
+    { id: "ui.click_through", label: "Stealth mode" },
+    { id: "ui.theme", label: "Theme" },
+  ],
+  shortcuts: [{ id: "shortcuts", label: "Keyboard shortcuts" }],
+  permissions: [
+    { id: "permissions.microphone", label: "Microphone" },
+    { id: "permissions.systemAudio", label: "System audio" },
+    { id: "permissions.screen", label: "Screen recording" },
+  ],
+  account: [
+    { id: "account.summary", label: "Email & credits" },
+    { id: "account.notice", label: "Privacy & usage notice" },
+  ],
+};
 
 const SECTION_META: Record<string, { title: string; hint: string }> = {
   meeting: {
@@ -113,14 +157,20 @@ function Field({
   help,
   children,
   htmlFor,
+  anchor,
 }: {
   label: string;
   help?: string;
   children: ReactNode;
   htmlFor?: string;
+  /** Scroll anchor id, so the sidebar can jump to this field. */
+  anchor?: string;
 }): React.ReactElement {
   return (
-    <div className="flex flex-col gap-2 border-b border-border py-3 last:border-b-0">
+    <div
+      id={anchor ? `settings-field-${anchor}` : undefined}
+      className="flex flex-col gap-2 border-b border-border py-3 last:border-b-0"
+    >
       <div className="flex min-h-11 flex-wrap items-center gap-2">
         {htmlFor ? (
           <label htmlFor={htmlFor} className="flex-[1_0_100%] text-base font-medium">
@@ -149,7 +199,7 @@ function ToggleField({
 }): React.ReactElement {
   const checked = configValue(state, keyName) === "true";
   return (
-    <Field label={label} help={help}>
+    <Field label={label} help={help} anchor={keyName}>
       <Switch
         label={label}
         checked={checked}
@@ -178,7 +228,7 @@ function SelectField({
 }): React.ReactElement {
   const id = `settings-input-${keyName.replace(/\./g, "-")}`;
   return (
-    <Field label={label} help={help} htmlFor={id}>
+    <Field label={label} help={help} htmlFor={id} anchor={keyName}>
       <Select
         id={id}
         value={configValue(state, keyName)}
@@ -211,7 +261,7 @@ function DraftField({
   const [value, setValue] = useDraft(configValue(state, keyName));
   const save = () => void saveKey(keyName, value).catch(() => {});
   return (
-    <Field label={label} help={help} htmlFor={id}>
+    <Field label={label} help={help} htmlFor={id} anchor={keyName}>
       <Input
         id={id}
         value={value}
@@ -245,7 +295,7 @@ function SliderField({
   const [value, setValue] = useDraft(String(Number(configValue(state, keyName) || 0.95)));
   const save = () => void saveKey(keyName, value).catch(() => {});
   return (
-    <Field label={label} help={help}>
+    <Field label={label} help={help} anchor={keyName}>
       <input
         type="range"
         aria-label={label}
@@ -279,7 +329,7 @@ function FolderMemory({
   if (!state.folders.length) {
     return (
       <p className="py-3 text-xs text-muted-foreground">
-        Create a folder on Home to choose whether its meetings are remembered.
+        Create a series on the Series page to choose whether its meetings are remembered.
       </p>
     );
   }
@@ -290,9 +340,9 @@ function FolderMemory({
           key={folder.id}
           className="flex min-h-11 items-center gap-2 border-b border-border py-2 last:border-b-0"
         >
-          <span className="flex-1 text-base font-medium">{folder.name || "Folder"}</span>
+          <span className="flex-1 text-base font-medium">{folder.name || "Series"}</span>
           <Switch
-            label={`Remember meetings in ${folder.name || "this folder"}`}
+            label={`Remember meetings in ${folder.name || "this series"}`}
             checked={folder.memory !== false}
             onCheckedChange={(next) => {
               void setFolderMemory(folder.id, next).catch((error) => onError(String(error)));
@@ -351,6 +401,7 @@ function PermissionsSection({ state }: { state: SettingsState }): React.ReactEle
         return (
           <div
             key={item.id}
+            id={`settings-field-permissions.${item.key}`}
             data-state={value}
             className="flex items-center gap-3 border-b border-border py-3 last:border-b-0"
           >
@@ -409,7 +460,7 @@ const THEME_OPTIONS: { value: ThemeChoice; label: string; icon: typeof Sun }[] =
 function ThemeField(): React.ReactElement {
   const theme = useThemeChoice();
   return (
-    <Field label="Theme" help="Light is the default. System follows macOS.">
+    <Field label="Theme" help="Light is the default. System follows macOS." anchor="ui.theme">
       <div role="radiogroup" aria-label="Theme" className="flex flex-wrap gap-2">
         {THEME_OPTIONS.map((option) => {
           const active = theme === option.value;
@@ -488,7 +539,10 @@ function AccountSection({ state }: { state: SettingsState }): React.ReactElement
   const { account, notice, signIn } = state;
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-2 rounded-[12px] border border-border bg-card p-4">
+      <div
+        id="settings-field-account.summary"
+        className="flex flex-col gap-2 rounded-[12px] border border-border bg-card p-4"
+      >
         {!account || !account.loggedIn ? (
           signIn.active ? (
             <>
@@ -556,7 +610,10 @@ function AccountSection({ state }: { state: SettingsState }): React.ReactElement
         )}
       </div>
 
-      <div className="flex flex-col gap-2 rounded-[12px] border border-border bg-card p-4">
+      <div
+        id="settings-field-account.notice"
+        className="flex flex-col gap-2 rounded-[12px] border border-border bg-card p-4"
+      >
         <h3 className="flex items-center gap-1 font-heading text-base font-medium">
           <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />
           Privacy &amp; usage notice
@@ -600,7 +657,7 @@ function ShortcutField({
   const [value, setValue] = useDraft(entry.accelerator ?? "");
   const label = entry.action.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
   return (
-    <Field label={label} help={entry.description} htmlFor={id}>
+    <Field label={label} help={entry.description} htmlFor={id} anchor={entry.key}>
       <Input
         id={id}
         value={value}
@@ -657,18 +714,8 @@ export function SettingsRoute(): React.ReactElement {
     : ["python", "cpp", "java", "javascript", "typescript", "rust", "c"];
 
   return (
-    <section aria-label="Settings" className="flex min-h-0 flex-col">
-      <div className="flex min-h-0 gap-4">
-        <Sidebar
-          items={SECTIONS}
-          active={state.activeSection}
-          onSelect={setActiveSection}
-          className="w-40 shrink-0"
-        />
-        <div
-          ref={rootRef}
-          className="settings-body flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto pr-1"
-        >
+    <section aria-label="Settings" className="shell-page flex flex-col gap-4">
+      <div ref={rootRef} className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-col gap-1">
             <h1 className="font-heading text-xl leading-tight font-medium">Settings</h1>
             <p className="text-sm text-muted-foreground">
@@ -681,7 +728,7 @@ export function SettingsRoute(): React.ReactElement {
               <SelectField
                 state={state}
                 keyName="meeting.folder_mode"
-                label="Default mode for Folder meetings"
+                label="Default mode for Series meetings"
                 help="Notes transcribes only; Assist answers live. Switch any meeting with the mode shortcut (see Shortcuts)."
                 values={["notes", "assist"]}
                 labels={modeName}
@@ -723,8 +770,8 @@ export function SettingsRoute(): React.ReactElement {
               <ToggleField
                 state={state}
                 keyName="ui.suggest_folders"
-                label="Suggest folders"
-                help="When a call starts, offer the folder you last used for that app first."
+                label="Suggest series"
+                help="When a call starts, offer the series you last used for that app first."
               />
               <DraftField
                 state={state}
@@ -732,9 +779,12 @@ export function SettingsRoute(): React.ReactElement {
                 label="Words to recognise"
                 help="Names, products or jargon, separated by commas."
               />
-              <div className="flex flex-col gap-2 border-b border-border py-3 last:border-b-0">
+              <div
+                id="settings-field-folders.memory"
+                className="flex flex-col gap-2 border-b border-border py-3 last:border-b-0"
+              >
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  Remember this folder's meetings: transcripts, answers and summaries are
+                  Remember this series' meetings: transcripts, answers and summaries are
                   stored in your account.
                 </p>
                 <FolderMemory state={state} onError={setError} />
@@ -830,7 +880,6 @@ export function SettingsRoute(): React.ReactElement {
               {state.status.text}
             </p>
           </div>
-        </div>
       </div>
     </section>
   );

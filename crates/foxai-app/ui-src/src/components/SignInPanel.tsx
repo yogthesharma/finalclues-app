@@ -1,10 +1,10 @@
-import { Check, Copy, ExternalLink, KeyRound, LogIn, TriangleAlert } from "lucide-react";
+import { Check, Copy, ExternalLink, KeyRound, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
 import { copyToClipboard } from "../lib/bridge";
 import { cn } from "../lib/cn";
 import type { SignInInfo } from "../lib/types";
-import { cancelSignIn, openSettings, openUrl, startSignIn } from "../state/overlay";
+import { cancelSignIn, openUrl, startSignIn } from "../state/overlay";
 import { Button } from "./ui/Button";
 import { Spinner } from "./ui/Spinner";
 
@@ -22,7 +22,7 @@ function failureText(info: SignInInfo): string {
   return info.error || "Sign-in failed.";
 }
 
-function Badge({ icon: Icon, tone = "brand" }: { icon: typeof LogIn; tone?: "brand" | "warning" }) {
+function Badge({ icon: Icon, tone = "brand" }: { icon: typeof KeyRound; tone?: "brand" | "warning" }) {
   return (
     <div
       className={cn(
@@ -112,25 +112,14 @@ export function SignInPanel({ info }: { info?: SignInInfo }): React.ReactElement
   const shell =
     "card mx-auto w-full max-w-sm rounded-2xl border border-border bg-card p-6 text-center shadow-sm";
 
-  // Not started yet: the welcome state.
+  // Not started yet: the sign-in button. The signed-out screen around it
+  // carries the brand, the headline and the explanation.
   if (!info) {
     return (
       <div data-kind="signed-out" className={shell}>
-        <Badge icon={LogIn} />
-        <h2 className="mt-5 font-heading text-xl font-medium tracking-tight text-foreground">
-          Sign in to FinalClues
-        </h2>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          We open finalclues.com in your browser and you approve this Mac with a short code.
-        </p>
-        <div className="mt-5 flex flex-col gap-2">
-          <Button variant="primary" className="w-full justify-center" onClick={startSignIn}>
-            Sign in with your browser
-          </Button>
-          <Button variant="ghost" className="w-full justify-center" onClick={() => openSettings()}>
-            Open settings
-          </Button>
-        </div>
+        <Button variant="primary" className="w-full justify-center" onClick={startSignIn}>
+          Sign in with your browser
+        </Button>
       </div>
     );
   }

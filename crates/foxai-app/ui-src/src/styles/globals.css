@@ -663,19 +663,25 @@
 
   .route-home,
   .folder-picker-list,
-  .settings-body {
+  .settings-body,
+  .shell-scroll,
+  .drill-body {
     scrollbar-width: thin !important;
     scrollbar-color: color-mix(in srgb, var(--foreground) 30%, transparent) transparent;
   }
   .route-home::-webkit-scrollbar,
   .folder-picker-list::-webkit-scrollbar,
-  .settings-body::-webkit-scrollbar {
+  .settings-body::-webkit-scrollbar,
+  .shell-scroll::-webkit-scrollbar,
+  .drill-body::-webkit-scrollbar {
     display: block;
     width: 8px;
   }
   .route-home::-webkit-scrollbar-thumb,
   .folder-picker-list::-webkit-scrollbar-thumb,
-  .settings-body::-webkit-scrollbar-thumb {
+  .settings-body::-webkit-scrollbar-thumb,
+  .shell-scroll::-webkit-scrollbar-thumb,
+  .drill-body::-webkit-scrollbar-thumb {
     border-radius: 999px;
     background: color-mix(in srgb, var(--foreground) 30%, transparent);
   }

@@ -1,7 +1,8 @@
-import { AlertTriangle, BookOpen, Sparkles } from "lucide-react";
+import { AlertTriangle, BookOpen } from "lucide-react";
 
 import { cn } from "../lib/cn";
 import type { AnswerSource } from "../state/overlay";
+import { AiMark } from "./ui/AiMark";
 
 /** Show at most this many meeting titles before folding the rest into "+N more". */
 const MAX_SHOWN = 2;
@@ -44,7 +45,7 @@ export function AnswerSourceLine({
             className,
           )}
         >
-          <Sparkles size={12} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
+          <AiMark size={12} className="shrink-0" />
           <span className="min-w-0">General answer</span>
         </p>
       </>
