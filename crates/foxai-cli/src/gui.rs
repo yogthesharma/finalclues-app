@@ -804,7 +804,7 @@ mod tests {
 
         let cli = dir.path().join("bin").join("finalclues");
         write(&cli, "cli");
-        let sibling = dir.path().join("bin").join("foxai-app");
+        let sibling = dir.path().join("bin").join(SIBLING_NAME);
         write(&sibling, "dev");
 
         let env_binary = dir.path().join("custom");
@@ -833,6 +833,13 @@ mod tests {
             "without a bundle the sibling foxai-app is used"
         );
     }
+
+    /// The sibling GUI executable name `app_binary_candidates` looks for.
+    const SIBLING_NAME: &str = if cfg!(windows) {
+        "foxai-app.exe"
+    } else {
+        "foxai-app"
+    };
 
     #[test]
     fn env_override_is_returned_even_when_missing() {
@@ -866,7 +873,7 @@ mod tests {
 
         let cli = dir.path().join("bin").join("finalclues");
         write(&cli, "cli");
-        let sibling = dir.path().join("bin").join("foxai-app");
+        let sibling = dir.path().join("bin").join(SIBLING_NAME);
         write(&sibling, "dev");
 
         assert_eq!(
