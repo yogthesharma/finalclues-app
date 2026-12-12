@@ -67,6 +67,15 @@ jobs:
           scripts/make-latest-json.sh 1.2.3 https://dl.finalclues.com "$tmp"
           jq -e '.platforms | keys == ["macos-x64"]' "$tmp/latest.json"
 
+          # The Windows zip joins latest.json when it is present.
+          printf 'win' > "$tmp/finalclues-1.2.3-windows-x64.zip"
+          scripts/make-latest-json.sh 1.2.3 https://dl.finalclues.com "$tmp"
+          jq -e '
+            (.platforms | keys == ["macos-x64", "windows-x64"])
+            and (.platforms["windows-x64"].url == "https://dl.finalclues.com/releases/1.2.3/finalclues-1.2.3-windows-x64.zip")
+            and (.platforms["windows-x64"].sha256 | test("^[0-9a-f]{64}$"))
+          ' "$tmp/latest.json"
+
           # An empty or non-https base URL is rejected.
           if scripts/make-latest-json.sh 1.2.3 "" "$tmp" 2>/dev/null; then
             echo "error: empty base_url should fail" >&2

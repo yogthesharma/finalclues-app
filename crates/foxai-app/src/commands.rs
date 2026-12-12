@@ -608,9 +608,17 @@ pub fn privacy_settings_url(kind: &str) -> Option<&'static str> {
 /// Open the Privacy & Security pane for the denied permission.
 #[tauri::command]
 pub fn open_privacy_settings(kind: String) -> Result<(), String> {
-    let url = privacy_settings_url(&kind)
-        .ok_or_else(|| format!("no privacy settings pane for `{kind}`"))?;
-    open::that(url).map_err(|error| error.to_string())
+    #[cfg(target_os = "macos")]
+    {
+        let url = privacy_settings_url(&kind)
+            .ok_or_else(|| format!("no privacy settings pane for `{kind}`"))?;
+        open::that(url).map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = kind;
+        Err("capture permissions are granted automatically on this platform".to_owned())
+    }
 }
 
 /// The three permissions as the checklist shows them.
@@ -662,8 +670,18 @@ pub async fn permissions_check(
 #[tauri::command]
 pub fn copy_text(text: String) -> Result<(), String> {
     use std::io::Write as _;
-    let mut child = std::process::Command::new("pbcopy")
-        .stdin(std::process::Stdio::piped())
+    use std::process::{Command, Stdio};
+
+    // Each platform's clipboard writer reads the text from stdin.
+    #[cfg(target_os = "macos")]
+    let program = "pbcopy";
+    #[cfg(target_os = "windows")]
+    let program = "clip";
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let program = "xclip";
+
+    let mut child = Command::new(program)
+        .stdin(Stdio::piped())
         .spawn()
         .map_err(|error| error.to_string())?;
     if let Some(mut stdin) = child.stdin.take() {

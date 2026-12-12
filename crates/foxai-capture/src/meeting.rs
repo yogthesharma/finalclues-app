@@ -1,14 +1,17 @@
-//! Meeting detection (macOS).
+//! Meeting detection (macOS and Windows).
 //!
 //! The app only *offers* to start a meeting when the microphone is already in
 //! use by another process **and** a known meeting app or browser tab is on
 //! screen. It never starts recording on its own. The decision is a pure
 //! function ([`detected`]) so the rules are unit tested without CoreAudio or a
-//! window server; [`probe`] gathers the two inputs on macOS.
+//! window server; [`probe`] gathers the two inputs on macOS (CoreAudio plus
+//! the window server) and on Windows (the WASAPI session list plus
+//! `EnumWindows`).
 //!
 //! Reading CoreAudio's "is running somewhere" flag needs no permission. Window
 //! owner names are always readable; window titles need Screen Recording, which
-//! the app already asks for.
+//! the app already asks for. On Windows the WASAPI session state and the
+//! window/process names need no special permission.
 
 /// One on-screen window, reduced to the two fields the detector needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,16 +246,16 @@ pub struct Probe {
     pub windows: Vec<WindowInfo>,
 }
 
-/// Read the microphone flag and the window list (empty off macOS).
+/// Read the microphone flag and the window list (empty off macOS and Windows).
 pub fn probe() -> Probe {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         Probe {
             mic_in_use: other_process_using_microphone(),
             windows: open_windows(),
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Probe::default()
     }
@@ -281,8 +284,20 @@ pub fn other_process_using_microphone() -> bool {
     core_audio::other_process_using_microphone()
 }
 
-/// True when another process is using a microphone (always false off macOS).
-#[cfg(not(target_os = "macos"))]
+/// True when a process other than FinalClues is capturing from the default
+/// microphone.
+///
+/// Windows has no per-process "is running input" flag, so this enumerates the
+/// audio sessions on the default capture device and reports `true` when a
+/// session owned by another process is active. FinalClues' own in-process
+/// capture is excluded by pid. This needs no permission.
+#[cfg(target_os = "windows")]
+pub fn other_process_using_microphone() -> bool {
+    win::other_process_using_microphone()
+}
+
+/// True when another process is using a microphone (always false elsewhere).
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn other_process_using_microphone() -> bool {
     false
 }
@@ -304,10 +319,172 @@ pub fn open_windows() -> Vec<WindowInfo> {
         .unwrap_or_default()
 }
 
-/// The on-screen window list (empty off macOS).
-#[cfg(not(target_os = "macos"))]
+/// The on-screen window list via `EnumWindows` (empty off macOS and Windows).
+#[cfg(target_os = "windows")]
+pub fn open_windows() -> Vec<WindowInfo> {
+    win::open_windows()
+}
+
+/// The on-screen window list (empty off macOS and Windows).
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn open_windows() -> Vec<WindowInfo> {
     Vec::new()
+}
+
+/// Windows meeting-detection inputs: the window list through `EnumWindows` and
+/// the "another process is using the microphone" flag through the WASAPI
+/// session list on the default capture device.
+#[cfg(target_os = "windows")]
+mod win {
+    use std::path::Path;
+
+    use wasapi::{DeviceEnumerator, Direction, SessionState, initialize_mta};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, TRUE};
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible,
+    };
+    use windows::core::{BOOL, PWSTR};
+
+    use super::WindowInfo;
+
+    /// Visible top-level windows with a non-empty title, with the owning
+    /// process executable name as `app`.
+    pub(super) fn open_windows() -> Vec<WindowInfo> {
+        let mut windows: Vec<WindowInfo> = Vec::new();
+        // SAFETY: the callback writes only into `windows`, which stays alive
+        // and unaliased for the duration of the synchronous `EnumWindows`
+        // call. A failing `EnumWindows` just leaves the list as-is.
+        let _ = unsafe {
+            EnumWindows(
+                Some(collect_window),
+                LPARAM(&mut windows as *mut Vec<WindowInfo> as isize),
+            )
+        };
+        windows
+    }
+
+    /// The `EnumWindows` callback: push one `WindowInfo` per qualifying window.
+    unsafe extern "system" fn collect_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: `lparam` is the `&mut Vec<WindowInfo>` handed to
+        // `EnumWindows`, valid for the whole enumeration.
+        let windows = unsafe { &mut *(lparam.0 as *mut Vec<WindowInfo>) };
+        if let Some(info) = window_info(hwnd) {
+            windows.push(info);
+        }
+        TRUE
+    }
+
+    /// Reduce a window handle to the two fields the detector needs, or `None`
+    /// for a hidden window or one with no title.
+    fn window_info(hwnd: HWND) -> Option<WindowInfo> {
+        // SAFETY: `hwnd` is a live handle supplied by `EnumWindows`.
+        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return None;
+        }
+        let title = window_title(hwnd)?;
+        let app = process_name(window_pid(hwnd));
+        Some(WindowInfo { app, title })
+    }
+
+    fn window_title(hwnd: HWND) -> Option<String> {
+        // SAFETY: the text length is read first and the buffer is sized for
+        // it, as `GetWindowTextW` requires.
+        let length = unsafe { GetWindowTextLengthW(hwnd) };
+        if length <= 0 {
+            return None;
+        }
+        let mut buffer = vec![0u16; (length + 1) as usize];
+        let copied = unsafe { GetWindowTextW(hwnd, &mut buffer) };
+        if copied <= 0 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buffer[..copied as usize]))
+    }
+
+    fn window_pid(hwnd: HWND) -> u32 {
+        let mut pid = 0u32;
+        // SAFETY: `hwnd` is a live handle; `pid` is written on success.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        pid
+    }
+
+    /// The file name of the process owning `pid`, for example `chrome.exe`.
+    /// Returns an empty string when the process cannot be opened (some system
+    /// processes protect themselves), which simply does not match any rule.
+    fn process_name(pid: u32) -> String {
+        if pid == 0 {
+            return String::new();
+        }
+        // SAFETY: the handle is closed before returning; the query writes into
+        // `buffer` and reports the used length in `length`.
+        unsafe {
+            let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+                return String::new();
+            };
+            let mut buffer = vec![0u16; 32768];
+            let mut length = buffer.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &mut length,
+            )
+            .is_ok();
+            let _ = CloseHandle(handle);
+            if !ok || length == 0 {
+                return String::new();
+            }
+            let path = String::from_utf16_lossy(&buffer[..length as usize]);
+            Path::new(&path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_owned()
+        }
+    }
+
+    /// True when an active audio session on the default capture device belongs
+    /// to a process other than this one.
+    pub(super) fn other_process_using_microphone() -> bool {
+        // WASAPI needs COM on the calling thread. The initialiser is tolerant
+        // of being called more than once on a thread, so its result is ignored.
+        let _ = initialize_mta();
+        let our_pid = std::process::id();
+        let Ok(enumerator) = DeviceEnumerator::new() else {
+            return false;
+        };
+        let Ok(device) = enumerator.get_default_device(Direction::Capture) else {
+            return false;
+        };
+        let Ok(manager) = device.get_iaudiosessionmanager() else {
+            return false;
+        };
+        let Ok(sessions) = manager.get_audiosessionenumerator() else {
+            return false;
+        };
+        for session in &sessions {
+            let Ok(session) = session else {
+                continue;
+            };
+            // Only a session with a running capture stream counts; an idle app
+            // that merely opened the device does not.
+            if !matches!(session.get_state(), Ok(SessionState::Active)) {
+                continue;
+            }
+            if let Ok(pid) = session.get_process_id()
+                && pid != 0
+                && pid != our_pid
+            {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// Minimal CoreAudio bindings: list devices, keep the ones with input streams,

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Write dist/latest.json from the packaged macOS release artifacts.
+# Write dist/latest.json from the packaged release artifacts.
 #
 # Usage: scripts/make-latest-json.sh <version> <base_url> <dist_dir>
 #
 # The website's install.sh reads this file, and so does `finalclues update`. Only
-# platforms whose tarball exists in <dist_dir> are included.
+# platforms whose tarball or zip exists in <dist_dir> are included.
 #
 # The output format is exactly:
 #   {"version": "0.1.0", "released_at": "<RFC3339 UTC>",
@@ -48,6 +48,18 @@ sha256_of() {
 }
 
 platforms=""
+append_platform() {
+  key="$1"
+  url="$2"
+  sha="$3"
+  entry="\"$key\": {\"url\": \"$url\", \"sha256\": \"$sha\"}"
+  if [ -n "$platforms" ]; then
+    platforms="$platforms, $entry"
+  else
+    platforms="$entry"
+  fi
+}
+
 for arch in arm64 x64; do
   tarball="$dist_dir/finalclues-$version-macos-$arch.tar.gz"
   if [ ! -f "$tarball" ]; then
@@ -56,13 +68,17 @@ for arch in arm64 x64; do
   fi
   sha="$(sha256_of "$tarball")"
   url="$base_url/releases/$version/finalclues-$version-macos-$arch.tar.gz"
-  entry="\"macos-$arch\": {\"url\": \"$url\", \"sha256\": \"$sha\"}"
-  if [ -n "$platforms" ]; then
-    platforms="$platforms, $entry"
-  else
-    platforms="$entry"
-  fi
+  append_platform "macos-$arch" "$url" "$sha"
 done
+
+windows_zip="$dist_dir/finalclues-$version-windows-x64.zip"
+if [ -f "$windows_zip" ]; then
+  sha="$(sha256_of "$windows_zip")"
+  url="$base_url/releases/$version/finalclues-$version-windows-x64.zip"
+  append_platform "windows-x64" "$url" "$sha"
+else
+  echo "skipping windows-x64: no artifact at $windows_zip" >&2
+fi
 
 if [ -z "$platforms" ]; then
   echo "error: no release artifacts for version $version in $dist_dir" >&2

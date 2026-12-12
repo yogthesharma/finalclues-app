@@ -13,7 +13,26 @@ pub fn seconds_since_input() -> f64 {
         };
         since(CGEventType::MouseMoved).min(since(CGEventType::KeyDown))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::System::SystemInformation::GetTickCount;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+
+        let mut info = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `info` is a valid, correctly sized LASTINPUTINFO that the
+        // call fills in, and GetTickCount takes no arguments.
+        let ok = unsafe { GetLastInputInfo(&mut info).as_bool() };
+        if !ok {
+            return f64::MAX;
+        }
+        // Both tick counts are u32 milliseconds since boot and wrap together.
+        let now = unsafe { GetTickCount() };
+        f64::from(now.wrapping_sub(info.dwTime)) / 1000.0
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         f64::MAX
     }

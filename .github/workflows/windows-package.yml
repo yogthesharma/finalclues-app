@@ -1,0 +1,66 @@
+name: Windows package
+
+# Manual, publish-free Windows packaging so the build can be tested before a
+# release. It runs only the packaging script and uploads the zip as a GitHub
+# artifact; it never touches R2 or a GitHub Release.
+on:
+  push:
+    branches:
+      - "windows-*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the leading v (defaults to Cargo.toml)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: windows-x64
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Resolve the version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="$INPUT_VERSION"
+          if [ -z "$version" ]; then
+            version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          fi
+          if [ -z "$version" ]; then
+            echo "error: could not determine a version" >&2
+            exit 1
+          fi
+          echo "using version $version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows-x64-manual
+
+      - name: Package
+        run: scripts/package-windows.ps1 $env:VERSION
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: finalclues-windows-x64
+          path: |
+            dist/finalclues-*-windows-x64.zip
+            dist/finalclues-*-windows-x64.zip.sha256
+          if-no-files-found: error
