@@ -16,10 +16,10 @@ jobs:
     concurrency:
       group: release-build-${{ github.ref }}
       cancel-in-progress: false
-    # macos-13 was retired. Build both arches on macos-14: arm64 natively and
-    # x64 by adding the x86_64-apple-darwin target and passing --target to
-    # package-macos.sh.
-    runs-on: macos-14
+    # macos-13 and macos-14 were retired. Build both arches on macos-latest (arm64):
+    # arm64 natively and x64 by adding the x86_64-apple-darwin target and passing
+    # --target to package-macos.sh. CI uses the same runner.
+    runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
