@@ -1,7 +1,6 @@
 import {
   Camera,
   Check,
-  Copy,
   Ear,
   Folder,
   LogIn,
@@ -24,18 +23,15 @@ import type {
   CardKind,
   PermissionList,
   PermissionState,
-  SignInInfo,
 } from "../lib/types";
 import {
   acceptNotice,
-  cancelSignIn,
   dismissOverlay,
   isNotesMode,
   memoryNoticeAccept,
   openBuyPage,
   openPrivacy,
   openSettings,
-  openUrl,
   quitApp,
   retry,
   startSignIn,
@@ -106,98 +102,6 @@ function CopyButton({
 function CardError({ message }: { message: string | null }): React.ReactElement | null {
   if (!message) return null;
   return <p className="mt-2 text-sm text-destructive">{message}</p>;
-}
-
-// ── Sign-in (in-overlay device login) ──────────────────────────────────────
-
-function failureText(info: SignInInfo): string {
-  if (info.phase === "denied") return "The sign-in was denied on the website. Try again.";
-  if (info.phase === "expired") return "The code expired before it was approved. Try again.";
-  if (info.phase === "cancelled") return "Sign-in cancelled.";
-  return info.error || "Sign-in failed. Try again.";
-}
-
-function SignIn({
-  info,
-  onError,
-}: {
-  info: SignInInfo;
-  onError: (message: string) => void;
-}): React.ReactElement {
-  const failed = ["denied", "expired", "cancelled", "error"].includes(info.phase);
-
-  if (info.phase === "starting") {
-    return (
-      <div className="mt-2">
-        <p className="text-sm text-muted-foreground">Requesting a sign-in code…</p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button variant="secondary" onClick={cancelSignIn}>
-            Cancel
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  if (failed) {
-    return (
-      <div className="mt-2">
-        <p className="text-sm text-destructive">{failureText(info)}</p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button variant="primary" onClick={startSignIn}>
-            Try again
-          </Button>
-          <Button variant="secondary" onClick={cancelSignIn}>
-            Dismiss
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  const openUrlValue = info.verificationUriComplete || info.verificationUri;
-  return (
-    <div className="mt-2">
-      <p className="text-sm text-muted-foreground">
-        Enter this code on the FinalClues website:
-      </p>
-      <div className="mt-1 mb-2 inline-flex items-center gap-2 rounded-[10px] border border-border bg-muted px-2 py-1">
-        <span className="font-mono text-xl font-bold tracking-[0.12em] select-text">
-          {info.userCode}
-        </span>
-        <button
-          type="button"
-          aria-label="Copy the sign-in code"
-          data-tooltip="Copy the sign-in code"
-          className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/6 hover:text-foreground"
-          onClick={() => {
-            void copyToClipboard(info.userCode).then((ok) => {
-              if (!ok) onError("Could not copy the code.");
-            });
-          }}
-        >
-          <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
-        </button>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="primary"
-          disabled={!openUrlValue}
-          onClick={() => {
-            if (openUrlValue) openUrl(openUrlValue);
-          }}
-        >
-          Open the sign-in page
-        </Button>
-        <Button variant="secondary" onClick={cancelSignIn}>
-          Cancel
-        </Button>
-      </div>
-      <p className="mt-2 text-sm text-muted-foreground">
-        {info.phase === "slow-down" ? "Still waiting for approval…" : "Waiting for approval…"}
-      </p>
-    </div>
-  );
 }
 
 // ── Permission checklist ───────────────────────────────────────────────────
@@ -545,8 +449,6 @@ function EdgeCard({ card }: { card: CardData }): React.ReactElement {
         {card.hint && <Hint className="mt-1" text={card.hint} />}
         {card.kind === "permissions" ? (
           <PermissionsChecklist onError={setError} />
-        ) : card.kind === "signed-out" && state.overlay.signIn ? (
-          <SignIn info={state.overlay.signIn} onError={setError} />
         ) : (
           <CardActions kind={card.kind} onError={setError} />
         )}

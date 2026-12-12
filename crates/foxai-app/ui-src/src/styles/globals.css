@@ -686,13 +686,8 @@
     overflow-y: auto;
   }
   .group-title {
-    font-family: var(--font-mono);
     letter-spacing: 0.06em;
     text-transform: uppercase;
-  }
-  .field-input,
-  .field-select {
-    font-family: var(--font-mono);
   }
   .field-select {
     font-family: var(--font-sans);

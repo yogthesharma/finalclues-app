@@ -193,7 +193,7 @@ function MeetingRow({
         <span className="max-w-full truncate text-sm font-semibold text-foreground">
           {meeting.title || "Meeting"}
         </span>
-        <span className="max-w-full truncate font-mono text-sm text-muted-foreground">
+        <span className="max-w-full truncate text-sm text-muted-foreground tabular-nums">
           {bits.filter(Boolean).join(" · ")}
         </span>
       </button>
@@ -281,10 +281,10 @@ function GroupSection({
         ) : (
           <>
             <div className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate font-mono text-sm font-medium tracking-[0.06em] text-muted-foreground uppercase">
+              <span className="truncate text-sm font-medium tracking-[0.06em] text-muted-foreground uppercase">
                 {folder ? folder.name : "Quick meetings"}
               </span>
-              <span className="font-mono text-sm text-muted-foreground/80">
+              <span className="text-sm text-muted-foreground/80 tabular-nums">
                 {items.length}
               </span>
             </div>

@@ -46,6 +46,21 @@ pub struct TranscriptTurn {
     pub at: u64,
 }
 
+/// One earlier meeting whose notes an answer drew on.
+///
+/// Written from the `memory.used` frame. An answer with no sources was a
+/// general answer (the model's own knowledge).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerSource {
+    /// Meeting title, when the server names it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Meeting date, when the server provides one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub date: String,
+}
+
 /// One answer the assistant produced during a meeting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,6 +73,12 @@ pub struct Answer {
     pub view: String,
     /// When the answer was recorded (Unix milliseconds).
     pub at: u64,
+    /// Earlier meetings this answer drew on. Empty for a general answer.
+    ///
+    /// Optional so old documents (written before meeting memory was surfaced)
+    /// still load; the field is omitted again when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<AnswerSource>,
 }
 
 /// One confirmed mode change, in server-echo order.
@@ -1233,6 +1254,10 @@ mod tests {
             text: "I build systems.".to_owned(),
             view: "say".to_owned(),
             at: 1_700_000_000_200,
+            sources: vec![AnswerSource {
+                title: "Weekly sync".to_owned(),
+                date: "2026-01-02".to_owned(),
+            }],
         });
         store.save(&meeting).expect("save");
 
@@ -1245,6 +1270,54 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp"))
             .collect();
         assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn old_answers_without_sources_load_and_stay_compact() {
+        // A document written before answers carried sources.
+        let json = r#"{
+            "id": "m1",
+            "title": "Old meeting",
+            "folder": "f-1",
+            "created": 1700000000000,
+            "answers": [
+                {"turnId": "t1", "text": "hi", "view": "say", "at": 1700000000100}
+            ]
+        }"#;
+        let meeting: Meeting = serde_json::from_str(json).expect("old meeting parses");
+        assert_eq!(meeting.answers.len(), 1);
+        assert!(meeting.answers[0].sources.is_empty());
+
+        // Re-saving keeps the field out, so old files stay byte-stable.
+        let written = serde_json::to_value(&meeting).expect("serialize");
+        assert!(written["answers"][0].get("sources").is_none());
+    }
+
+    #[test]
+    fn answer_sources_round_trip_through_json() {
+        let answer = Answer {
+            turn_id: "t1".to_owned(),
+            text: "big answer".to_owned(),
+            view: "say".to_owned(),
+            at: 1,
+            sources: vec![
+                AnswerSource {
+                    title: "Weekly sync".to_owned(),
+                    date: "2026-01-02".to_owned(),
+                },
+                AnswerSource {
+                    title: "Kickoff".to_owned(),
+                    date: String::new(),
+                },
+            ],
+        };
+        let text = serde_json::to_string(&answer).expect("serialize");
+        let back: Answer = serde_json::from_str(&text).expect("parse");
+        assert_eq!(back, answer);
+        // A sourced answer keeps the field.
+        assert!(text.contains("\"sources\""));
+        // An empty date is omitted, not serialized as an empty string.
+        assert!(!text.contains("\"date\":\"\""));
     }
 
     #[test]

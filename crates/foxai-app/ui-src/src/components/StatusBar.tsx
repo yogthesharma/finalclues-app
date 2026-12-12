@@ -194,7 +194,7 @@ export function StatusBar(): React.ReactElement {
           {readOnly && (
             <Badge
               variant="outline"
-              className="h-5.5 shrink-0 font-mono text-[11px] tracking-[0.04em] uppercase"
+              className="h-5.5 shrink-0 text-[11px] tracking-[0.04em] uppercase"
               data-tooltip="Read-only saved meeting"
               role="img"
               aria-label="Read-only saved meeting"

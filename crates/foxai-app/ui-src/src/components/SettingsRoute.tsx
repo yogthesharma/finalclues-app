@@ -98,7 +98,7 @@ function SectionCard({
     >
       <h2
         id={`settings-title-${id}`}
-        className="border-b border-border pb-1 font-mono text-sm font-medium tracking-[0.06em] text-muted-foreground uppercase"
+        className="border-b border-border pb-1 text-sm font-medium tracking-[0.06em] text-muted-foreground uppercase"
       >
         {meta.title}
       </h2>
@@ -262,7 +262,7 @@ function SliderField({
         onKeyUp={save}
         className="field-slider h-8 min-w-0 flex-1"
       />
-      <span className="min-w-[42px] text-right font-mono text-sm text-muted-foreground tabular-nums">
+      <span className="min-w-[42px] text-right text-sm text-muted-foreground tabular-nums">
         {Math.round(Number(value) * 100)}%
       </span>
     </Field>
@@ -496,7 +496,7 @@ function AccountSection({ state }: { state: SettingsState }): React.ReactElement
                 {signIn.status || "Waiting for approval…"}
               </p>
               {signIn.code?.userCode && (
-                <p className="font-mono text-xl font-bold tracking-[0.14em] select-text">
+                <p className="text-xl font-bold tracking-[0.14em] tabular-nums select-text">
                   {signIn.code.userCode}
                 </p>
               )}
@@ -821,7 +821,7 @@ export function SettingsRoute(): React.ReactElement {
           <div className="sticky bottom-0 border-t border-border bg-background/92 pt-2">
             <p
               className={cn(
-                "min-h-4 font-mono text-sm",
+                "min-h-4 text-sm",
                 state.status.ok === true && "text-success-foreground",
                 state.status.ok === false && "text-destructive",
                 state.status.ok === null && "text-muted-foreground",

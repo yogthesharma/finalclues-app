@@ -27,6 +27,7 @@ import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
 import { SegmentedControl } from "./ui/SegmentedControl";
 import { Tabs } from "./ui/Tabs";
+import { AnswerSourceLine } from "./AnswerSourceLine";
 import { VisuallyHidden } from "./VisuallyHidden";
 
 const TAB_HINTS: Record<TabName, string> = {
@@ -296,21 +297,24 @@ export function MeetingRoute(): React.ReactElement {
             <h2 id="say-title">Say</h2>
           </VisuallyHidden>
           {hasSayText && (
-            <Markdown
-              text={sayText}
-              withMermaid={!say.live}
-              containerRef={sayRef}
-              id="say"
-              scrollable
-              tabIndex={0}
-              ariaLabel="Spoken answer"
-              onScroll={(event) => {
-                const el = event.currentTarget;
-                nearBottom.current =
-                  el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
-              }}
-              className="say-body"
-            />
+            <>
+              <AnswerSourceLine source={say.source} className="m-0 shrink-0" />
+              <Markdown
+                text={sayText}
+                withMermaid={!say.live}
+                containerRef={sayRef}
+                id="say"
+                scrollable
+                tabIndex={0}
+                ariaLabel="Spoken answer"
+                onScroll={(event) => {
+                  const el = event.currentTarget;
+                  nearBottom.current =
+                    el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+                }}
+                className="say-body"
+              />
+            </>
           )}
           {!hasSayText && notes && (
             <p className="m-0 py-2 text-sm text-muted-foreground">{sayEmptyText}</p>
@@ -397,11 +401,14 @@ export function MeetingRoute(): React.ReactElement {
                   className="markdown tab-panel min-h-0 overflow-y-auto rounded-[12px] border border-border bg-muted/45 p-3 leading-[1.45]"
                 >
                   {String(text ?? "").trim() ? (
-                    <Markdown
-                      text={text}
-                      withMermaid={!tab.streamed}
-                      onMermaidRendered={applyPendingFocus}
-                    />
+                    <>
+                      <AnswerSourceLine source={tab.source} className="m-0 mb-2" />
+                      <Markdown
+                        text={text}
+                        withMermaid={!tab.streamed}
+                        onMermaidRendered={applyPendingFocus}
+                      />
+                    </>
                   ) : (
                     <p className="m-0 text-sm text-muted-foreground italic">{hint}</p>
                   )}

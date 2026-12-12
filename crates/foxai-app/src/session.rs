@@ -28,7 +28,7 @@ use crate::cloud::{AuthCloudApi, CloudClient};
 use crate::detection::{CALL_PROMPT_TTL_MS, CallWatcher, WatchAction};
 use crate::frames::{ScreenCapture, ServerFrame};
 use crate::mapping::{self, CaptureGate, MeetingMode, MeetingStart};
-use crate::meetings::{Folder, Meeting, MeetingStore, MeetingsView};
+use crate::meetings::{AnswerSource, Folder, Meeting, MeetingStore, MeetingsView};
 use crate::overlay::{
     self, CallPrompt, CallPromptSource, Card, CardKind, Connection, FatalOutcome, MeetingHeader,
     OverlayStore, Route, SuggestedFolder,
@@ -80,6 +80,10 @@ struct WorkspaceState {
 struct MeetingsState {
     store: MeetingStore,
     active: Option<Meeting>,
+    /// Sources from a `memory.used` frame, keyed by turn id, kept until the
+    /// answer for that turn arrives (the frame can precede it). In-memory only:
+    /// the sources are copied onto the answer so they persist there.
+    memory_sources: BTreeMap<String, Vec<AnswerSource>>,
 }
 
 /// The session's outbound frame bookkeeping.
@@ -473,6 +477,7 @@ impl Session {
             meetings: Mutex::new(MeetingsState {
                 store,
                 active: None,
+                memory_sources: BTreeMap::new(),
             }),
             cloud,
             suggestions: CallSuggestions::new(CallSuggestions::default_path()),
@@ -745,10 +750,14 @@ impl Session {
         } else {
             meeting
         };
-        self.meetings
-            .lock()
-            .expect("meetings mutex is not poisoned")
-            .active = Some(meeting.clone());
+        {
+            let mut state = self
+                .meetings
+                .lock()
+                .expect("meetings mutex is not poisoned");
+            state.active = Some(meeting.clone());
+            state.memory_sources.clear();
+        }
 
         // Starting a meeting clears the previous server session memory (C3
         // `session.reset`), then `meeting.start` identifies the new cloud
@@ -783,12 +792,15 @@ impl Session {
             .expect("meetings mutex is not poisoned")
             .store
             .clone();
-        let meeting = self
-            .meetings
-            .lock()
-            .expect("meetings mutex is not poisoned")
-            .active
-            .take();
+        let meeting = {
+            let mut state = self
+                .meetings
+                .lock()
+                .expect("meetings mutex is not poisoned");
+            let meeting = state.active.take();
+            state.memory_sources.clear();
+            meeting
+        };
         if let Some(mut meeting) = meeting {
             meeting.ended = Some(crate::meetings::now_millis());
             if let Err(error) = store.save(&meeting) {
@@ -1170,10 +1182,15 @@ impl Session {
                 .meetings
                 .lock()
                 .expect("meetings mutex is not poisoned");
-            match state.active.as_mut() {
+            let MeetingsState {
+                active,
+                memory_sources,
+                ..
+            } = &mut *state;
+            match active.as_mut() {
                 Some(active) => {
                     let now = crate::meetings::now_millis();
-                    if apply_meeting_frame(active, frame, now) {
+                    if apply_meeting_frame(active, memory_sources, frame, now) {
                         Some(active.clone())
                     } else {
                         None
@@ -2163,14 +2180,25 @@ fn meeting_header(store: &MeetingStore, meeting: &Meeting, read_only: bool) -> M
 }
 
 /// Fold one frame into the active meeting. Returns true when it changed.
-fn apply_meeting_frame(meeting: &mut Meeting, frame: &ServerFrame, now: u64) -> bool {
+fn apply_meeting_frame(
+    meeting: &mut Meeting,
+    memory_sources: &mut BTreeMap<String, Vec<AnswerSource>>,
+    frame: &ServerFrame,
+    now: u64,
+) -> bool {
     match frame {
         ServerFrame::TranscriptSegment(segment) => {
             upsert_turn(meeting, &segment.turn_id, &segment.text, now)
         }
-        ServerFrame::ChatAnswerDone(answer) => {
-            push_answer(meeting, &answer.turn_id, &answer.text, "say", now)
-        }
+        ServerFrame::MemoryUsed(used) => record_memory_used(meeting, memory_sources, used),
+        ServerFrame::ChatAnswerDone(answer) => push_answer(
+            meeting,
+            memory_sources,
+            &answer.turn_id,
+            &answer.text,
+            "say",
+            now,
+        ),
         ServerFrame::WindowStart(start) => {
             if start.turn_id.is_empty() || start.view.is_empty() {
                 return false;
@@ -2187,7 +2215,14 @@ fn apply_meeting_frame(meeting: &mut Meeting, frame: &ServerFrame, now: u64) -> 
                 .get(&done.turn_id)
                 .cloned()
                 .unwrap_or_else(|| "notes".to_owned());
-            push_answer(meeting, &done.turn_id, &done.markdown, &view, now)
+            push_answer(
+                meeting,
+                memory_sources,
+                &done.turn_id,
+                &done.markdown,
+                &view,
+                now,
+            )
         }
         ServerFrame::Topic(topic) => {
             let title = topic.title.trim();
@@ -2200,6 +2235,43 @@ fn apply_meeting_frame(meeting: &mut Meeting, frame: &ServerFrame, now: u64) -> 
         ServerFrame::MeetingMode(echo) => meeting.record_mode(MeetingMode::parse(&echo.mode), now),
         _ => false,
     }
+}
+
+/// Attach the earlier meetings a turn drew on to that turn's answers.
+///
+/// The `memory.used` frame can arrive before its answer, so the sources are
+/// also remembered by turn id and copied onto the answer when it is written.
+fn record_memory_used(
+    meeting: &mut Meeting,
+    memory_sources: &mut BTreeMap<String, Vec<AnswerSource>>,
+    frame: &crate::frames::MemoryUsed,
+) -> bool {
+    let turn_id = frame.turn_id.trim();
+    if turn_id.is_empty() {
+        return false;
+    }
+    let sources: Vec<AnswerSource> = frame
+        .titles
+        .iter()
+        .enumerate()
+        .map(|(index, title)| AnswerSource {
+            title: title.clone(),
+            date: frame.dates.get(index).cloned().unwrap_or_default(),
+        })
+        .collect();
+    let mut changed = false;
+    for answer in meeting
+        .answers
+        .iter_mut()
+        .filter(|answer| answer.turn_id == turn_id)
+    {
+        if answer.sources != sources {
+            answer.sources = sources.clone();
+            changed = true;
+        }
+    }
+    memory_sources.insert(turn_id.to_owned(), sources);
+    changed
 }
 
 /// Add or update a transcript turn (partials and the final segment share an id).
@@ -2230,7 +2302,14 @@ fn upsert_turn(meeting: &mut Meeting, turn_id: &str, text: &str, now: u64) -> bo
 }
 
 /// Add or replace the answer for one turn/view.
-fn push_answer(meeting: &mut Meeting, turn_id: &str, text: &str, view: &str, now: u64) -> bool {
+fn push_answer(
+    meeting: &mut Meeting,
+    memory_sources: &mut BTreeMap<String, Vec<AnswerSource>>,
+    turn_id: &str,
+    text: &str,
+    view: &str,
+    now: u64,
+) -> bool {
     if text.trim().is_empty() {
         return false;
     }
@@ -2246,11 +2325,13 @@ fn push_answer(meeting: &mut Meeting, turn_id: &str, text: &str, view: &str, now
         existing.at = now;
         return true;
     }
+    let sources = memory_sources.get(turn_id).cloned().unwrap_or_default();
     meeting.answers.push(crate::meetings::Answer {
         turn_id: turn_id.to_owned(),
         text: text.to_owned(),
         view: view.to_owned(),
         at: now,
+        sources,
     });
     true
 }
@@ -2809,23 +2890,39 @@ mod tests {
     #[test]
     fn mode_echoes_record_timestamped_transitions_once() {
         let mut meeting = empty_meeting();
+        let mut sources = std::collections::BTreeMap::new();
         let notes = ServerFrame::from_value(serde_json::json!({
             "type": "meeting.mode", "mode": "notes", "id": null
         }));
-        assert!(apply_meeting_frame(&mut meeting, &notes, 5_000));
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &notes,
+            5_000
+        ));
         assert_eq!(meeting.mode, MeetingMode::Notes);
         assert_eq!(meeting.mode_changes.len(), 1);
         assert_eq!(meeting.mode_changes[0].mode, MeetingMode::Notes);
         assert_eq!(meeting.mode_changes[0].at, 5_000);
 
         // The server repeating the same mode changes nothing.
-        assert!(!apply_meeting_frame(&mut meeting, &notes, 6_000));
+        assert!(!apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &notes,
+            6_000
+        ));
         assert_eq!(meeting.mode_changes.len(), 1);
 
         let assist = ServerFrame::from_value(serde_json::json!({
             "type": "meeting.mode", "mode": "assist"
         }));
-        assert!(apply_meeting_frame(&mut meeting, &assist, 7_000));
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &assist,
+            7_000
+        ));
         assert_eq!(meeting.mode, MeetingMode::Assist);
         assert_eq!(meeting.mode_changes.len(), 2);
         assert_eq!(meeting.mode_changes[1].at, 7_000);
@@ -2834,12 +2931,14 @@ mod tests {
     #[test]
     fn meeting_frames_fill_transcript_answers_and_topics() {
         let mut meeting = empty_meeting();
+        let mut sources = std::collections::BTreeMap::new();
         let now = 1_000;
 
         // Partials are not saved (only completed turns are); the final segment
         // updates the turn.
         assert!(!apply_meeting_frame(
             &mut meeting,
+            &mut sources,
             &ServerFrame::from_value(serde_json::json!({
                 "type": "transcript.partial", "turn_id": "t1", "text": "hel"
             })),
@@ -2847,6 +2946,7 @@ mod tests {
         ));
         assert!(apply_meeting_frame(
             &mut meeting,
+            &mut sources,
             &ServerFrame::from_value(serde_json::json!({
                 "type": "transcript.segment", "turn_id": "t1", "text": "hello"
             })),
@@ -2858,6 +2958,7 @@ mod tests {
         // The spoken answer is stored under its turn and view.
         assert!(apply_meeting_frame(
             &mut meeting,
+            &mut sources,
             &ServerFrame::from_value(serde_json::json!({
                 "type": "chat.answer.done", "turn_id": "t1", "text": "Hi there"
             })),
@@ -2869,6 +2970,7 @@ mod tests {
         // A window answer keeps the tab recorded by window.start.
         apply_meeting_frame(
             &mut meeting,
+            &mut sources,
             &ServerFrame::from_value(serde_json::json!({
                 "type": "window.start", "window": "primary", "turn_id": "t2", "view": "code"
             })),
@@ -2876,6 +2978,7 @@ mod tests {
         );
         assert!(apply_meeting_frame(
             &mut meeting,
+            &mut sources,
             &ServerFrame::from_value(serde_json::json!({
                 "type": "window.done", "window": "primary", "turn_id": "t2",
                 "markdown": "```python\nprint(1)\n```"
@@ -2888,6 +2991,7 @@ mod tests {
         for title in ["Design", "Design", "Trade-offs"] {
             apply_meeting_frame(
                 &mut meeting,
+                &mut sources,
                 &ServerFrame::from_value(serde_json::json!({
                     "type": "topic", "title": title
                 })),
@@ -2895,5 +2999,55 @@ mod tests {
             );
         }
         assert_eq!(meeting.topics, vec!["Design", "Trade-offs"]);
+    }
+
+    #[test]
+    fn memory_used_attaches_sources_before_and_after_the_answer() {
+        let mut meeting = empty_meeting();
+        let mut sources = std::collections::BTreeMap::new();
+
+        // A `memory.used` frame that arrives before the answer is remembered and
+        // copied onto the answer when it is written.
+        assert!(!apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "memory.used", "turn_id": "t1", "count": 2,
+                "titles": ["Weekly sync", "Kickoff"], "dates": ["2026-01-02", ""]
+            })),
+            1_000,
+        ));
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "chat.answer.done", "turn_id": "t1", "text": "From memory"
+            })),
+            1_100,
+        ));
+        assert_eq!(meeting.answers[0].sources.len(), 2);
+        assert_eq!(meeting.answers[0].sources[0].title, "Weekly sync");
+
+        // A frame that arrives after the answer updates it in place.
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "chat.answer.done", "turn_id": "t2", "text": "General"
+            })),
+            1_200,
+        ));
+        assert!(meeting.answers[1].sources.is_empty());
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "memory.used", "turn_id": "t2", "count": 1,
+                "titles": ["Daily"], "dates": []
+            })),
+            1_300,
+        ));
+        assert_eq!(meeting.answers[1].sources.len(), 1);
+        assert_eq!(meeting.answers[1].sources[0].title, "Daily");
     }
 }

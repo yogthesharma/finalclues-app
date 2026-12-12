@@ -119,7 +119,7 @@ needs Node.
 | Transcript (heard, latest line) | overlay.js `upsertTurn`/`renderHeard` | `state/overlay.ts` + `MeetingRoute.tsx` |
 | Notes / Assist modes | overlay.js `applyMeetingMode` | `state/overlay.ts` + `StatusBar.tsx` mode dropdown + `ModeToast.tsx` |
 | Screenshot toast | overlay.js `toast` | `StatusBar.tsx` camera badge |
-| Sign-in flow (device code) | overlay.js `buildSignIn`, settings-view.js | `Cards.tsx` `SignIn`, `SettingsRoute.tsx` `AccountSection` |
+| Sign-in flow (device code) | overlay.js `buildSignIn`, settings-view.js | `SignInPanel.tsx`, `SettingsRoute.tsx` `AccountSection` |
 | Edge-state cards | overlay.js `buildCard`/`buildActions` | `Cards.tsx` |
 | Permission checklist | overlay.js `buildPermissions` | `Cards.tsx` `PermissionsChecklist` |
 | Home: meetings list + folders | overlay.js `renderMeetings` | `HomeRoute.tsx` |

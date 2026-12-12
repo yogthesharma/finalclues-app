@@ -115,8 +115,10 @@ export interface MeetingsView {
 }
 
 export interface StoredAnswer {
+  turnId?: string;
   view?: string;
   text?: string;
+  sources?: { title?: string; date?: string }[];
 }
 
 export interface StoredTurn {
@@ -215,11 +217,17 @@ export interface TranscriptPayload {
   text?: string;
 }
 
+export interface LlmStartPayload {
+  messageId?: string;
+}
+
 export interface LlmChunkPayload {
+  messageId?: string;
   delta?: string;
 }
 
 export interface LlmResponsePayload {
+  messageId?: string;
   response?: string;
 }
 
@@ -229,9 +237,12 @@ export interface WindowPayload {
   delta?: string;
   first?: boolean;
   content?: string;
+  turnId?: string;
+  metadata?: { turnId?: string; title?: string };
 }
 
 export interface MemoryUsedPayload {
+  turn_id?: string;
   count?: number;
   titles?: unknown;
   dates?: unknown;

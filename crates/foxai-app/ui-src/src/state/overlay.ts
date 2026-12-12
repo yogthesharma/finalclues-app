@@ -6,12 +6,14 @@ import type {
   FocusPayload,
   LlmChunkPayload,
   LlmResponsePayload,
+  LlmStartPayload,
   MeetingsView,
   MemoryUsedPayload,
   ModeRates,
   OverlayState,
   Route,
   ScrollPayload,
+  StoredAnswer,
   StoredMeeting,
   TranscriptPayload,
   WindowPayload,
@@ -28,6 +30,10 @@ export interface TabState {
   loading: boolean;
   sections: string[];
   section: number;
+  /** Backend turn this answer belongs to, when the frame carried one. */
+  turnId: string;
+  /** Where the answer came from; `null` means a general answer. */
+  source: AnswerSource | null;
 }
 
 export interface HeardTurn {
@@ -40,6 +46,34 @@ export interface MemoryUsed {
   count: number;
   titles: string[];
   dates: string[];
+}
+
+/** One earlier meeting an answer drew on, as persisted by the meeting store. */
+export interface AnswerSourceMeeting {
+  title: string;
+  date: string;
+}
+
+/**
+ * Where an answer came from: earlier meetings, or the model's general
+ * knowledge (`meetings` empty / `null`).
+ */
+export interface AnswerSource {
+  /** Up to a handful of named meetings the answer drew on, in order. */
+  meetings: AnswerSourceMeeting[];
+  /** Total meetings used; may be larger than `meetings.length`. */
+  count: number;
+}
+
+/** The streaming/final spoken answer. */
+export interface SayState {
+  final: string;
+  buffer: string;
+  live: boolean;
+  /** Backend turn this answer belongs to, when the frame carried one. */
+  turnId: string;
+  /** Where the answer came from; `null` means a general answer. */
+  source: AnswerSource | null;
 }
 
 export interface OverlayStoreState {
@@ -59,10 +93,12 @@ export interface OverlayStoreState {
   heard: HeardTurn[];
   topicText: string;
   meetingTopic: string;
-  say: { final: string; buffer: string; live: boolean };
+  say: SayState;
   sayError: string | null;
   pendingFocus: string;
   memoryUsed: MemoryUsed | null;
+  /** Sources from `memory-used` frames, keyed by backend turn id. */
+  memoryByTurn: Record<string, AnswerSource>;
   modeToast: string | null;
   toast: string | null;
   active: boolean;
@@ -72,7 +108,15 @@ export interface OverlayStoreState {
 }
 
 function emptyTab(): TabState {
-  return { content: "", streamed: "", loading: false, sections: [], section: 0 };
+  return {
+    content: "",
+    streamed: "",
+    loading: false,
+    sections: [],
+    section: 0,
+    turnId: "",
+    source: null,
+  };
 }
 
 function emptyTabs(): Record<TabName, TabState> {
@@ -112,10 +156,11 @@ export const overlayStore = createStore<OverlayStoreState>({
   heard: [],
   topicText: "",
   meetingTopic: "",
-  say: { final: "", buffer: "", live: false },
+  say: { final: "", buffer: "", live: false, turnId: "", source: null },
   sayError: null,
   pendingFocus: "",
   memoryUsed: null,
+  memoryByTurn: {},
   modeToast: null,
   toast: null,
   active: false,
@@ -637,17 +682,27 @@ export function resetSession(): void {
     topicText: "",
     meetingTopic: "",
     meetingReadOnly: false,
-    say: { final: "", buffer: "", live: false },
+    say: { final: "", buffer: "", live: false, turnId: "", source: null },
     sayError: null,
     modeRates: null,
     modeRatesLoaded: false,
     tabs: emptyTabs(),
     pendingFocus: "",
     memoryUsed: null,
+    memoryByTurn: {},
     modeToast: null,
     askFocused: false,
   }));
   clearFocusClasses();
+}
+
+/** The persisted source of a saved answer, or `null` for a general answer. */
+function sourceFromStored(answer: StoredAnswer | undefined): AnswerSource | null {
+  const meetings = (Array.isArray(answer?.sources) ? answer!.sources : [])
+    .map((entry) => ({ title: String(entry?.title ?? ""), date: String(entry?.date ?? "") }))
+    .filter((meeting) => meeting.title || meeting.date);
+  if (!meetings.length) return null;
+  return { meetings, count: meetings.length };
 }
 
 function renderStoredMeeting(meeting: StoredMeeting): void {
@@ -662,17 +717,22 @@ function renderStoredMeeting(meeting: StoredMeeting): void {
   const meetingTopic = topics.length ? String(topics[topics.length - 1]) : "";
   const tabs = emptyTabs();
   let sayFinal = "";
+  let saySource: AnswerSource | null = null;
   (Array.isArray(meeting.answers) ? meeting.answers : []).forEach((answer) => {
     const text = String(answer.text ?? "");
     if (!text.trim()) return;
+    const source = sourceFromStored(answer);
     if (String(answer.view) === "say") {
       sayFinal = text;
+      saySource = source;
       return;
     }
     const name = tabFromView(answer.view);
     tabs[name].content = tabs[name].content
       ? `${tabs[name].content}\n\n---\n\n${text}`
       : text;
+    tabs[name].turnId = String(answer.turnId ?? "");
+    tabs[name].source = source;
   });
   const first = TABS.find((name) => tabText(tabs[name]).trim().length > 0);
   set((state) => ({
@@ -680,7 +740,7 @@ function renderStoredMeeting(meeting: StoredMeeting): void {
     heard,
     meetingTopic,
     topicText: meetingTopic,
-    say: { final: sayFinal, buffer: "", live: false },
+    say: { final: sayFinal, buffer: "", live: false, turnId: "", source: saySource },
     tabs,
     activeTab: first ?? "notes",
   }));
@@ -797,10 +857,35 @@ function applyMemoryUsed(payload: MemoryUsedPayload | undefined): void {
     dates = payload.meetings.map((m) => (m?.date ? String(m.date) : ""));
   }
   const count = Number(payload.count) || titles.length || 0;
-  set((state) => ({
-    ...state,
-    memoryUsed: count > 0 ? { count, titles, dates } : null,
-  }));
+  const turnId = String(payload.turn_id ?? "");
+  const source: AnswerSource | null =
+    count > 0
+      ? {
+          meetings: titles.map((title, index) => ({ title, date: dates[index] ?? "" })),
+          count: Math.max(count, titles.length),
+        }
+      : null;
+  set((state) => {
+    const memoryByTurn =
+      turnId && source ? { ...state.memoryByTurn, [turnId]: source } : state.memoryByTurn;
+    const say =
+      turnId && source && state.say.turnId === turnId ? { ...state.say, source } : state.say;
+    let tabs = state.tabs;
+    if (turnId && source) {
+      for (const name of TABS) {
+        if (tabs[name].turnId === turnId && tabs[name].source !== source) {
+          tabs = { ...tabs, [name]: { ...tabs[name], source } };
+        }
+      }
+    }
+    return {
+      ...state,
+      memoryUsed: count > 0 ? { count, titles, dates } : null,
+      memoryByTurn,
+      say,
+      tabs,
+    };
+  });
 }
 
 function applyMeetingMode(): void {
@@ -905,29 +990,46 @@ export function initOverlay(): () => void {
     if (!payload) return;
     upsertTurn(payload.turn_id ?? "", payload.text ?? "", true);
   });
-  add("transcription-llm-response-start", () => {
-    set((s) => ({ ...s, say: { ...s.say, live: false, buffer: "" }, sayError: null }));
+  add("transcription-llm-response-start", (payload: LlmStartPayload) => {
+    const turnId = String(payload?.messageId ?? "");
+    set((s) => ({
+      ...s,
+      say: {
+        ...s.say,
+        live: false,
+        buffer: "",
+        turnId: turnId || s.say.turnId,
+        source: turnId ? (s.memoryByTurn[turnId] ?? null) : null,
+      },
+      sayError: null,
+    }));
   });
   add("transcription-llm-response-chunk", (payload: LlmChunkPayload) => {
     const delta = payload?.delta ? String(payload.delta) : "";
     if (!delta) return;
+    const turnId = String(payload?.messageId ?? "");
     set((s) => ({
       ...s,
       say: {
         final: s.say.live ? s.say.final : "",
         buffer: s.say.buffer + delta,
         live: true,
+        turnId: turnId || s.say.turnId,
+        source: turnId ? (s.memoryByTurn[turnId] ?? null) : s.say.source,
       },
       sayError: null,
     }));
   });
   add("transcription-llm-response", (payload: LlmResponsePayload) => {
+    const turnId = String(payload?.messageId ?? "");
     set((s) => ({
       ...s,
       say: {
         final: payload?.response ? String(payload.response) : "",
         buffer: "",
         live: false,
+        turnId: turnId || s.say.turnId,
+        source: turnId ? (s.memoryByTurn[turnId] ?? null) : s.say.source,
       },
       sayError: null,
     }));
@@ -944,10 +1046,20 @@ export function initOverlay(): () => void {
   add("window-start", (payload: WindowPayload) => {
     const title = String(payload?.title ?? "").trim();
     const name = tabName(payload);
+    const turnId = String(payload?.turnId ?? "");
     set((s) => ({
       ...s,
       topicText: title || s.topicText,
-      tabs: { ...s.tabs, [name]: { ...s.tabs[name], streamed: "", loading: true } },
+      tabs: {
+        ...s.tabs,
+        [name]: {
+          ...s.tabs[name],
+          streamed: "",
+          loading: true,
+          turnId,
+          source: turnId ? (s.memoryByTurn[turnId] ?? null) : null,
+        },
+      },
       activeTab: name,
     }));
   });
@@ -956,6 +1068,7 @@ export function initOverlay(): () => void {
     const name = tabName(payload);
     const delta = payload.delta ? String(payload.delta) : "";
     if (!delta) return;
+    const turnId = String(payload?.metadata?.turnId ?? "");
     set((s) => {
       const tab = s.tabs[name];
       return {
@@ -966,6 +1079,8 @@ export function initOverlay(): () => void {
             ...tab,
             streamed: (payload.first ? "" : tab.streamed) + delta,
             loading: true,
+            turnId: turnId || tab.turnId,
+            source: turnId ? (s.memoryByTurn[turnId] ?? null) : tab.source,
           },
         },
       };
@@ -974,6 +1089,7 @@ export function initOverlay(): () => void {
   add("display-llm-response", (payload: WindowPayload) => {
     if (!payload) return;
     const name = tabName(payload);
+    const turnId = String(payload?.metadata?.turnId ?? "");
     set((s) => {
       const tab = s.tabs[name];
       let content = payload.content ? String(payload.content) : tab.streamed;
@@ -992,7 +1108,15 @@ export function initOverlay(): () => void {
         ...s,
         tabs: {
           ...s.tabs,
-          [name]: { content, streamed: "", loading: false, sections, section },
+          [name]: {
+            content,
+            streamed: "",
+            loading: false,
+            sections,
+            section,
+            turnId: turnId || tab.turnId,
+            source: turnId ? (s.memoryByTurn[turnId] ?? null) : tab.source,
+          },
         },
         activeTab: name,
       };

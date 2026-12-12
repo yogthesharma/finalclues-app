@@ -53,7 +53,7 @@ function CodeCells({ code }: { code: string }): React.ReactElement {
             {[...group].map((ch, ci) => (
               <span
                 key={ci}
-                className="flex h-9 w-7 items-center justify-center rounded-lg border border-border bg-background font-mono text-lg font-medium text-foreground shadow-xs"
+                className="flex h-9 w-7 items-center justify-center rounded-lg border border-border bg-background text-lg font-medium text-foreground tabular-nums shadow-xs"
               >
                 {ch}
               </span>
@@ -94,7 +94,7 @@ function Step({
     <li className="relative flex gap-3 pb-4 last:pb-0">
       <span
         className={cn(
-          "relative z-10 flex size-6 shrink-0 items-center justify-center rounded-full font-mono text-xs",
+          "relative z-10 flex size-6 shrink-0 items-center justify-center rounded-full text-xs tabular-nums",
           done ? "bg-brand-lime text-brand-lime-ink" : "bg-muted text-muted-foreground",
         )}
       >
