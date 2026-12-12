@@ -260,6 +260,11 @@ pub const KEYS: &[KeySpec] = &[
         description: "default mode for Quick meetings (`notes` or `assist`)",
     },
     KeySpec {
+        path: "meeting.ask_on_listen",
+        kind: ValueKind::Bool,
+        description: "ask folder or quick meeting before listening when no meeting is active",
+    },
+    KeySpec {
         path: "voice.capture_mic",
         kind: ValueKind::Bool,
         description: "capture the microphone in addition to system audio",
@@ -387,6 +392,9 @@ pub struct MeetingConfig {
     pub folder_mode: String,
     /// Default mode for Quick meetings: `"notes"` or `"assist"`.
     pub quick_mode: String,
+    /// Ask "folder or a quick meeting" before listening when no meeting is
+    /// active. `false` restores the immediate quick meeting.
+    pub ask_on_listen: bool,
 }
 
 impl Default for MeetingConfig {
@@ -394,6 +402,7 @@ impl Default for MeetingConfig {
         Self {
             folder_mode: "notes".to_owned(),
             quick_mode: "assist".to_owned(),
+            ask_on_listen: true,
         }
     }
 }
@@ -846,6 +855,8 @@ email = ""
 folder_mode = "notes"
 # Default mode for Quick meetings; switch mid-meeting with the toggle_mode shortcut.
 quick_mode = "assist"
+# Ask "folder or a quick meeting" before listening when no meeting is active.
+ask_on_listen = true
 
 [voice]
 # Capture the microphone as well as system audio.
@@ -1155,6 +1166,20 @@ mod tests {
         file.set("meeting.quick_mode", "Notes").expect("case folds");
         assert_eq!(file.get("meeting.quick_mode").expect("get"), "notes");
         assert!(file.set("meeting.quick_mode", "always").is_err());
+    }
+
+    #[test]
+    fn listening_asks_before_starting_a_meeting_by_default() {
+        let file = ConfigFile::from_text("config.toml", DEFAULT_CONFIG).expect("template parses");
+        let config = file.config().expect("defaults");
+        assert!(config.meeting.ask_on_listen);
+        assert_eq!(file.get("meeting.ask_on_listen").expect("get"), "true");
+
+        // The key is a boolean: anything else is rejected.
+        let mut file = ConfigFile::from_text("config.toml", "").expect("parse");
+        file.set("meeting.ask_on_listen", "false").expect("set");
+        assert_eq!(file.get("meeting.ask_on_listen").expect("get"), "false");
+        assert!(file.set("meeting.ask_on_listen", "sometimes").is_err());
     }
 
     #[test]

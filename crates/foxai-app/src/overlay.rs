@@ -255,22 +255,38 @@ pub struct SuggestedFolder {
     pub name: String,
 }
 
-/// A prompt offered when a call was detected. It never starts anything.
+/// What produced a [`CallPrompt`], so the page can word it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CallPromptSource {
+    /// A call the detector noticed (the default, and the pre-existing shape).
+    #[default]
+    Detected,
+    /// The user asked to listen while no meeting was active.
+    Manual,
+}
+
+/// A prompt offered before a meeting starts. It never starts anything.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CallPrompt {
-    /// Human name of the meeting app, for example "Zoom".
+    /// Human name of the meeting app, for example "Zoom". Empty for a manual
+    /// prompt (there is no detected app).
     pub app: String,
-    /// A title for the meeting, for example "Zoom call".
+    /// A title for the meeting, for example "Zoom call". Empty for a manual
+    /// prompt.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
-    /// The learned folder to continue, when suggestions are on and one exists.
+    /// The folder to continue, when one is known and suggestions are on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_folder: Option<SuggestedFolder>,
+    /// Detected call or a manual listen request.
+    #[serde(default)]
+    pub source: CallPromptSource,
 }
 
 impl CallPrompt {
-    /// A prompt for `app` with an optional learned folder.
+    /// A prompt for a detected `app` with an optional learned folder.
     pub fn new(
         app: impl Into<String>,
         title: impl Into<String>,
@@ -280,6 +296,18 @@ impl CallPrompt {
             app: app.into(),
             title: title.into(),
             suggested_folder,
+            source: CallPromptSource::Detected,
+        }
+    }
+
+    /// The prompt shown when the user asks to listen with no active meeting.
+    /// It offers a folder or a quick meeting; nothing starts until picked.
+    pub fn manual(suggested_folder: Option<SuggestedFolder>) -> Self {
+        Self {
+            app: String::new(),
+            title: String::new(),
+            suggested_folder,
+            source: CallPromptSource::Manual,
         }
     }
 }
@@ -1287,8 +1315,18 @@ mod tests {
         assert_eq!(value["meeting"]["readOnly"], true);
         assert_eq!(value["call"]["app"], "Zoom");
         assert_eq!(value["call"]["title"], "Zoom call");
+        assert_eq!(value["call"]["source"], "detected");
         assert_eq!(value["call"]["suggestedFolder"]["id"], "f-work");
         assert_eq!(value["call"]["suggestedFolder"]["name"], "Daily standup");
+
+        // A manual prompt carries no app or title, so the page says "Start
+        // listening"; only the source tells the two apart.
+        store.set_call(Some(CallPrompt::manual(None)));
+        let value = serde_json::to_value(store.snapshot()).expect("serialises");
+        assert_eq!(value["call"]["source"], "manual");
+        assert_eq!(value["call"]["app"], "");
+        assert!(value["call"].get("title").is_none());
+        assert!(value["call"].get("suggestedFolder").is_none());
 
         store.set_route(Route::Home);
         store.set_meeting(None);

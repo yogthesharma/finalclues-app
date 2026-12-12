@@ -30,8 +30,8 @@ use crate::frames::{ScreenCapture, ServerFrame};
 use crate::mapping::{self, CaptureGate, MeetingMode, MeetingStart};
 use crate::meetings::{Folder, Meeting, MeetingStore, MeetingsView};
 use crate::overlay::{
-    self, CallPrompt, Card, CardKind, Connection, FatalOutcome, MeetingHeader, OverlayStore, Route,
-    SuggestedFolder,
+    self, CallPrompt, CallPromptSource, Card, CardKind, Connection, FatalOutcome, MeetingHeader,
+    OverlayStore, Route, SuggestedFolder,
 };
 use crate::rates::{ModeRates, ModeRatesCache};
 use crate::router::{WindowEmitter, WindowTarget};
@@ -366,6 +366,39 @@ pub(crate) fn plan_meeting_start(
             notice: false,
         },
     }
+}
+
+/// What a listen request (`start_voice`) should do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListenAction {
+    /// A meeting is active: just start listening in it.
+    Listen,
+    /// Start a quick meeting, which then listens. This is the old immediate
+    /// behaviour, the second press on the chooser, and `ask_on_listen` off.
+    QuickMeeting,
+    /// Ask "folder or quick meeting" and start nothing yet.
+    Prompt,
+}
+
+/// Decide what a listen request does: keep listening in an active meeting,
+/// open the chooser, or take the quick path.
+///
+/// * An active meeting always just starts listening (today's toggle).
+/// * With no meeting, `ask_on_listen` off starts a quick meeting at once.
+/// * With no meeting and `ask_on_listen` on, the first request shows the
+///   chooser; a second one while it is already showing means "quick meeting".
+pub(crate) fn listen_action(
+    active_meeting: bool,
+    prompt_showing: bool,
+    ask_on_listen: bool,
+) -> ListenAction {
+    if active_meeting {
+        return ListenAction::Listen;
+    }
+    if !ask_on_listen || prompt_showing {
+        return ListenAction::QuickMeeting;
+    }
+    ListenAction::Prompt
 }
 
 /// Shared application session state, managed by Tauri.
@@ -1312,6 +1345,12 @@ impl Session {
             .detected_call
             .lock()
             .expect("detected call mutex is not poisoned") = Some(detected);
+        self.present_call_prompt(prompt);
+    }
+
+    /// Show `prompt` as the overlay's call prompt, bringing the window up when
+    /// it was hidden. Shared by the detected and manual prompts.
+    fn present_call_prompt(&self, prompt: CallPrompt) {
         self.overlay.set_call(Some(prompt));
         // The overlay may be hidden. There is no notification plugin in the
         // app, so bring up the small card window without taking focus.
@@ -1396,11 +1435,21 @@ impl Session {
     ///
     /// The card runs the device flow in the overlay itself, so the settings
     /// window is never opened on the user's behalf; a login done with
-    /// `fclues login` in a terminal is picked up by the supervisor.
+    /// `fclues login` in a terminal is picked up by the supervisor. This brings
+    /// the overlay up, so it is only for the transition into signed-out (and
+    /// explicit user actions), not for every supervisor pass.
     pub fn prompt_signed_out(&self) {
+        self.refresh_signed_out();
+        windows::show_overlay(&self.app);
+    }
+
+    /// Update the signed-out card's state without raising the overlay.
+    ///
+    /// Used by the supervisor on later passes so a user who hid the overlay is
+    /// not fought every 10 seconds.
+    fn refresh_signed_out(&self) {
         self.overlay.set_account(false, "");
         self.overlay.set_connection(Connection::Connecting);
-        windows::show_overlay(&self.app);
         self.publish_state();
         self.emitter
             .emit(WindowTarget::Settings, "signed-out", serde_json::json!({}));
@@ -1538,14 +1587,75 @@ impl Session {
     /// Start listening. Listening only happens inside a meeting, so this opens
     /// a new meeting first when there is none (`fclues listen`, the shortcut,
     /// the tray and the microphone button all come through here).
+    ///
+    /// With no active meeting and `meeting.ask_on_listen` on, it first asks
+    /// "folder or a quick meeting"; a second press while that chooser is up
+    /// takes the quick path. See [`listen_action`] for the decision.
     pub fn start_voice(self: &Arc<Self>) {
-        if !self.has_active_meeting() {
-            if let Err(error) = self.start_meeting(None, None, None) {
-                tracing::warn!(error = %error, "could not start a meeting for listening");
-            }
-            return;
+        let action = listen_action(
+            self.has_active_meeting(),
+            self.manual_prompt_showing(),
+            self.ask_on_listen(),
+        );
+        match action {
+            ListenAction::Listen => self.start_voice_inner(),
+            ListenAction::QuickMeeting => self.begin_quick_meeting(),
+            ListenAction::Prompt => self.show_listen_prompt(),
         }
-        self.start_voice_inner();
+    }
+
+    /// Whether `meeting.ask_on_listen` is on.
+    fn ask_on_listen(&self) -> bool {
+        self.config().meeting.ask_on_listen
+    }
+
+    /// True while the manual "Start listening" chooser is up (not a detected
+    /// call prompt).
+    fn manual_prompt_showing(&self) -> bool {
+        self.overlay
+            .snapshot()
+            .call
+            .is_some_and(|call| call.source == CallPromptSource::Manual)
+    }
+
+    /// Start a quick meeting in its own hidden auto folder; it starts listening
+    /// as it opens (the old immediate behaviour).
+    fn begin_quick_meeting(self: &Arc<Self>) {
+        if let Err(error) = self.start_meeting(None, None, None) {
+            tracing::warn!(error = %error, "could not start a meeting for listening");
+        }
+    }
+
+    /// Offer the folder-or-quick chooser before listening with no active
+    /// meeting. Nothing starts until the user picks (the page's Continue / New
+    /// meeting / Pick folder / Dismiss, wired to the call-prompt commands).
+    fn show_listen_prompt(&self) {
+        let prompt = CallPrompt::manual(self.recent_named_folder());
+        self.present_call_prompt(prompt);
+    }
+
+    /// The most recently created meeting's named folder, for the manual
+    /// chooser's "Continue" option. Quick meetings (auto folders) are skipped.
+    /// `None` when `ui.suggest_folders` is off or there is no named folder yet.
+    fn recent_named_folder(&self) -> Option<SuggestedFolder> {
+        if !self.suggest_folders_enabled() {
+            return None;
+        }
+        let store = self.store().ok()?;
+        let view = store.list().ok()?;
+        let folder_id = view
+            .meetings
+            .iter()
+            .find(|meeting| !meeting.folder_auto)
+            .map(|meeting| meeting.folder_id.clone())?;
+        let folder = store.folder(&folder_id).ok().flatten()?;
+        if folder.auto {
+            return None;
+        }
+        Some(SuggestedFolder {
+            id: folder.id,
+            name: folder.name,
+        })
     }
 
     /// Start listening: `voice.start` plus system audio (and mic if configured).
@@ -2145,21 +2255,45 @@ fn push_answer(meeting: &mut Meeting, turn_id: &str, text: &str, view: &str, now
     true
 }
 
+/// Whether the supervisor must raise the signed-out card on this pass.
+///
+/// `signed_in` is the freshly-read account state and `already_shown` records
+/// whether the card was raised for the current signed-out spell. It is shown
+/// once per spell (the first pass, and again after a sign-out or revocation,
+/// when the caller clears the flag on a signed-in pass); later passes only
+/// refresh its state, so hiding the overlay sticks.
+pub(crate) fn signed_out_prompt_needed(signed_in: bool, already_shown: bool) -> bool {
+    !signed_in && !already_shown
+}
+
 /// Login supervision: connect when logged in, show the signed-out card
 /// otherwise, retrying every 10 seconds until the app exits. The account is
 /// re-read on every pass, so a login done with `fclues login` in a terminal is
 /// picked up automatically; a permanent stop (`4409`, `4426`, protocol errors)
 /// ends the loop.
 pub async fn supervise(session: Arc<Session>) {
+    // True once the signed-out card was raised for the current signed-out
+    // spell; reset whenever the user is signed in.
+    let mut signed_out_shown = false;
     loop {
         session.refresh_account();
-        if session.auth.is_logged_in() {
+        let signed_in = session.auth.is_logged_in();
+        if signed_in {
+            signed_out_shown = false;
             if session.connect_and_run().await == Outcome::Stop {
                 tracing::info!("realtime stopped permanently; not reconnecting");
                 break;
             }
-        } else {
+            // A revocation (C3 `4401`) during the connection signs the user out
+            // and raises the card itself; treat the spell as already shown.
+            if !session.auth.is_logged_in() {
+                signed_out_shown = true;
+            }
+        } else if signed_out_prompt_needed(signed_in, signed_out_shown) {
+            signed_out_shown = true;
             session.prompt_signed_out();
+        } else {
+            session.refresh_signed_out();
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(10)) => {}
@@ -2616,6 +2750,42 @@ mod tests {
             ModeDefaults::from_config(&config).quick,
             MeetingMode::Assist
         );
+    }
+
+    #[test]
+    fn listen_action_decides_listen_quick_or_prompt() {
+        // An active meeting always just listens, whatever the settings are.
+        assert_eq!(listen_action(true, false, true), ListenAction::Listen);
+        assert_eq!(listen_action(true, true, false), ListenAction::Listen);
+
+        // No meeting, asking on: the first request shows the chooser.
+        assert_eq!(listen_action(false, false, true), ListenAction::Prompt);
+        // A second request while the chooser is up takes the quick path.
+        assert_eq!(listen_action(false, true, true), ListenAction::QuickMeeting);
+
+        // Asking off restores the immediate quick meeting.
+        assert_eq!(
+            listen_action(false, false, false),
+            ListenAction::QuickMeeting
+        );
+        assert_eq!(
+            listen_action(false, true, false),
+            ListenAction::QuickMeeting
+        );
+    }
+
+    #[test]
+    fn the_signed_out_card_is_raised_only_on_the_transition() {
+        // Signed in: the signed-out card never comes up.
+        assert!(!signed_out_prompt_needed(true, false));
+        assert!(!signed_out_prompt_needed(true, true));
+
+        // The first signed-out pass raises it...
+        assert!(signed_out_prompt_needed(false, false));
+        // ...and later passes leave a hidden overlay hidden. The caller clears
+        // `already_shown` on a signed-in pass, so a fresh sign-out raises it
+        // again.
+        assert!(!signed_out_prompt_needed(false, true));
     }
 
     #[test]

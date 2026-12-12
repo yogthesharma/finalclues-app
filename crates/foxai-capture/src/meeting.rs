@@ -34,21 +34,80 @@ const BROWSERS: &[&str] = &[
     "vivaldi",
 ];
 
+/// True when `haystack` contains `word` as a whole word (split on anything that
+/// is not alphanumeric).
+fn has_word(haystack: &str, word: &str) -> bool {
+    haystack
+        .split(|ch: char| !ch.is_alphanumeric())
+        .any(|token| token == word)
+}
+
+/// A browser title that names a Microsoft Teams meeting or call.
+///
+/// Teams web titles look like `Meeting | Microsoft Teams`, `Call | Microsoft
+/// Teams` or a `teams.microsoft.com/...`/`teams.live.com/...` tab. The name or
+/// host alone is not enough: a `Chat | Microsoft Teams` tab that is merely open
+/// must not count, so a meeting/call hint is required as well.
+fn teams_web_title(title: &str) -> bool {
+    let named = title.contains("microsoft teams")
+        || title.contains("teams.microsoft.com")
+        || title.contains("teams.live.com");
+    let meeting_hint = title.contains("meeting") || has_word(title, "call");
+    named && meeting_hint
+}
+
+/// A Discord window title that suggests an active voice or video call.
+///
+/// Discord desktop window titles look like `Discord`, `#voice-general | Discord`
+/// or `general | Discord`. A plain `Discord` window (the app simply being open)
+/// must not count, so the title needs `voice connected`, the word `call`, or a
+/// `#`/`@` channel whose name contains `voice`. This still runs behind the
+/// mic-in-use signal that [`detected`] requires.
+fn discord_call_title(title: &str) -> bool {
+    title.contains("voice connected")
+        || has_word(title, "call")
+        || ((title.contains('#') || title.contains('@')) && title.contains("voice"))
+}
+
 /// Human name of the meeting app a window belongs to, if any.
 ///
 /// The matching is deliberately conservative: Slack only counts while a huddle
-/// window is present, and Google Meet is only recognised inside a browser title.
+/// window is present, and Google Meet, Zoom, Teams, Webex, Whereby and Jitsi are
+/// only recognised inside a browser title (the native apps are matched by their
+/// owner name). Discord only counts while its title suggests a call.
 pub fn match_window(app: &str, title: &str) -> Option<&'static str> {
     let app = app.trim().to_ascii_lowercase();
     let title = title.trim().to_ascii_lowercase();
-
-    if BROWSERS
+    let is_browser = BROWSERS
         .iter()
-        .any(|browser| app == *browser || app.contains(*browser))
-        && (title.contains("google meet") || title.contains("meet.google"))
-    {
-        return Some("Google Meet");
+        .any(|browser| app == *browser || app.contains(*browser));
+
+    if is_browser {
+        if title.contains("google meet") || title.contains("meet.google") {
+            return Some("Google Meet");
+        }
+        // Zoom's web client: `/wc/` join links and the app.zoom.us host.
+        if title.contains("zoom meeting")
+            || title.contains("zoom webinar")
+            || title.contains("app.zoom.us")
+            || title.contains("zoom.us/wc")
+        {
+            return Some("Zoom");
+        }
+        if teams_web_title(&title) {
+            return Some("Microsoft Teams");
+        }
+        if title.contains("webex") {
+            return Some("Webex");
+        }
+        if title.contains("whereby") {
+            return Some("Whereby");
+        }
+        if title.contains("jitsi") {
+            return Some("Jitsi Meet");
+        }
     }
+
     if app.contains("zoom") {
         return Some("Zoom");
     }
@@ -57,6 +116,9 @@ pub fn match_window(app: &str, title: &str) -> Option<&'static str> {
     }
     if app.contains("webex") {
         return Some("Webex");
+    }
+    if app.contains("discord") && discord_call_title(&title) {
+        return Some("Discord");
     }
     if app.contains("facetime") {
         return Some("FaceTime");
@@ -341,6 +403,103 @@ mod tests {
         );
         assert_eq!(match_window("Arc", "Inbox"), None);
         assert_eq!(match_window("Finder", "meet.google.com"), None);
+    }
+
+    #[test]
+    fn zoom_web_client_needs_a_meeting_title() {
+        assert_eq!(
+            match_window("Google Chrome", "Zoom Meeting - Weekly sync"),
+            Some("Zoom")
+        );
+        assert_eq!(match_window("Safari", "Zoom Webinar - Acme"), Some("Zoom"));
+        assert_eq!(
+            match_window("Firefox", "app.zoom.us/wc/12345/join"),
+            Some("Zoom")
+        );
+        assert_eq!(
+            match_window("Microsoft Edge", "https://us02web.zoom.us/wc/join/123"),
+            Some("Zoom")
+        );
+        // A Zoom marketing page is not a call.
+        assert_eq!(match_window("Google Chrome", "Zoom pricing - Google"), None);
+        assert_eq!(match_window("Safari", "Zoom - Wikipedia"), None);
+    }
+
+    #[test]
+    fn teams_web_needs_a_meeting_hint() {
+        assert_eq!(
+            match_window("Google Chrome", "Chat | Microsoft Teams"),
+            None
+        );
+        assert_eq!(match_window("Safari", "Activity | Microsoft Teams"), None);
+        assert_eq!(
+            match_window("Google Chrome", "Meeting | Microsoft Teams"),
+            Some("Microsoft Teams")
+        );
+        assert_eq!(
+            match_window("Safari", "Call | Microsoft Teams"),
+            Some("Microsoft Teams")
+        );
+        assert_eq!(
+            match_window("Arc", "teams.microsoft.com/l/meetup-join/19:meeting"),
+            Some("Microsoft Teams")
+        );
+        assert_eq!(
+            match_window("Firefox", "teams.live.com/meet/123 - Call"),
+            Some("Microsoft Teams")
+        );
+        // A Teams marketing page or another "Teams" product is not a call.
+        assert_eq!(match_window("Google Chrome", "Teams – Notion"), None);
+        assert_eq!(
+            match_window("Safari", "Microsoft Teams – Pricing and Plans"),
+            None
+        );
+        assert_eq!(
+            match_window("Google Chrome", "Microsoft Teams download"),
+            None
+        );
+    }
+
+    #[test]
+    fn webex_whereby_and_jitsi_match_only_in_browsers() {
+        assert_eq!(
+            match_window("Google Chrome", "Webex Meeting - Acme"),
+            Some("Webex")
+        );
+        assert_eq!(
+            match_window("Safari", "Whereby - Standup room"),
+            Some("Whereby")
+        );
+        assert_eq!(
+            match_window("Firefox", "Jitsi Meet - Daily"),
+            Some("Jitsi Meet")
+        );
+        // Desktop apps for these are not matched by title alone.
+        assert_eq!(match_window("Notes", "Whereby room"), None);
+        assert_eq!(match_window("Notes", "Jitsi Meet"), None);
+    }
+
+    #[test]
+    fn discord_needs_a_call_hint_in_the_title() {
+        assert_eq!(
+            match_window("Discord", "Discord | voice connected"),
+            Some("Discord")
+        );
+        assert_eq!(
+            match_window("Discord", "#voice-general | Discord"),
+            Some("Discord")
+        );
+        assert_eq!(
+            match_window("Discord", "Discord | Call with Sam"),
+            Some("Discord")
+        );
+        assert_eq!(
+            match_window("Discord", "Discord | @voice-lounge"),
+            Some("Discord")
+        );
+        // A plain Discord window (or a text channel) is not a call.
+        assert_eq!(match_window("Discord", "Discord"), None);
+        assert_eq!(match_window("Discord", "#general | Discord"), None);
     }
 
     #[test]

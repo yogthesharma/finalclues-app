@@ -66,6 +66,9 @@ export interface CallPrompt {
   app: string;
   title?: string;
   suggestedFolder?: SuggestedFolder;
+  /** "detected" for a call the detector noticed; "manual" for the listen
+   *  shortcut with no active meeting. */
+  source?: "detected" | "manual";
 }
 
 export interface OverlayState {

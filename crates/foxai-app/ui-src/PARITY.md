@@ -150,3 +150,12 @@ needs Node.
   folder picker, save-folder panel, tabs) is now the React tree in
   `components/`.
 - `finalclues`-style wording (the `fclues` command hint) is unchanged.
+- **Manual listen chooser**: the call-prompt card (`CallPrompt.tsx`, the
+  `meeting_dismiss_prompt` command and the `call` overlay state) is reused when
+  a listen request (`fclues listen`, the `toggle_voice` shortcut, the tray or
+  the microphone button) arrives with no active meeting. The Rust `CallPrompt`
+  gains a `source` field (`"detected"` or `"manual"`); a manual prompt is titled
+  "Start listening" and omits the "never starts listening on its own" line. No
+  new Tauri command or event is involved. `meeting.ask_on_listen` (default
+  `true`) turns the chooser off; the second press on the chooser starts a quick
+  meeting.

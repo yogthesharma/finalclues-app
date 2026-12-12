@@ -9,7 +9,9 @@ use std::process::Command as ProcessCommand;
 use anyhow::{Context, Result, bail};
 use foxai_core::api::{BillingRates, DeviceCodeRequest, MeResponse, NoticeResponse};
 use foxai_core::auth::{AuthError, PollTiming};
-use foxai_core::balance::{balance_line as core_balance_line, credits_line as core_credits_line};
+use foxai_core::balance::{
+    credits_line as core_credits_line, credits_unavailable_line as core_credits_unavailable_line,
+};
 use foxai_core::config::{ConfigFile, account_url};
 use foxai_core::paths;
 use foxai_core::platform;
@@ -51,13 +53,6 @@ pub async fn run(command: Command) -> Result<()> {
     }
 }
 
-/// The shared balance line, with its `finalclues buy` hint renamed to the
-/// command the user actually invoked.
-fn balance_line(balance_cents: i64, mins_left: i64, account_url: Option<&str>) -> String {
-    core_balance_line(balance_cents, mins_left, account_url)
-        .replace("`finalclues ", &format!("`{} ", invoked_name()))
-}
-
 /// The credits line (C7 v4), with its `finalclues buy` hint renamed.
 fn credits_line(rates: &BillingRates, account_url: Option<&str>) -> String {
     let total = rates
@@ -74,16 +69,21 @@ fn credits_line(rates: &BillingRates, account_url: Option<&str>) -> String {
     .replace("`finalclues ", &format!("`{} ", invoked_name()))
 }
 
+/// The credits-unavailable fallback (C7 v4), with its `finalclues buy` hint
+/// renamed. Used when the server did not publish credits; it never prints a
+/// dollar balance.
+fn credits_unavailable_line(account_url: Option<&str>) -> String {
+    core_credits_unavailable_line(account_url)
+        .replace("`finalclues ", &format!("`{} ", invoked_name()))
+}
+
 /// The account line: credits when the server published them (C7 v4), the
-/// dollar line otherwise (an older server, or a failed rates read).
-fn account_line(
-    rates: Option<&BillingRates>,
-    me: &MeResponse,
-    account_url: Option<&str>,
-) -> String {
+/// credits-unavailable fallback otherwise (an older server, or a failed rates
+/// read). The product is credits-only, so this never prints a dollar balance.
+fn account_line(rates: Option<&BillingRates>, account_url: Option<&str>) -> String {
     match rates.filter(|rates| rates.credits.is_some()) {
         Some(rates) => credits_line(rates, account_url),
-        None => balance_line(me.balance_cents, me.mins_left, account_url),
+        None => credits_unavailable_line(account_url),
     }
 }
 
@@ -456,9 +456,9 @@ async fn perform_login(app: &mut App, no_browser: bool, check_notice: bool) -> R
         .ok()
         .and_then(|config| account_url(&config.account.site_url));
     match app.auth.me().await {
-        Ok(me) => {
+        Ok(_) => {
             let rates = app.auth.billing_rates().await.ok();
-            println!("{}", account_line(rates.as_ref(), &me, site_url.as_deref()));
+            println!("{}", account_line(rates.as_ref(), site_url.as_deref()));
         }
         Err(err) => tracing::debug!(error = %err, "could not load the credit balance"),
     }
@@ -555,10 +555,7 @@ async fn whoami() -> Result<()> {
 
 fn print_me(me: &MeResponse, rates: Option<&BillingRates>, site_url: &str) {
     println!("email:   {}", me.email);
-    println!(
-        "{}",
-        account_line(rates, me, account_url(site_url).as_deref())
-    );
+    println!("{}", account_line(rates, account_url(site_url).as_deref()));
     println!("notice:  v{}", me.notice_version);
     if me.devices.is_empty() {
         println!("devices: none");
@@ -652,7 +649,6 @@ async fn status() -> Result<()> {
                     "{}",
                     account_line(
                         rates.as_ref(),
-                        &me,
                         account_url(&config.account.site_url).as_deref()
                     )
                 );

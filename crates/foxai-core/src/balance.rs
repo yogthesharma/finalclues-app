@@ -8,9 +8,10 @@
 //!
 //! C7 v4 replaces dollars with **credits** everywhere the user sees a balance:
 //! `GET /api/billing/rates` carries the `credits` buckets and the
-//! `*_credits_per_min` rates. The dollar helpers stay for older servers that
-//! only publish `balance_cents` / `*_cents_per_min`; callers prefer the credits
-//! line when the server sent one and fall back to the dollar line otherwise.
+//! `*_credits_per_min` rates. When the rates call fails (or an older server
+//! sends no credits) the CLI never falls back to a dollar amount: it prints
+//! [`credits_unavailable_line`] instead. The dollar helpers stay only for the
+//! settings/account summary that still shows the legacy `balance_cents`.
 
 /// Format integer US cents as dollars with two decimals.
 ///
@@ -39,29 +40,6 @@ pub fn format_credits(credits: i64) -> String {
         out.push(ch);
     }
     out
-}
-
-/// The full one-line balance shown by `finalclues status`, `finalclues whoami` and after
-/// `finalclues login`.
-///
-/// `mins_left` is `-1` for unlimited and `0` when the balance buys no minutes;
-/// in that case the line says how to top up, linking the website account page
-/// when `account_url` is configured.
-pub fn balance_line(balance_cents: i64, mins_left: i64, account_url: Option<&str>) -> String {
-    if mins_left < 0 {
-        "Balance: unlimited".to_owned()
-    } else if mins_left == 0 {
-        let balance = format_dollars(balance_cents);
-        match account_url {
-            Some(url) => format!("Balance: {balance} — top up from $5: {url}"),
-            None => format!("Balance: {balance} — top up from $5 — run `finalclues buy`."),
-        }
-    } else {
-        format!(
-            "Balance: {} (≈ {mins_left} min)",
-            format_dollars(balance_cents)
-        )
-    }
 }
 
 /// The shorter balance label the settings window shows next to "Balance".
@@ -113,6 +91,26 @@ pub fn credits_line(
     }
 }
 
+/// The fallback the CLI shows when the server did not publish credits: the
+/// `GET /api/billing/rates` call failed, or an older server sent no `credits`
+/// bucket.
+///
+/// C7 v4 is credits-only, so this never prints a dollar *balance* — only the
+/// `$5` pack price in the top-up hint. It keeps the same `finalclues buy` hint as
+/// [`credits_line`] so the user still knows how to top up.
+pub fn credits_unavailable_line(account_url: Option<&str>) -> String {
+    match account_url {
+        Some(url) => format!(
+            "Credits: unavailable (could not read your balance; try again) — top up from $5: {url}"
+        ),
+        None => concat!(
+            "Credits: unavailable (could not read your balance; try again)",
+            " — top up from $5 — run `finalclues buy`."
+        )
+        .to_owned(),
+    }
+}
+
 /// The shorter credits label the settings window shows next to "Credits".
 ///
 /// The account section has its own "Add credits" button, so the empty case only
@@ -132,25 +130,23 @@ pub fn credits_summary(total: i64, mins_assist: Option<i64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        balance_line, balance_summary, credits_line, credits_summary, format_credits,
+        balance_summary, credits_line, credits_summary, credits_unavailable_line, format_credits,
         format_dollars,
     };
 
     #[test]
-    fn balance_line_covers_balance_unlimited_and_empty() {
+    fn credits_unavailable_line_keeps_the_top_up_hint_and_no_balance() {
         assert_eq!(
-            balance_line(420, 52, Some("https://fox.example/account/")),
-            "Balance: $4.20 (≈ 52 min)"
+            credits_unavailable_line(Some("https://fox.example/account/")),
+            "Credits: unavailable (could not read your balance; try again) — top up from $5: https://fox.example/account/"
         );
-        assert_eq!(balance_line(0, -1, None), "Balance: unlimited");
-        assert_eq!(
-            balance_line(0, 0, Some("https://fox.example/account/")),
-            "Balance: $0.00 — top up from $5: https://fox.example/account/"
-        );
-        assert!(balance_line(0, 0, None).starts_with("Balance: $0.00 — top up from $5"));
-        assert!(balance_line(0, 0, None).contains("`finalclues buy`"));
-        // A negative balance prints as $0.00, not "-$0.05".
-        assert!(balance_line(-5, 0, None).contains("Balance: $0.00"));
+        let plain = credits_unavailable_line(None);
+        assert!(plain.starts_with("Credits: unavailable (could not read your balance; try again)"));
+        assert!(plain.contains("top up from $5"));
+        assert!(plain.contains("`finalclues buy`"));
+        // Never a dollar balance — only the $5 pack price may appear.
+        assert!(!plain.contains("$0.00"));
+        assert!(!plain.contains("Balance:"));
     }
 
     #[test]

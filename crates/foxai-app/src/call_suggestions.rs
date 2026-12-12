@@ -37,14 +37,21 @@ const GENERIC_WORDS: &[&str] = &[
     "webex",
     "facetime",
     "slack",
+    "discord",
+    "whereby",
+    "jitsi",
     "huddle",
     "call",
     "meeting",
+    "webinar",
     "video",
     "conference",
     "join",
+    "app",
     "com",
     "www",
+    "us",
+    "wc",
 ];
 
 /// One learned "this app + title keyword used this folder" fact.

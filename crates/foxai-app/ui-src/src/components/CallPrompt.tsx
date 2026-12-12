@@ -12,7 +12,9 @@ import { Button } from "./ui/Button";
 import { Kbd } from "./ui/Kbd";
 
 /**
- * A detected call, offered on any route. It never starts listening until the
+ * A call prompt, offered on any route. For a detected call it is titled after
+ * the app; for a manual listen request (the shortcut with no active meeting) it
+ * is titled "Start listening". Either way it never starts listening until the
  * user picks an action. N / C / F / Escape work while it is up; fields keep
  * their own keys.
  */
@@ -53,7 +55,10 @@ export function CallPrompt(): React.ReactElement | null {
 
   if (!call) return null;
 
-  const title = String(call.title || `${call.app || "A call"} call`);
+  const manual = call.source === "manual";
+  const title = manual
+    ? "Start listening"
+    : `${String(call.title || `${call.app || "A call"} call`)} detected`;
   const suggested = call.suggestedFolder;
 
   return (
@@ -68,11 +73,13 @@ export function CallPrompt(): React.ReactElement | null {
       </div>
       <div className="min-w-0 flex-1">
         <p id="call-prompt-text" className="text-base font-medium text-foreground">
-          {title} detected
+          {title}
         </p>
-        <p className="mt-1 text-sm text-muted-foreground">
-          FinalClues never starts listening on its own.
-        </p>
+        {!manual && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            FinalClues never starts listening on its own.
+          </p>
+        )}
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {suggested?.id && (
             <Button variant="primary" onClick={() => continueCall(suggested.id)}>
