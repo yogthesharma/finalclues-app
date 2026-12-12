@@ -1,6 +1,9 @@
 //! Update tests. The HTTP server is a local `wiremock` instance and the
 //! tarball is built in-process, so nothing touches the network.
 
+// The install/checksum tests and their helpers are unix-only.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;

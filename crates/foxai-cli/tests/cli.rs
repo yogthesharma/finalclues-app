@@ -1,3 +1,6 @@
+// Some tests and their helpers are unix-only.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use std::path::PathBuf;
 
 use assert_cmd::Command;
