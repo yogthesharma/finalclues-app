@@ -63,6 +63,17 @@ pub fn tab_for_view(view: &str) -> Tab {
     }
 }
 
+/// Add an optional `confidence` marker to an emitted payload.
+///
+/// The field is omitted when the model was confident, matching the C3 wire
+/// contract; the page treats a missing value as "confident".
+fn with_confidence(mut payload: Value, confidence: &Option<String>) -> Value {
+    if let Some(confidence) = confidence {
+        payload["confidence"] = Value::from(confidence.clone());
+    }
+    payload
+}
+
 /// The presentation layer the router talks to.
 pub trait WindowEmitter: Send + Sync {
     /// Deliver `event` with `payload` to `target`.
@@ -352,9 +363,7 @@ impl FrameRouter {
 
     fn answer_done(&mut self, frame: &crate::frames::ChatAnswerDone, emitter: &dyn WindowEmitter) {
         self.voice_answer_started = None;
-        emitter.emit(
-            WindowTarget::All,
-            "transcription-llm-response",
+        let payload = with_confidence(
             json!({
                 "response": frame.text,
                 "messageId": frame.turn_id,
@@ -364,7 +373,9 @@ impl FrameRouter {
                     "latencyMs": frame.latency_ms,
                 },
             }),
+            &frame.confidence,
         );
+        emitter.emit(WindowTarget::All, "transcription-llm-response", payload);
     }
 
     fn answer_error(
@@ -414,9 +425,7 @@ impl FrameRouter {
 
     fn reply_done(&mut self, frame: &crate::frames::ChatReplyDone, emitter: &dyn WindowEmitter) {
         self.voice_answer_started = None;
-        emitter.emit(
-            WindowTarget::All,
-            "transcription-llm-response",
+        let payload = with_confidence(
             json!({
                 "response": frame.text,
                 "messageId": frame.id,
@@ -426,7 +435,9 @@ impl FrameRouter {
                     "typed": true,
                 },
             }),
+            &frame.confidence,
         );
+        emitter.emit(WindowTarget::All, "transcription-llm-response", payload);
     }
 
     fn reply_error(&mut self, frame: &crate::frames::ChatReplyError, emitter: &dyn WindowEmitter) {
@@ -559,9 +570,7 @@ impl FrameRouter {
         self.remove_turn_view(&frame.turn_id);
         self.last_stream_turn_id = None;
         let tab = tab_for_view(&view);
-        emitter.emit(
-            WindowTarget::Overlay,
-            "display-llm-response",
+        let payload = with_confidence(
             json!({
                 "content": frame.markdown,
                 "view": view,
@@ -569,7 +578,9 @@ impl FrameRouter {
                 "metadata": { "turnId": frame.turn_id, "title": frame.title },
                 "final": true,
             }),
+            &frame.confidence,
         );
+        emitter.emit(WindowTarget::Overlay, "display-llm-response", payload);
         emitter.reveal(WindowTarget::Overlay);
     }
 
@@ -947,6 +958,59 @@ mod tests {
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].0, WindowTarget::All);
         assert_eq!(done[0].2["response"], "done");
+    }
+
+    #[test]
+    fn confidence_is_forwarded_only_when_the_server_sends_it() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+
+        // A confident answer omits the field.
+        route(
+            json!({"type": "chat.answer.done", "turn_id": "t1", "text": "Sure"}),
+            &mut router,
+            &emitter,
+        );
+        let done = &emitter.events_named("transcription-llm-response")[0];
+        assert!(done.2.get("confidence").is_none());
+
+        // A low-confidence answer carries it to the page.
+        route(
+            json!({"type": "chat.answer.done", "turn_id": "t2", "text": "Maybe",
+                   "confidence": "low"}),
+            &mut router,
+            &emitter,
+        );
+        let done = emitter
+            .events_named("transcription-llm-response")
+            .into_iter()
+            .find(|(_, _, payload)| payload["messageId"] == "t2")
+            .expect("second answer");
+        assert_eq!(done.2["confidence"], "low");
+
+        // Panel answers carry it as well.
+        route(
+            json!({"type": "window.done", "window": "primary", "turn_id": "t3",
+                   "markdown": "Maybe", "confidence": "low"}),
+            &mut router,
+            &emitter,
+        );
+        let panel = &emitter.events_named("display-llm-response")[0];
+        assert_eq!(panel.2["confidence"], "low");
+
+        // A typed answer uses the same field.
+        route(
+            json!({"type": "chat.reply.done", "id": "ask-1", "text": "Maybe",
+                   "model": "m", "confidence": "low"}),
+            &mut router,
+            &emitter,
+        );
+        let typed = emitter
+            .events_named("transcription-llm-response")
+            .into_iter()
+            .find(|(_, _, payload)| payload["messageId"] == "ask-1")
+            .expect("typed answer");
+        assert_eq!(typed.2["confidence"], "low");
     }
 
     #[test]

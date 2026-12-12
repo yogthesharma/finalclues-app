@@ -65,6 +65,9 @@ pub struct ChatAnswerDone {
     pub used_fallback: bool,
     /// End-to-end latency in milliseconds.
     pub latency_ms: i64,
+    /// Confidence marker from the server: `"low"` when the model is unsure,
+    /// omitted when it is confident. An older app ignores it.
+    pub confidence: Option<String>,
     /// Remaining fields.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
@@ -137,6 +140,9 @@ pub struct WindowDone {
     pub markdown: String,
     /// Panel title.
     pub title: String,
+    /// Confidence marker from the server: `"low"` when the model is unsure,
+    /// omitted when it is confident.
+    pub confidence: Option<String>,
     /// Remaining fields.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
@@ -364,6 +370,9 @@ pub struct ChatReplyDone {
     pub model: String,
     /// True when the fallback model was used.
     pub used_fallback: bool,
+    /// Confidence marker from the server: `"low"` when the model is unsure,
+    /// omitted when it is confident.
+    pub confidence: Option<String>,
     /// Remaining fields.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
@@ -665,6 +674,45 @@ mod tests {
             parse(json!({"type": "chat.answer.error", "code": "cancelled", "message": "stop"})),
             ServerFrame::ChatAnswerError(ChatAnswerError { ref code, .. }) if code == "cancelled"
         ));
+    }
+
+    #[test]
+    fn answer_confidence_is_optional_and_parsed_when_present() {
+        // A confident answer omits the field entirely.
+        match parse(json!({"type": "chat.answer.done", "turn_id": "t1", "text": "Sure"})) {
+            ServerFrame::ChatAnswerDone(frame) => assert!(frame.confidence.is_none()),
+            other => panic!("expected chat.answer.done, got {other:?}"),
+        }
+        // `confidence: "low"` is carried through unchanged.
+        match parse(json!({
+            "type": "chat.answer.done", "turn_id": "t1", "text": "Maybe",
+            "confidence": "low"
+        })) {
+            ServerFrame::ChatAnswerDone(frame) => {
+                assert_eq!(frame.confidence.as_deref(), Some("low"));
+            }
+            other => panic!("expected chat.answer.done, got {other:?}"),
+        }
+        // Panel answers carry it too.
+        match parse(json!({
+            "type": "window.done", "window": "primary", "turn_id": "t2",
+            "markdown": "Maybe", "confidence": "low"
+        })) {
+            ServerFrame::WindowDone(frame) => {
+                assert_eq!(frame.confidence.as_deref(), Some("low"));
+            }
+            other => panic!("expected window.done, got {other:?}"),
+        }
+        // Typed answers share the same optional field.
+        match parse(json!({
+            "type": "chat.reply.done", "id": "ask-1", "text": "Maybe",
+            "model": "m", "confidence": "low"
+        })) {
+            ServerFrame::ChatReplyDone(frame) => {
+                assert_eq!(frame.confidence.as_deref(), Some("low"));
+            }
+            other => panic!("expected chat.reply.done, got {other:?}"),
+        }
     }
 
     #[test]

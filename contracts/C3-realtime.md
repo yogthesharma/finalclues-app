@@ -1,4 +1,4 @@
-# C3 — fox-app ↔ fox-realtime connection (v1)
+# C3 — fox-app ↔ fox-realtime connection (v2)
 
 The existing backend protocol (`docs/protocol.md` in fox-realtime) carried over
 a network connection. This file lists only what changes. Every frame type and
@@ -89,6 +89,31 @@ Frame layout:
 - Audio is only accepted between `voice.start` and `voice.stop` (or
   `dictation.start` / `dictation.stop`); frames outside are dropped silently.
 - The server never stores audio.
+
+## Answer confidence
+
+The server sends an optional `confidence: "low"` field on the first
+`chat.answer.delta` of a turn and on its `chat.answer.done`:
+
+```json
+{"type": "chat.answer.done", "turn_id": "t_…", "text": "…", "model": "…",
+ "used_fallback": false, "latency_ms": 740, "confidence": "low"}
+```
+
+- `confidence` is `"low"` when the model is not confident in the answer. The
+  field is **omitted** on a confident answer, so an older client is unaffected.
+- How the server knows: the answer prompt asks the model to start an unsure
+  answer with the exact marker line `[unsure]`. The server holds back the first
+  characters until it can tell (the marker may arrive split across deltas),
+  strips the marker from `delta`/`text`, and strips it from what it saves to C9
+  meeting events. `[unsure]` anywhere but the very start is ordinary text.
+- The client also accepts the field on `chat.reply.done` and `window.done`
+  (the server does not send it there yet).
+- A low-confidence answer must be shown as **"Not sure — double-check"** rather
+  than sounding certain, and the flag is stored on that turn's saved answer.
+- Defence in depth: if an answer's text still starts with an `[unsure]` line
+  (an older server), the client strips it and treats the answer as low
+  confidence.
 
 ## Profile and résumé (replace `resume_path` / `profile_path`)
 

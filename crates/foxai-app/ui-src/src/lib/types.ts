@@ -119,6 +119,8 @@ export interface StoredAnswer {
   view?: string;
   text?: string;
   sources?: { title?: string; date?: string }[];
+  /** `"low"` when the model was unsure; absent when it was confident. */
+  confidence?: string;
 }
 
 export interface StoredTurn {
@@ -229,6 +231,8 @@ export interface LlmChunkPayload {
 export interface LlmResponsePayload {
   messageId?: string;
   response?: string;
+  /** `"low"` when the model was unsure; omitted when it was confident. */
+  confidence?: string;
 }
 
 export interface WindowPayload {
@@ -238,6 +242,8 @@ export interface WindowPayload {
   first?: boolean;
   content?: string;
   turnId?: string;
+  /** `"low"` when the model was unsure; omitted when it was confident. */
+  confidence?: string;
   metadata?: { turnId?: string; title?: string };
 }
 

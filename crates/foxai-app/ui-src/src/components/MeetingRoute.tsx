@@ -298,7 +298,11 @@ export function MeetingRoute(): React.ReactElement {
           </VisuallyHidden>
           {hasSayText && (
             <>
-              <AnswerSourceLine source={say.source} className="m-0 shrink-0" />
+              <AnswerSourceLine
+                source={say.source}
+                lowConfidence={say.lowConfidence}
+                className="m-0 shrink-0"
+              />
               <Markdown
                 text={sayText}
                 withMermaid={!say.live}
@@ -402,7 +406,11 @@ export function MeetingRoute(): React.ReactElement {
                 >
                   {String(text ?? "").trim() ? (
                     <>
-                      <AnswerSourceLine source={tab.source} className="m-0 mb-2" />
+                      <AnswerSourceLine
+                        source={tab.source}
+                        lowConfidence={tab.lowConfidence}
+                        className="m-0 mb-2"
+                      />
                       <Markdown
                         text={text}
                         withMermaid={!tab.streamed}

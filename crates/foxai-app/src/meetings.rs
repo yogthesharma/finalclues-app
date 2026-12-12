@@ -79,6 +79,11 @@ pub struct Answer {
     /// still load; the field is omitted again when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<AnswerSource>,
+    /// Confidence marker from the realtime frame: `"low"` when the model was
+    /// unsure. Optional so old documents still load, and omitted again when the
+    /// answer was confident.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<String>,
 }
 
 /// One confirmed mode change, in server-echo order.
@@ -1258,6 +1263,7 @@ mod tests {
                 title: "Weekly sync".to_owned(),
                 date: "2026-01-02".to_owned(),
             }],
+            confidence: Some("low".to_owned()),
         });
         store.save(&meeting).expect("save");
 
@@ -1310,6 +1316,7 @@ mod tests {
                     date: String::new(),
                 },
             ],
+            confidence: None,
         };
         let text = serde_json::to_string(&answer).expect("serialize");
         let back: Answer = serde_json::from_str(&text).expect("parse");
@@ -1318,6 +1325,38 @@ mod tests {
         assert!(text.contains("\"sources\""));
         // An empty date is omitted, not serialized as an empty string.
         assert!(!text.contains("\"date\":\"\""));
+    }
+
+    #[test]
+    fn answer_confidence_round_trips_and_stays_compact() {
+        let low = Answer {
+            turn_id: "t1".to_owned(),
+            text: "maybe".to_owned(),
+            view: "say".to_owned(),
+            at: 1,
+            sources: Vec::new(),
+            confidence: Some("low".to_owned()),
+        };
+        let text = serde_json::to_string(&low).expect("serialize");
+        assert!(text.contains("\"confidence\":\"low\""));
+        let back: Answer = serde_json::from_str(&text).expect("parse");
+        assert_eq!(back, low);
+
+        // A confident answer omits the field so old files stay byte-stable.
+        let confident = Answer {
+            confidence: None,
+            ..low
+        };
+        let text = serde_json::to_string(&confident).expect("serialize");
+        assert!(!text.contains("confidence"), "got {text}");
+
+        // A document written before the field existed still loads.
+        let json = r#"{
+            "id": "m1", "title": "Old", "folder": "f-1", "created": 1700000000000,
+            "answers": [{"turnId": "t1", "text": "hi", "view": "say", "at": 1700000000100}]
+        }"#;
+        let meeting: Meeting = serde_json::from_str(json).expect("old meeting parses");
+        assert_eq!(meeting.answers[0].confidence, None);
     }
 
     #[test]

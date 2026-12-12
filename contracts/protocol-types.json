@@ -41,5 +41,16 @@
     "window.close_secondary",
     "window.project_view",
     "window.undo"
-  ]
+  ],
+  "optional_fields": {
+    "chat.answer.done": {
+      "confidence": "\"low\" when the model is not confident; the field is omitted when it is confident"
+    },
+    "chat.reply.done": {
+      "confidence": "\"low\" when the model is not confident; the field is omitted when it is confident"
+    },
+    "window.done": {
+      "confidence": "\"low\" when the model is not confident; the field is omitted when it is confident"
+    }
+  }
 }

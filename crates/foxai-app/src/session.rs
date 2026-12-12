@@ -2196,6 +2196,7 @@ fn apply_meeting_frame(
             memory_sources,
             &answer.turn_id,
             &answer.text,
+            answer.confidence.as_deref(),
             "say",
             now,
         ),
@@ -2220,6 +2221,7 @@ fn apply_meeting_frame(
                 memory_sources,
                 &done.turn_id,
                 &done.markdown,
+                done.confidence.as_deref(),
                 &view,
                 now,
             )
@@ -2302,27 +2304,33 @@ fn upsert_turn(meeting: &mut Meeting, turn_id: &str, text: &str, now: u64) -> bo
 }
 
 /// Add or replace the answer for one turn/view.
+///
+/// `confidence` is the C3 marker (`"low"` when the model is unsure); `None`
+/// means confident and is stored as no field.
 fn push_answer(
     meeting: &mut Meeting,
     memory_sources: &mut BTreeMap<String, Vec<AnswerSource>>,
     turn_id: &str,
     text: &str,
+    confidence: Option<&str>,
     view: &str,
     now: u64,
 ) -> bool {
     if text.trim().is_empty() {
         return false;
     }
+    let confidence = confidence.map(str::to_owned);
     if let Some(existing) = meeting
         .answers
         .iter_mut()
         .find(|answer| answer.turn_id == turn_id && answer.view == view)
     {
-        if existing.text == text {
+        if existing.text == text && existing.confidence == confidence {
             return false;
         }
         existing.text = text.to_owned();
         existing.at = now;
+        existing.confidence = confidence;
         return true;
     }
     let sources = memory_sources.get(turn_id).cloned().unwrap_or_default();
@@ -2332,6 +2340,7 @@ fn push_answer(
         view: view.to_owned(),
         at: now,
         sources,
+        confidence,
     });
     true
 }
@@ -3049,5 +3058,75 @@ mod tests {
         ));
         assert_eq!(meeting.answers[1].sources.len(), 1);
         assert_eq!(meeting.answers[1].sources[0].title, "Daily");
+    }
+
+    #[test]
+    fn answer_confidence_is_persisted_and_cleared() {
+        let mut meeting = empty_meeting();
+        let mut sources = std::collections::BTreeMap::new();
+
+        // A confident spoken answer stores no marker.
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "chat.answer.done", "turn_id": "t1", "text": "Sure"
+            })),
+            1_000,
+        ));
+        assert_eq!(meeting.answers[0].confidence, None);
+
+        // A low-confidence answer keeps the marker.
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "chat.answer.done", "turn_id": "t2", "text": "Maybe",
+                "confidence": "low"
+            })),
+            1_100,
+        ));
+        assert_eq!(meeting.answers[1].confidence.as_deref(), Some("low"));
+
+        // A window answer carries it too.
+        apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "window.start", "window": "primary", "turn_id": "t3", "view": "qa"
+            })),
+            1_200,
+        );
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "window.done", "window": "primary", "turn_id": "t3",
+                "markdown": "Maybe", "confidence": "low"
+            })),
+            1_300,
+        ));
+        assert_eq!(meeting.answers[2].confidence.as_deref(), Some("low"));
+
+        // Repeating the same answer changes nothing; a text update keeps the
+        // marker in step.
+        assert!(!apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "chat.answer.done", "turn_id": "t2", "text": "Maybe",
+                "confidence": "low"
+            })),
+            1_400,
+        ));
+        assert!(apply_meeting_frame(
+            &mut meeting,
+            &mut sources,
+            &ServerFrame::from_value(serde_json::json!({
+                "type": "chat.answer.done", "turn_id": "t2", "text": "Maybe now"
+            })),
+            1_500,
+        ));
+        assert_eq!(meeting.answers[1].confidence, None);
     }
 }

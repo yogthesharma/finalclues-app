@@ -34,6 +34,8 @@ export interface TabState {
   turnId: string;
   /** Where the answer came from; `null` means a general answer. */
   source: AnswerSource | null;
+  /** True when the answer is low confidence, so it is marked for review. */
+  lowConfidence: boolean;
 }
 
 export interface HeardTurn {
@@ -74,6 +76,8 @@ export interface SayState {
   turnId: string;
   /** Where the answer came from; `null` means a general answer. */
   source: AnswerSource | null;
+  /** True when the answer is low confidence, so it is marked for review. */
+  lowConfidence: boolean;
 }
 
 export interface OverlayStoreState {
@@ -116,6 +120,7 @@ function emptyTab(): TabState {
     section: 0,
     turnId: "",
     source: null,
+    lowConfidence: false,
   };
 }
 
@@ -156,7 +161,7 @@ export const overlayStore = createStore<OverlayStoreState>({
   heard: [],
   topicText: "",
   meetingTopic: "",
-  say: { final: "", buffer: "", live: false, turnId: "", source: null },
+  say: { final: "", buffer: "", live: false, turnId: "", source: null, lowConfidence: false },
   sayError: null,
   pendingFocus: "",
   memoryUsed: null,
@@ -682,7 +687,7 @@ export function resetSession(): void {
     topicText: "",
     meetingTopic: "",
     meetingReadOnly: false,
-    say: { final: "", buffer: "", live: false, turnId: "", source: null },
+    say: { final: "", buffer: "", live: false, turnId: "", source: null, lowConfidence: false },
     sayError: null,
     modeRates: null,
     modeRatesLoaded: false,
@@ -705,6 +710,28 @@ function sourceFromStored(answer: StoredAnswer | undefined): AnswerSource | null
   return { meetings, count: meetings.length };
 }
 
+/** Marker an older server prefixed to a low-confidence answer. */
+const UNSURE_MARKER = /^\s*\[unsure\]\s*(?:\r?\n)?/i;
+
+/**
+ * Defence in depth for older servers: an answer that starts with the
+ * `[unsure]` marker line is stripped and treated as low confidence. Returns the
+ * cleaned text and whether the marker was there.
+ */
+export function stripUnsureMarker(text: string): { text: string; low: boolean } {
+  const match = UNSURE_MARKER.exec(text);
+  if (!match) return { text, low: false };
+  return { text: text.slice(match[0].length), low: true };
+}
+
+/**
+ * Whether an answer is low confidence: the frame's `confidence` marker or the
+ * legacy `[unsure]` prefix (already stripped from the text).
+ */
+function isLowConfidence(confidence: unknown, markerLow: boolean): boolean {
+  return String(confidence ?? "").toLowerCase() === "low" || markerLow;
+}
+
 function renderStoredMeeting(meeting: StoredMeeting): void {
   resetSession();
   const turns = Array.isArray(meeting.transcript) ? meeting.transcript : [];
@@ -718,13 +745,17 @@ function renderStoredMeeting(meeting: StoredMeeting): void {
   const tabs = emptyTabs();
   let sayFinal = "";
   let saySource: AnswerSource | null = null;
+  let sayLow = false;
   (Array.isArray(meeting.answers) ? meeting.answers : []).forEach((answer) => {
-    const text = String(answer.text ?? "");
+    const stripped = stripUnsureMarker(String(answer.text ?? ""));
+    const text = stripped.text;
     if (!text.trim()) return;
     const source = sourceFromStored(answer);
+    const low = isLowConfidence(answer.confidence, stripped.low);
     if (String(answer.view) === "say") {
       sayFinal = text;
       saySource = source;
+      sayLow = low;
       return;
     }
     const name = tabFromView(answer.view);
@@ -733,6 +764,7 @@ function renderStoredMeeting(meeting: StoredMeeting): void {
       : text;
     tabs[name].turnId = String(answer.turnId ?? "");
     tabs[name].source = source;
+    tabs[name].lowConfidence = low;
   });
   const first = TABS.find((name) => tabText(tabs[name]).trim().length > 0);
   set((state) => ({
@@ -740,7 +772,7 @@ function renderStoredMeeting(meeting: StoredMeeting): void {
     heard,
     meetingTopic,
     topicText: meetingTopic,
-    say: { final: sayFinal, buffer: "", live: false, turnId: "", source: saySource },
+    say: { final: sayFinal, buffer: "", live: false, turnId: "", source: saySource, lowConfidence: sayLow },
     tabs,
     activeTab: first ?? "notes",
   }));
@@ -1000,6 +1032,7 @@ export function initOverlay(): () => void {
         buffer: "",
         turnId: turnId || s.say.turnId,
         source: turnId ? (s.memoryByTurn[turnId] ?? null) : null,
+        lowConfidence: false,
       },
       sayError: null,
     }));
@@ -1016,20 +1049,23 @@ export function initOverlay(): () => void {
         live: true,
         turnId: turnId || s.say.turnId,
         source: turnId ? (s.memoryByTurn[turnId] ?? null) : s.say.source,
+        lowConfidence: false,
       },
       sayError: null,
     }));
   });
   add("transcription-llm-response", (payload: LlmResponsePayload) => {
     const turnId = String(payload?.messageId ?? "");
+    const stripped = stripUnsureMarker(payload?.response ? String(payload.response) : "");
     set((s) => ({
       ...s,
       say: {
-        final: payload?.response ? String(payload.response) : "",
+        final: stripped.text,
         buffer: "",
         live: false,
         turnId: turnId || s.say.turnId,
         source: turnId ? (s.memoryByTurn[turnId] ?? null) : s.say.source,
+        lowConfidence: isLowConfidence(payload?.confidence, stripped.low),
       },
       sayError: null,
     }));
@@ -1058,6 +1094,7 @@ export function initOverlay(): () => void {
           loading: true,
           turnId,
           source: turnId ? (s.memoryByTurn[turnId] ?? null) : null,
+          lowConfidence: false,
         },
       },
       activeTab: name,
@@ -1092,7 +1129,11 @@ export function initOverlay(): () => void {
     const turnId = String(payload?.metadata?.turnId ?? "");
     set((s) => {
       const tab = s.tabs[name];
-      let content = payload.content ? String(payload.content) : tab.streamed;
+      const stripped = stripUnsureMarker(
+        payload.content ? String(payload.content) : tab.streamed,
+      );
+      let content = stripped.text;
+      const lowConfidence = isLowConfidence(payload.confidence, stripped.low);
       const paged = content.match(
         /^((?:[^\n]*›[^\n]*\n\n)?)([^\n]+?)\s+\((\d+)\/(\d+)\)\s*\n/,
       );
@@ -1116,6 +1157,7 @@ export function initOverlay(): () => void {
             section,
             turnId: turnId || tab.turnId,
             source: turnId ? (s.memoryByTurn[turnId] ?? null) : tab.source,
+            lowConfidence,
           },
         },
         activeTab: name,

@@ -1079,6 +1079,7 @@ fn meeting_from_cloud(cloud: &CloudMeeting, folder: String, now: u64) -> Meeting
                 .and_then(parse_rfc3339_millis)
                 .unwrap_or(created),
             sources: Vec::new(),
+            confidence: None,
         });
     }
     Meeting {
