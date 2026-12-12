@@ -11,7 +11,7 @@ export function Card({ className, children, ...props }: CardProps): React.ReactE
   return (
     <div
       className={cn(
-        "relative flex flex-col rounded-[20px] border border-border bg-card text-card-foreground",
+        "relative flex flex-col rounded-[20px] border border-border bg-card text-card-foreground transition-shadow duration-150 ease-out hover:shadow-sm",
         className,
       )}
       {...props}

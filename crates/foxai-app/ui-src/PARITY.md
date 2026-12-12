@@ -119,22 +119,25 @@ needs Node.
 | Transcript (heard, latest line) | overlay.js `upsertTurn`/`renderHeard` | `state/overlay.ts` + `MeetingRoute.tsx` |
 | Notes / Assist modes | overlay.js `applyMeetingMode` | `state/overlay.ts` + `StatusBar.tsx` mode dropdown + `ModeToast.tsx` |
 | Screenshot toast | overlay.js `toast` | `StatusBar.tsx` camera badge |
-| Sign-in flow (device code) | overlay.js `buildSignIn`, settings-view.js | `SignInPanel.tsx`, `SettingsRoute.tsx` `AccountSection` |
+| Sign-in flow (device code) | overlay.js `buildSignIn`, settings-view.js | `SignInPanel.tsx`, `SignedOutScreen.tsx`; the Settings account section in `SettingsRoute.tsx` `AccountSection` |
+| Signed-out window | overlay.js sign-in card | `SignedOutScreen.tsx` — the only thing shown while signed out, gated in `App.tsx` |
+| Signed-in shell + sidebar | **new** | `AppShell.tsx` + `ui/DrillSidebar.tsx`; pages in `shell/{HomePage,SeriesPage,MeetingsPage}.tsx` |
+| Drill-in sidebar navigation | **new** | `ui/DrillSidebar.tsx` (a stack of panels, no nested sidebar) |
+| Home, Series and Meetings pages | overlay.js `renderMeetings` | `AppShell.tsx` distributes the old `HomeRoute` content into `shell/HomePage.tsx`, `shell/SeriesPage.tsx` and `shell/MeetingsPage.tsx`; rows in `MeetingList.tsx` |
 | Edge-state cards | overlay.js `buildCard`/`buildActions` | `Cards.tsx` |
 | Permission checklist | overlay.js `buildPermissions` | `Cards.tsx` `PermissionsChecklist` |
-| Home: meetings list + folders | overlay.js `renderMeetings` | `HomeRoute.tsx` |
-| Folder picker dialog | overlay.js `renderFolderPicker` | `HomeRoute.tsx` `FolderPickerDialog` |
+| Series picker dialog | overlay.js `renderFolderPicker` | `MeetingList.tsx` `SeriesPickerDialog` |
 | Save-as-folder panel | overlay.js `openSaveFolder` | `MeetingRoute.tsx` `SaveFolderPanel` |
 | Help / shortcut list | overlay.js `showHelp` | `MeetingRoute.tsx` `HelpPanel` |
 | Answer detail tabs + sections | overlay.js `renderTab`/`renderSections` | `MeetingRoute.tsx` + `ui/Tabs.tsx` + `ui/SegmentedControl.tsx` |
 | Detail auto-fit font size | overlay.js `fitDetails` | `MeetingRoute.tsx` `useFitDetails` |
-| Settings sections | settings-view.js `buildSkeleton` | `SettingsRoute.tsx` + `ui/Sidebar.tsx` |
+| Settings sections | settings-view.js `buildSkeleton` | `SettingsRoute.tsx` (form) + `AppShell.tsx` `SETTINGS_SECTIONS` (the drill-in sidebar) |
 | Settings fields (toggle/select/path/text/slider) | settings-view.js | `SettingsRoute.tsx` |
 | Folder memory switches | settings-view.js `fieldFolderMemory` | `SettingsRoute.tsx` `FolderMemory` |
 | Account card (email, credits, add credits, sign out) | settings-view.js `renderAccount` | `SettingsRoute.tsx` `AccountSection` + `CreditsSummary` |
 | Privacy notice card | settings-view.js `renderAccount` | `SettingsRoute.tsx` `AccountSection` |
 | Status line | settings-view.js `setStatus` | `state/settings.ts` + `SettingsRoute.tsx` |
-| Icons (Lucide, 1.75 stroke) | `icons.js` | `lucide-react` used directly in components |
+| Icons (1.75 stroke; the AI mark) | `icons.js` | `lucide-react` used directly in components; the AI mark is `ui/AiMark.tsx` |
 | Tauri bridge (`invoke`/`listen`/clipboard) | `bridge.js` | `lib/bridge.ts` |
 | `escapeHtml` / `attachCopy` | `dom-helpers.js` | `lib/pretty.ts`, `lib/markdown.tsx` |
 | Design tokens | `theme.css` | `styles/globals.css` (copied from fox-site `app/globals.css`) |
@@ -149,6 +152,14 @@ needs Node.
 - The old `overlay.html` static markup (brand logo, breadcrumb, toolbar, cards,
   folder picker, save-folder panel, tabs) is now the React tree in
   `components/`.
+- **Naming**: the UI calls a meeting group a **Series** everywhere (a recurring
+  meeting that remembers earlier meetings). The data and field names are
+  unchanged (`folder`, `folderId`, `folderAuto`), only the text the user sees.
+- **Shell**: while signed out the window is only the sign-in screen
+  (`SignedOutScreen.tsx`). Once signed in, browsing (Home, Series, Meetings and
+  Settings) is the `AppShell` sidebar; the live meeting keeps the full-width
+  `MeetingRoute`. Settings is still the real `settings` route, so the CLI, the
+  tray and `reveal-section` reach it unchanged.
 - `finalclues`-style wording (the `fclues` command hint) is unchanged.
 - **Manual listen chooser**: the call-prompt card (`CallPrompt.tsx`, the
   `meeting_dismiss_prompt` command and the `call` overlay state) is reused when

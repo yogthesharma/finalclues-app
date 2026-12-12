@@ -90,7 +90,7 @@ function SaveFolderPanel(): React.ReactElement | null {
       inputRef.current?.focus();
       return;
     }
-    void saveAsFolder(value).catch((err) => setError(`Could not save the folder: ${err}`));
+    void saveAsFolder(value).catch((err) => setError(`Could not save the series: ${err}`));
   };
 
   return (
@@ -99,17 +99,17 @@ function SaveFolderPanel(): React.ReactElement | null {
       className="flex shrink-0 flex-col gap-3 rounded-[16px] border border-border bg-muted/65 p-4 shadow-lg"
     >
       <h2 id="save-folder-title" className="font-heading text-xl leading-tight font-medium">
-        Save as folder
+        Save as series
       </h2>
       <p className="text-sm text-muted-foreground">
-        Name this meeting's folder. Nothing moves; it becomes visible on Home.
+        Name this meeting's series. Nothing moves; it becomes visible under Series.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Input
           ref={inputRef}
           value={name}
-          placeholder="Folder name"
-          aria-label="Folder name"
+          placeholder="Series name"
+          aria-label="Series name"
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") {

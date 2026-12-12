@@ -31,7 +31,7 @@ export function IconButton({
       aria-label={label}
       data-tooltip={tooltip ?? label}
       className={cn(
-        "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent text-muted-foreground outline-none transition-[background-color,border-color,color] duration-150 ease-out hover:border-border hover:bg-muted hover:text-foreground active:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64",
+        "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-transparent text-muted-foreground outline-none transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-border hover:bg-muted hover:text-foreground active:scale-[0.98] active:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64",
         size === "md" ? "size-7" : "size-6",
         className,
       )}

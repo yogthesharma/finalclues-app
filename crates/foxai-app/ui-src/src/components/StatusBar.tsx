@@ -12,7 +12,6 @@ import {
   NotebookText,
   PencilLine,
   Settings,
-  Sparkles,
   Trash2,
   Wallet,
   Wifi,
@@ -41,6 +40,7 @@ import {
   useOverlay,
 } from "../state/overlay";
 import { Badge } from "./ui/Badge";
+import { AiMark } from "./ui/AiMark";
 import { IconButton } from "./ui/IconButton";
 import { Menu } from "./ui/Menu";
 import { VisuallyHidden } from "./VisuallyHidden";
@@ -223,13 +223,13 @@ export function StatusBar(): React.ReactElement {
               notes ? (
                 <PencilLine size={14} strokeWidth={1.75} aria-hidden="true" />
               ) : (
-                <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
+                <AiMark size={14} />
               )
             }
             items={[
               {
                 label: "Assist — live answers",
-                icon: <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />,
+                icon: <AiMark size={14} />,
                 onSelect: () => switchMode("assist"),
               },
               {
@@ -384,7 +384,7 @@ export function StatusBar(): React.ReactElement {
           </IconButton>
         )}
         {inMeeting && overlay.meeting?.folderAuto && (
-          <IconButton label="Save as folder" onClick={openSaveFolder}>
+          <IconButton label="Save as series" onClick={openSaveFolder}>
             <Folder size={16} strokeWidth={1.75} aria-hidden="true" />
           </IconButton>
         )}

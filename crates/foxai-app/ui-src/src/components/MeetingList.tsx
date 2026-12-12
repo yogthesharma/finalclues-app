@@ -3,16 +3,14 @@ import { useEffect, useRef, useState } from "react";
 
 import { cn } from "../lib/cn";
 import { formatDate } from "../lib/format";
-import type { Folder as FolderType, Meeting } from "../lib/types";
+import type { Folder as Series, Meeting } from "../lib/types";
 import {
   closeFolderPicker,
-  createFolder,
   createFolderAndStart,
   deleteFolder,
   deleteMeeting,
   folderPickerStore,
   moveMeeting,
-  openFolderPicker,
   openMeeting,
   renameFolder,
   renameMeeting,
@@ -25,7 +23,14 @@ import { Button } from "./ui/Button";
 import { IconButton } from "./ui/IconButton";
 import { Input } from "./ui/Input";
 
-type Editing =
+/**
+ * The meeting list pieces shared by the Home, Series and Meetings pages. The
+ * UI calls a meeting group a "Series" (the data still calls it a folder), and
+ * the inline rename/delete rows are the same everywhere so editing behaves
+ * identically wherever a meeting or a Series is listed.
+ */
+
+export type Editing =
   | { type: "meeting"; id: string }
   | { type: "folder"; id: string }
   | { type: "save-folder"; meeting: Meeting }
@@ -34,7 +39,7 @@ type Editing =
   | { type: "confirm-folder"; id: string }
   | null;
 
-function InlineEditor({
+export function InlineEditor({
   value,
   placeholder,
   onSave,
@@ -87,7 +92,7 @@ function InlineEditor({
   );
 }
 
-function InlineConfirm({
+export function InlineConfirm({
   question,
   onConfirm,
   onCancel,
@@ -111,14 +116,15 @@ function InlineConfirm({
   );
 }
 
-function MeetingRow({
+/** One meeting row with its Series picker and rename/delete controls. */
+export function MeetingRow({
   meeting,
   folders,
   editing,
   setEditing,
 }: {
   meeting: Meeting;
-  folders: FolderType[];
+  folders: Series[];
   editing: Editing;
   setEditing: (editing: Editing) => void;
 }): React.ReactElement {
@@ -161,7 +167,7 @@ function MeetingRow({
       <div className="meeting-row flex items-center gap-2 rounded-[12px] border border-border bg-muted/45 px-2 py-1">
         <InlineEditor
           value={meeting.folderName || meeting.title || ""}
-          placeholder="Folder name"
+          placeholder="Series name"
           onSave={(name) => {
             setEditing(null);
             void saveMeetingAsFolder(meeting.id, name).catch((error) =>
@@ -181,7 +187,7 @@ function MeetingRow({
   return (
     <div
       className={cn(
-        "meeting-row flex items-center gap-2 rounded-[12px] border border-border bg-muted/45 px-2 py-1 transition-colors hover:border-input hover:bg-muted/65",
+        "meeting-row flex items-center gap-2 rounded-[12px] border border-border bg-muted/45 px-2 py-1 transition-[color,background-color,border-color,box-shadow] duration-150 hover:border-input hover:bg-muted/65 hover:shadow-sm",
         editingThis && "ring-1 ring-ring",
       )}
     >
@@ -199,12 +205,12 @@ function MeetingRow({
       </button>
       <div className="meeting-actions flex shrink-0 items-center gap-1">
         <select
-          aria-label={`Folder for ${meeting.title || "this meeting"}`}
+          aria-label={`Series for ${meeting.title || "this meeting"}`}
           value={meeting.folderAuto ? "" : meeting.folderId || ""}
           onChange={(event) => moveMeeting(meeting.id, event.target.value || null)}
           className="max-w-[110px] rounded-[10px] border border-input bg-muted/65 px-1 py-0.5 text-xs text-muted-foreground"
         >
-          <option value="">Automatic folder</option>
+          <option value="">Automatic series</option>
           {folders.map((folder) => (
             <option key={folder.id} value={folder.id}>
               {folder.name}
@@ -213,11 +219,11 @@ function MeetingRow({
         </select>
         {meeting.folderAuto && (
           <IconButton
-            label="Save as folder"
+            label="Save as series"
             size="sm"
             onClick={() => setEditing({ type: "save-folder", meeting })}
           >
-            <Folder size={14} strokeWidth={1.75} aria-hidden="true" />
+            <Folder size={16} strokeWidth={1.75} aria-hidden="true" />
           </IconButton>
         )}
         <IconButton
@@ -225,30 +231,51 @@ function MeetingRow({
           size="sm"
           onClick={() => setEditing({ type: "meeting", id: meeting.id })}
         >
-          <Pencil size={14} strokeWidth={1.75} aria-hidden="true" />
+          <Pencil size={16} strokeWidth={1.75} aria-hidden="true" />
         </IconButton>
         <IconButton
           label="Delete meeting"
           size="sm"
           onClick={() => setEditing({ type: "confirm-meeting", id: meeting.id })}
         >
-          <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
+          <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
         </IconButton>
       </div>
     </div>
   );
 }
 
-function GroupSection({
+/** A compact, read-only meeting row for the Home overview. */
+export function MeetingSummaryRow({ meeting }: { meeting: Meeting }): React.ReactElement {
+  const bits = [formatDate(meeting.created)];
+  if (meeting.turns) bits.push(`${meeting.turns} ${meeting.turns === 1 ? "turn" : "turns"}`);
+  return (
+    <button
+      type="button"
+      onClick={() => void openMeeting(meeting.id)}
+      className="meeting-summary flex w-full cursor-pointer flex-col items-start gap-px rounded-[12px] border border-border bg-muted/45 px-3 py-2 text-left outline-none transition-[box-shadow,border-color,background-color] duration-150 hover:border-input hover:bg-muted/65 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span className="max-w-full truncate text-sm font-semibold text-foreground">
+        {meeting.title || "Meeting"}
+      </span>
+      <span className="max-w-full truncate text-sm text-muted-foreground tabular-nums">
+        {bits.filter(Boolean).join(" · ")}
+      </span>
+    </button>
+  );
+}
+
+/** A group of meetings: one Series, or the quick meetings when `folder` is null. */
+export function GroupSection({
   folder,
   items,
   folders,
   editing,
   setEditing,
 }: {
-  folder: FolderType | null;
+  folder: Series | null;
   items: Meeting[];
-  folders: FolderType[];
+  folders: Series[];
   editing: Editing;
   setEditing: (editing: Editing) => void;
 }): React.ReactElement {
@@ -262,7 +289,7 @@ function GroupSection({
         {editingHead && folder ? (
           <InlineEditor
             value={folder.name}
-            placeholder="Folder name"
+            placeholder="Series name"
             onSave={(name) => {
               setEditing(null);
               renameFolder(folder.id, name);
@@ -271,7 +298,7 @@ function GroupSection({
           />
         ) : confirmingHead && folder ? (
           <InlineConfirm
-            question="Delete this folder? Its meetings stay in automatic folders."
+            question="Delete this series? Its meetings stay in automatic series."
             onConfirm={() => {
               setEditing(null);
               deleteFolder(folder.id);
@@ -291,18 +318,18 @@ function GroupSection({
             {folder && (
               <div className="meeting-group-actions flex shrink-0 items-center gap-1">
                 <IconButton
-                  label="Rename folder"
+                  label="Rename series"
                   size="sm"
                   onClick={() => setEditing({ type: "folder", id: folder.id })}
                 >
-                  <Pencil size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <Pencil size={16} strokeWidth={1.75} aria-hidden="true" />
                 </IconButton>
                 <IconButton
-                  label="Delete folder"
+                  label="Delete series"
                   size="sm"
                   onClick={() => setEditing({ type: "confirm-folder", id: folder.id })}
                 >
-                  <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
                 </IconButton>
               </div>
             )}
@@ -311,7 +338,7 @@ function GroupSection({
       </div>
       {items.length === 0 ? (
         <p className="px-2 pb-1 text-sm text-muted-foreground">
-          {folder ? "No meetings in this folder yet." : "Quick meetings appear here."}
+          {folder ? "No meetings in this series yet." : "Quick meetings appear here."}
         </p>
       ) : (
         items.map((meeting) => (
@@ -328,114 +355,42 @@ function GroupSection({
   );
 }
 
-/** The home route: the meetings list and the two ways to start a meeting. */
-export function HomeRoute(): React.ReactElement {
-  const meetings = useOverlay((s) => s.meetings);
-  const homeError = useOverlay((s) => s.homeError);
-  const [editing, setEditing] = useState<Editing>(null);
-
-  const folders = (meetings.folders ?? []).slice().sort((a, b) =>
-    String(a.name ?? "").localeCompare(String(b.name ?? "")),
-  );
-  const list = Array.isArray(meetings.meetings) ? meetings.meetings : [];
-  const visibleIds = new Set(folders.map((folder) => folder.id));
-  const quick = list.filter(
-    (meeting) => meeting.folderAuto || !visibleIds.has(meeting.folderId ?? ""),
-  );
-
+/** A Series row for the Series page and the sidebar: name, count, open chevron. */
+export function SeriesRow({
+  series,
+  count,
+  onOpen,
+  startInSeries,
+}: {
+  series: Series;
+  count: number;
+  onOpen: () => void;
+  startInSeries: () => void;
+}): React.ReactElement {
   return (
-    <section aria-label="Meetings" className="route-home flex flex-col gap-3 overflow-y-auto pr-1">
-      <div className="flex shrink-0 items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="font-heading text-xl leading-tight font-medium">Meetings</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Quick meetings start right away. Folder meetings keep related calls together.
-          </p>
-        </div>
-        <div className="home-actions flex shrink-0 flex-wrap items-center justify-end gap-2">
-          <Button variant="primary" onClick={() => void startMeeting(null)}>
-            <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
-            Quick meeting
-          </Button>
-          <Button
-            variant="secondary"
-            aria-haspopup="dialog"
-            data-tooltip="Pick or create a folder, then start a meeting in it"
-            onClick={openFolderPicker}
-          >
-            <Folder size={14} strokeWidth={1.75} aria-hidden="true" />
-            Folder meeting
-          </Button>
-        </div>
-      </div>
-
-      <FolderPickerDialog />
-
-      {list.length === 0 && (
-        <div className="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center">
-          <div className="empty-media grid size-9 place-items-center rounded-[10px] border border-border bg-muted/65 text-foreground shadow-sm">
-            <Calendar size={18} strokeWidth={1.75} aria-hidden="true" />
-          </div>
-          <p className="font-heading text-lg font-medium">No meetings yet</p>
-          <p className="max-w-[34ch] text-sm text-muted-foreground">
-            Press <strong>Quick meeting</strong> (or <code>fclues listen</code>) to start one.
-          </p>
-        </div>
-      )}
-
-      {homeError && (
-        <p role="alert" className="text-sm text-destructive">
-          {homeError}
-        </p>
-      )}
-
-      <div aria-live="polite" className="flex flex-col gap-3">
-        {editing?.type === "new-folder" && (
-          <InlineEditor
-            value=""
-            placeholder="Folder name"
-            onSave={(name) => {
-              setEditing(null);
-              createFolder(name);
-            }}
-            onCancel={() => setEditing(null)}
-          />
-        )}
-        {quick.length > 0 && (
-          <GroupSection
-            folder={null}
-            items={quick}
-            folders={folders}
-            editing={editing}
-            setEditing={setEditing}
-          />
-        )}
-        {folders.map((folder) => (
-          <GroupSection
-            key={folder.id}
-            folder={folder}
-            items={list.filter(
-              (meeting) => !meeting.folderAuto && meeting.folderId === folder.id,
-            )}
-            folders={folders}
-            editing={editing}
-            setEditing={setEditing}
-          />
-        ))}
-      </div>
-
-      <div className="flex shrink-0 gap-2">
-        <Button variant="secondary" onClick={() => setEditing({ type: "new-folder" })}>
-          <Folder size={14} strokeWidth={1.75} aria-hidden="true" />
-          New folder
-        </Button>
-      </div>
-    </section>
+    <div className="flex items-center gap-2 rounded-[12px] border border-border bg-muted/45 px-2 py-1 transition-[color,background-color,border-color,box-shadow] duration-150 hover:border-input hover:bg-muted/65 hover:shadow-sm">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Folder size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+          {series.name || "Series"}
+        </span>
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+          {count}
+        </span>
+      </button>
+      <IconButton label={`Start a meeting in ${series.name || "this series"}`} size="sm" onClick={startInSeries}>
+        <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+      </IconButton>
+    </div>
   );
 }
 
-/** The "Folder meeting" dialog: pick a folder or name a new one. */
-export function FolderPickerDialog(): React.ReactElement | null {
+/** The "Series meeting" dialog: pick a Series or name a new one. */
+export function SeriesPickerDialog(): React.ReactElement | null {
   const [isOpen, setIsOpen] = useState(false);
   const [name, setName] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -463,7 +418,7 @@ export function FolderPickerDialog(): React.ReactElement | null {
     <div
       role="dialog"
       aria-modal="true"
-      aria-labelledby="folder-picker-title"
+      aria-labelledby="series-picker-title"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -472,13 +427,18 @@ export function FolderPickerDialog(): React.ReactElement | null {
       }}
       className="flex flex-col gap-3 rounded-[16px] border border-border bg-muted/65 p-4 shadow-lg"
     >
-      <h2 id="folder-picker-title" className="font-heading text-xl leading-tight font-medium">
-        Start a folder meeting
+      <h2 id="series-picker-title" className="font-heading text-xl leading-tight font-medium">
+        Series or quick meeting?
       </h2>
       <p className="text-sm text-muted-foreground">
-        Pick a folder or name a new one. Its meetings stay grouped together.
+        Pick a series or name a new one. Its meetings stay grouped together and
+        it remembers earlier ones.
       </p>
-      <div className="folder-picker-list flex max-h-42 flex-col gap-1 overflow-y-auto" role="group" aria-label="Folders">
+      <div
+        className="folder-picker-list flex max-h-42 flex-col gap-1 overflow-y-auto"
+        role="group"
+        aria-label="Series"
+      >
         {folders.map((folder) => {
           const count = list.filter(
             (meeting) => !meeting.folderAuto && meeting.folderId === folder.id,
@@ -490,7 +450,7 @@ export function FolderPickerDialog(): React.ReactElement | null {
               onClick={() => void startMeeting(folder.id)}
               className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-[10px] border border-border bg-muted/45 px-2 text-left text-sm font-medium outline-none hover:border-input hover:bg-muted/65 focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Folder size={14} strokeWidth={1.75} aria-hidden="true" />
+              <Folder size={16} strokeWidth={1.75} aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate">{folder.name}</span>
               <span className="text-xs text-muted-foreground">{count}</span>
             </button>
@@ -498,14 +458,14 @@ export function FolderPickerDialog(): React.ReactElement | null {
         })}
       </div>
       {folders.length === 0 && (
-        <p className="text-sm text-muted-foreground">No folders yet. Create one below.</p>
+        <p className="text-sm text-muted-foreground">No series yet. Create one below.</p>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Input
           ref={inputRef}
           value={name}
-          placeholder="New folder name"
-          aria-label="New folder name"
+          placeholder="New series name"
+          aria-label="New series name"
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -523,6 +483,10 @@ export function FolderPickerDialog(): React.ReactElement | null {
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <Button variant="primary" onClick={() => void startMeeting(null)}>
+          <Calendar size={16} strokeWidth={1.75} aria-hidden="true" />
+          Quick meeting instead
+        </Button>
         <Button variant="secondary" onClick={closeFolderPicker}>
           Cancel
         </Button>
