@@ -944,6 +944,12 @@ pub fn meeting_dismiss_prompt(session: tauri::State<'_, Arc<Session>>) {
     session.dismiss_call();
 }
 
+/// Keep a silent meeting going: restart the silence clock and clear the prompt.
+#[tauri::command]
+pub fn meeting_keep_going(session: tauri::State<'_, Arc<Session>>) {
+    session.silence_keep_going();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

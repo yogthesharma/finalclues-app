@@ -128,10 +128,13 @@ the file only contains some of them.
 | `account.site_url` | string | `https://finalclues.com` | website base URL for the account page and `finalclues buy` |
 | `account.device_id` | string | `""` | device id assigned at login (written automatically) |
 | `account.email` | string | `""` | email cached at login for `finalclues status` |
-| `meeting.folder_mode` | string | `"notes"` | default mode for Folder meetings (`notes` or `assist`) |
+| `meeting.folder_mode` | string | `"assist"` | default mode for Series meetings (`notes` or `assist`) |
 | `meeting.quick_mode` | string | `"assist"` | default mode for Quick meetings (`notes` or `assist`) |
+| `meeting.silence_prompt_minutes` | int | `3` | offer to end the meeting after this many silent minutes (`0` disables the prompt) |
+| `meeting.silence_end_minutes` | int | `10` | end the meeting after this many silent minutes (`0` never ends it) |
 | `voice.capture_mic` | bool | `true` | capture the microphone as well as system audio |
 | `voice.programming_language` | string | `"python"` | preferred language for answers |
+| `voice.spoken_language` | string | `"en"` | language spoken in meetings (ISO-639-1, or `auto` to detect) |
 | `voice.auto_screenshot` | bool | `true` | allow screenshots when a question refers to the screen |
 | `voice.stt_keyterms` | list of string | `[]` | terms to bias speech recognition towards |
 | `project.workspace_dir` | string | `""` | folder shared as project mode; empty disables it |

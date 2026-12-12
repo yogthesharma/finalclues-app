@@ -195,13 +195,22 @@ pub fn project_view_frame(command: &str) -> Value {
 }
 
 /// `voice.start`: begin listening to the other side of the call.
-pub fn voice_start_frame() -> Value {
-    json!({ "type": "voice.start", "id": next_id("voice") })
+///
+/// `language` is the ISO-639-1 code the user speaks (`"en"`, `"hi"`, …) or
+/// `"auto"` to let the server detect it. An empty value omits the field so the
+/// server applies its own default (`"en"`).
+pub fn voice_start_frame(language: &str) -> Value {
+    let mut frame = json!({ "type": "voice.start", "id": next_id("voice") });
+    let language = language.trim();
+    if !language.is_empty() {
+        frame["language"] = Value::from(language);
+    }
+    frame
 }
 
 /// Meeting mode for a Quick (interview assistant) meeting.
 pub const MODE_ASSIST: &str = "assist";
-/// Meeting mode for a Folder (recurring notes) meeting.
+/// Meeting mode for a Series (recurring meetings) meeting.
 pub const MODE_NOTES: &str = "notes";
 
 /// A live meeting's mode (fox-realtime "Notes and Assist modes").
@@ -264,7 +273,7 @@ pub struct MeetingStart<'a> {
     pub title: &'a str,
     /// Detected call app (`zoom`, …), empty when the meeting was started by hand.
     pub source_app: &'a str,
-    /// `"assist"` for Quick meetings, `"notes"` for Folder meetings.
+    /// `"assist"` for Quick meetings, `"notes"` for Series meetings.
     pub mode: &'a str,
     /// Per-folder memory; `false` disables all C9 ingest for the session.
     pub memory: bool,
@@ -315,10 +324,10 @@ pub fn chat_ask_frame(id: &str, text: &str) -> Value {
 /// The frames a meeting start sends, in order: `meeting.start` first, then
 /// `voice.start` when the meeting will listen. A server that ignores
 /// `meeting.start` still sees a normal `voice.start`.
-pub fn meeting_begin_frames(start: &MeetingStart<'_>, listen: bool) -> Vec<Value> {
+pub fn meeting_begin_frames(start: &MeetingStart<'_>, listen: bool, language: &str) -> Vec<Value> {
     let mut frames = vec![meeting_start_frame(start)];
     if listen {
-        frames.push(voice_start_frame());
+        frames.push(voice_start_frame(language));
     }
     frames
 }
@@ -671,11 +680,23 @@ mod tests {
         assert_eq!(session_reset_frame()["type"], "session.reset");
         assert_eq!(window_undo_frame()["type"], "window.undo");
         assert_eq!(project_view_frame("next_file")["command"], "next_file");
-        assert_eq!(voice_start_frame()["type"], "voice.start");
+        assert_eq!(voice_start_frame("en")["type"], "voice.start");
         assert_eq!(voice_stop_frame()["type"], "voice.stop");
         assert_eq!(dictation_start_frame()["type"], "dictation.start");
         assert_eq!(dictation_stop_frame()["type"], "dictation.stop");
         assert_eq!(error_capture_frame(b"png")["type"], "error.capture");
+    }
+
+    #[test]
+    fn voice_start_carries_the_spoken_language_unless_empty() {
+        let frame = voice_start_frame("hi");
+        assert_eq!(frame["type"], "voice.start");
+        assert_eq!(frame["language"], "hi");
+        // `auto` is passed through so the server can detect the language.
+        assert_eq!(voice_start_frame("auto")["language"], "auto");
+        // An empty value omits the field so the server keeps its default.
+        assert!(voice_start_frame("").get("language").is_none());
+        assert!(voice_start_frame("   ").get("language").is_none());
     }
 
     /// Prints one of each client frame, to check against the server's parser.
@@ -699,7 +720,7 @@ mod tests {
             project_view_frame("next_file"),
             meeting_start_frame(&start),
             meeting_end_frame(),
-            voice_start_frame(),
+            voice_start_frame("en"),
             voice_stop_frame(),
             dictation_start_frame(),
             dictation_stop_frame(),
@@ -759,10 +780,11 @@ mod tests {
             mode: MODE_ASSIST,
             memory: true,
         };
-        let frames = meeting_begin_frames(&start, true);
+        let frames = meeting_begin_frames(&start, true, "en");
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0]["type"], "meeting.start");
         assert_eq!(frames[1]["type"], "voice.start");
+        assert_eq!(frames[1]["language"], "en");
         assert!(
             frames[0]["id"].as_str().unwrap().starts_with("meeting-"),
             "meeting.start carries its own request id"
@@ -773,7 +795,7 @@ mod tests {
         );
 
         // A meeting that starts without listening sends only meeting.start.
-        let frames = meeting_begin_frames(&start, false);
+        let frames = meeting_begin_frames(&start, false, "en");
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0]["type"], "meeting.start");
     }

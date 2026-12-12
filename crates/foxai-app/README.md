@@ -72,7 +72,7 @@ Logs go to `<data>/logs/app.log` — the file `finalclues logs` tails — via `t
 
 | Label | Page | Behaviour |
 |---|---|---|
-| `overlay` | `overlay.html` | The only window: one transparent, undecorated, always-on-top window, horizontally centred near the top of the monitor under the cursor, skipped from the taskbar, shown on all workspaces, hidden from screen capture (`content_protected`), and click-through over the live meeting only (like the legacy overlay). It holds three mutually exclusive routes: **home** (Quick meeting / Folder meeting and the meetings list), **meeting** (the live overlay, or a saved meeting opened read-only) and **settings**. The glass/opacity look applies to the live meeting route only; home, settings and a saved meeting are fully solid and take the whole mouse. Home and settings make the window focusable, and a saved meeting does too; the live meeting is non-focusable except while naming a folder with "Save as folder". |
+| `overlay` | `overlay.html` | The only window: one transparent, undecorated, always-on-top window, horizontally centred near the top of the monitor under the cursor, skipped from the taskbar, shown on all workspaces, hidden from screen capture (`content_protected`), and click-through over the live meeting only (like the legacy overlay). It holds three mutually exclusive routes: **home** (Quick meeting / Series meeting and the meetings list), **meeting** (the live overlay, or a saved meeting opened read-only) and **settings**. The glass/opacity look applies to the live meeting route only; home, settings and a saved meeting are fully solid and take the whole mouse. Home and settings make the window focusable, and a saved meeting does too; the live meeting is non-focusable except while naming a series with "Save as series". |
 
 Settings, permissions, the shortcut list, sign-in and the privacy notice are
 views inside this window. Settings edits `config.toml` (the same file as
@@ -114,8 +114,8 @@ Top to bottom:
 
 ### Notes and Assist
 
-Every live meeting has a mode. Quick meetings start in **Assist** (live answers)
-and Folder meetings in **Notes** (transcription only); Settings → Meeting sets
+Every live meeting has a mode. Quick and Series meetings both start in
+**Assist** (live answers); Settings → Meeting sets
 both defaults. The compact mode button in the status bar and the
 `toggle_mode` shortcut (default `Ctrl+Alt+A`) send `meeting.mode`; the server's
 `meeting.mode` echo is the source of truth for the button, the status tooltip
@@ -241,11 +241,11 @@ the single overlay replaces both.
    started with `--settings`); with `--settings` it opens the settings window.
 7. The menu-bar tray icon offers Show/Hide overlay, Start/Stop listening (its
    label follows the voice state), Settings…, Account page and Quit.
-8. On Home, **Quick meeting** starts a meeting in a hidden automatic folder and
-   **Folder meeting** opens the in-window picker (choose or create a folder,
+8. On Home, **Quick meeting** starts a meeting in a hidden automatic series and
+   **Series meeting** opens the in-window picker (choose or create a series,
    then start). Home, Settings and a saved meeting are solid; only the live
-   meeting is translucent and click-through. **Save as folder** on a quick
-   meeting names its automatic folder and makes it visible.
+   meeting is translucent and click-through. **Save as series** on a quick
+   meeting names its automatic series and makes it visible.
 
 `tests/` run headless (no window is created). `tests/fixtures/sample-session.jsonl`
 is a short realistic session (transcript, a streamed answer, and one primary

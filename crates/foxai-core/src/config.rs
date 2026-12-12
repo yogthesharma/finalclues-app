@@ -252,7 +252,7 @@ pub const KEYS: &[KeySpec] = &[
     KeySpec {
         path: "meeting.folder_mode",
         kind: ValueKind::String,
-        description: "default mode for Folder meetings (`notes` or `assist`)",
+        description: "default mode for Series meetings (`notes` or `assist`)",
     },
     KeySpec {
         path: "meeting.quick_mode",
@@ -262,7 +262,17 @@ pub const KEYS: &[KeySpec] = &[
     KeySpec {
         path: "meeting.ask_on_listen",
         kind: ValueKind::Bool,
-        description: "ask folder or quick meeting before listening when no meeting is active",
+        description: "ask series or quick meeting before listening when no meeting is active",
+    },
+    KeySpec {
+        path: "meeting.silence_prompt_minutes",
+        kind: ValueKind::Int,
+        description: "minutes of silence before offering to end the meeting (0 disables the prompt)",
+    },
+    KeySpec {
+        path: "meeting.silence_end_minutes",
+        kind: ValueKind::Int,
+        description: "minutes of silence before ending the meeting automatically (0 never)",
     },
     KeySpec {
         path: "voice.capture_mic",
@@ -273,6 +283,11 @@ pub const KEYS: &[KeySpec] = &[
         path: "voice.programming_language",
         kind: ValueKind::String,
         description: "preferred programming language for answers",
+    },
+    KeySpec {
+        path: "voice.spoken_language",
+        kind: ValueKind::String,
+        description: "Language you speak in meetings (en, hi, es…; auto to detect)",
     },
     KeySpec {
         path: "voice.auto_screenshot",
@@ -317,7 +332,7 @@ pub const KEYS: &[KeySpec] = &[
     KeySpec {
         path: "ui.suggest_folders",
         kind: ValueKind::Bool,
-        description: "suggest the folder last used for a detected meeting app",
+        description: "suggest the series last used for a detected meeting app",
     },
     KeySpec {
         path: "ui.theme",
@@ -332,7 +347,7 @@ pub const KEYS: &[KeySpec] = &[
     KeySpec {
         path: "memory.acknowledged",
         kind: ValueKind::Bool,
-        description: "the user accepted that folder meetings are stored in their account",
+        description: "the user accepted that series meetings are stored in their account",
     },
 ];
 
@@ -388,21 +403,29 @@ impl Default for AccountConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MeetingConfig {
-    /// Default mode for Folder meetings: `"notes"` or `"assist"`.
+    /// Default mode for Series meetings: `"notes"` or `"assist"`.
     pub folder_mode: String,
     /// Default mode for Quick meetings: `"notes"` or `"assist"`.
     pub quick_mode: String,
-    /// Ask "folder or a quick meeting" before listening when no meeting is
+    /// Ask "series or a quick meeting" before listening when no meeting is
     /// active. `false` restores the immediate quick meeting.
     pub ask_on_listen: bool,
+    /// Minutes of silence in an active meeting before offering to end it
+    /// (`0` disables the prompt).
+    pub silence_prompt_minutes: i64,
+    /// Minutes of silence in an active meeting before ending it automatically
+    /// (`0` never ends it).
+    pub silence_end_minutes: i64,
 }
 
 impl Default for MeetingConfig {
     fn default() -> Self {
         Self {
-            folder_mode: "notes".to_owned(),
+            folder_mode: "assist".to_owned(),
             quick_mode: "assist".to_owned(),
             ask_on_listen: true,
+            silence_prompt_minutes: 3,
+            silence_end_minutes: 10,
         }
     }
 }
@@ -415,6 +438,9 @@ pub struct VoiceConfig {
     pub capture_mic: bool,
     /// Preferred programming language for answers.
     pub programming_language: String,
+    /// Language the user speaks in meetings (ISO-639-1, or `"auto"` to let the
+    /// server detect it).
+    pub spoken_language: String,
     /// Allow FinalClues to take screenshots when the other side refers to the screen.
     pub auto_screenshot: bool,
     /// Terms passed to the speech-to-text provider to improve recognition.
@@ -426,6 +452,7 @@ impl Default for VoiceConfig {
         Self {
             capture_mic: true,
             programming_language: "python".to_owned(),
+            spoken_language: "en".to_owned(),
             auto_screenshot: true,
             stt_keyterms: Vec::new(),
         }
@@ -463,7 +490,7 @@ pub struct UiConfig {
     /// Offer to start a meeting when a call is detected (macOS). The app never
     /// starts recording on its own.
     pub detect_calls: bool,
-    /// Suggest the folder last used for the detected meeting app.
+    /// Suggest the series last used for the detected meeting app.
     pub suggest_folders: bool,
     /// Colour theme: `light` (the default), `dark` or `system`.
     pub theme: String,
@@ -497,7 +524,7 @@ pub struct NoticeConfig {
 #[serde(default)]
 pub struct MemoryConfig {
     /// True after the user explicitly accepted the cloud-memory first-run
-    /// notice. Folder meetings wait for this acknowledgement.
+    /// notice. Series meetings wait for this acknowledgement.
     pub acknowledged: bool,
 }
 
@@ -701,7 +728,17 @@ fn parse_string_list(key: &str, raw: &str) -> Result<Vec<String>, ConfigError> {
 fn validate_value(key: &str, kind: ValueKind, raw: &str) -> Result<Value, ConfigError> {
     match kind {
         ValueKind::Bool => Ok(Value::from(parse_bool(key, raw)?)),
-        ValueKind::Int => Ok(Value::from(parse_int(key, raw)?)),
+        ValueKind::Int => {
+            let number = parse_int(key, raw)?;
+            if key.starts_with("meeting.silence_") && number < 0 {
+                return Err(ConfigError::InvalidValue {
+                    key: key.to_owned(),
+                    expected: "a whole number of minutes, 0 or more",
+                    value: raw.to_owned(),
+                });
+            }
+            Ok(Value::from(number))
+        }
         ValueKind::Float => {
             let number = parse_float(key, raw)?;
             if key == "ui.opacity" && !(0.0..=1.0).contains(&number) {
@@ -851,18 +888,24 @@ device_id = ""
 email = ""
 
 [meeting]
-# Default mode for Folder meetings: "notes" transcribes only, "assist" answers live.
-folder_mode = "notes"
+# Default mode for Series meetings: "assist" answers live, "notes" transcribes only.
+folder_mode = "assist"
 # Default mode for Quick meetings; switch mid-meeting with the toggle_mode shortcut.
 quick_mode = "assist"
-# Ask "folder or a quick meeting" before listening when no meeting is active.
+# Ask "series or a quick meeting" before listening when no meeting is active.
 ask_on_listen = true
+# Ask to end the meeting after this many silent minutes (0 disables the prompt).
+silence_prompt_minutes = 3
+# End the meeting automatically after this many silent minutes (0 never ends it).
+silence_end_minutes = 10
 
 [voice]
 # Capture the microphone as well as system audio.
 capture_mic = true
 # Preferred programming language for answers.
 programming_language = "python"
+# Language you speak in meetings; "auto" lets the server detect it.
+spoken_language = "en"
 # Allow screenshots when the other side refers to the screen.
 auto_screenshot = true
 # Words to bias speech recognition towards. Example: ["Kubernetes", "Tauri"]
@@ -918,7 +961,7 @@ opacity = 0.95
 click_through = false
 # Offer to start a meeting when a call is detected (never records automatically).
 detect_calls = true
-# Suggest the folder last used for a detected meeting app.
+# Suggest the series last used for a detected meeting app.
 suggest_folders = true
 # Colour theme: "light" (default), "dark" or "system".
 theme = "light"
@@ -1154,18 +1197,58 @@ mod tests {
     }
 
     #[test]
-    fn meeting_mode_defaults_are_notes_for_folders_and_assist_for_quick() {
+    fn meeting_mode_defaults_are_assist_for_folders_and_quick() {
         let file = ConfigFile::from_text("config.toml", DEFAULT_CONFIG).expect("template parses");
         let config = file.config().expect("defaults");
-        assert_eq!(config.meeting.folder_mode, "notes");
+        assert_eq!(config.meeting.folder_mode, "assist");
         assert_eq!(config.meeting.quick_mode, "assist");
-        assert_eq!(file.get("meeting.folder_mode").expect("get"), "notes");
+        assert_eq!(file.get("meeting.folder_mode").expect("get"), "assist");
         assert_eq!(file.get("meeting.quick_mode").expect("get"), "assist");
 
         let mut file = ConfigFile::from_text("config.toml", "").expect("parse");
         file.set("meeting.quick_mode", "Notes").expect("case folds");
         assert_eq!(file.get("meeting.quick_mode").expect("get"), "notes");
         assert!(file.set("meeting.quick_mode", "always").is_err());
+    }
+
+    #[test]
+    fn spoken_language_defaults_to_english_and_is_free_form() {
+        let file = ConfigFile::from_text("config.toml", DEFAULT_CONFIG).expect("template parses");
+        let config = file.config().expect("defaults");
+        assert_eq!(config.voice.spoken_language, "en");
+        assert_eq!(file.get("voice.spoken_language").expect("get"), "en");
+
+        // An ISO code or `auto` are both plain strings.
+        let mut file = ConfigFile::from_text("config.toml", "").expect("parse");
+        file.set("voice.spoken_language", "hi").expect("set");
+        assert_eq!(file.get("voice.spoken_language").expect("get"), "hi");
+        file.set("voice.spoken_language", "auto").expect("set");
+        assert_eq!(file.get("voice.spoken_language").expect("get"), "auto");
+    }
+
+    #[test]
+    fn silence_thresholds_default_and_reject_negatives() {
+        let file = ConfigFile::from_text("config.toml", DEFAULT_CONFIG).expect("template parses");
+        let config = file.config().expect("defaults");
+        assert_eq!(config.meeting.silence_prompt_minutes, 3);
+        assert_eq!(config.meeting.silence_end_minutes, 10);
+        assert_eq!(
+            file.get("meeting.silence_prompt_minutes").expect("get"),
+            "3"
+        );
+        assert_eq!(file.get("meeting.silence_end_minutes").expect("get"), "10");
+
+        let mut file = ConfigFile::from_text("config.toml", "").expect("parse");
+        file.set("meeting.silence_prompt_minutes", "0")
+            .expect("off");
+        assert_eq!(
+            file.get("meeting.silence_prompt_minutes").expect("get"),
+            "0"
+        );
+        file.set("meeting.silence_end_minutes", "0").expect("never");
+        assert_eq!(file.get("meeting.silence_end_minutes").expect("get"), "0");
+        assert!(file.set("meeting.silence_prompt_minutes", "-1").is_err());
+        assert!(file.set("meeting.silence_end_minutes", "-5").is_err());
     }
 
     #[test]

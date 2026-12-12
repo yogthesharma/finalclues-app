@@ -33,6 +33,7 @@ pub mod rates;
 pub mod router;
 pub mod session;
 pub mod shortcuts;
+pub mod silence;
 pub mod watcher;
 pub mod windows;
 
@@ -177,6 +178,7 @@ pub fn run() {
             commands::meeting_rename,
             commands::meeting_move,
             commands::meeting_dismiss_prompt,
+            commands::meeting_keep_going,
             commands::meeting_save_as_folder,
             commands::folder_create,
             commands::folder_rename,
@@ -266,6 +268,7 @@ pub fn run() {
             } else {
                 session::spawn_workspace_loop(Arc::clone(&session));
                 session::spawn_cloud_loop(Arc::clone(&session));
+                silence::spawn(handle.clone());
                 tauri::async_runtime::spawn(session::watch_credits(Arc::clone(&session)));
                 tauri::async_runtime::spawn(session::supervise(session));
             }

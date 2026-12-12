@@ -90,6 +90,16 @@ Frame layout:
   `dictation.start` / `dictation.stop`); frames outside are dropped silently.
 - The server never stores audio.
 
+## Speech-to-text language
+
+`voice.start` may carry a `language` field: an ISO-639-1 code (`en`, `hi`, `es`,
+…) or `"auto"` to let the server detect the language. The field is optional;
+when it is absent the server uses its default, `"en"`.
+
+```json
+{"type": "voice.start", "id": "…", "language": "hi"}
+```
+
 ## Answer confidence
 
 The server sends an optional `confidence: "low"` field on the first

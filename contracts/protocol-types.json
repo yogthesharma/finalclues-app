@@ -43,6 +43,9 @@
     "window.undo"
   ],
   "optional_fields": {
+    "voice.start": {
+      "language": "ISO-639-1 code the speaker uses, or \"auto\" to detect; the server defaults to \"en\" when the field is absent"
+    },
     "chat.answer.done": {
       "confidence": "\"low\" when the model is not confident; the field is omitted when it is confident"
     },

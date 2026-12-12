@@ -67,8 +67,11 @@ export interface CallPrompt {
   title?: string;
   suggestedFolder?: SuggestedFolder;
   /** "detected" for a call the detector noticed; "manual" for the listen
-   *  shortcut with no active meeting. */
-  source?: "detected" | "manual";
+   *  shortcut with no active meeting; "silence" for an active meeting that has
+   *  gone quiet. */
+  source?: "detected" | "manual" | "silence";
+  /** For a `silence` prompt: how many silent minutes triggered it. */
+  silenceMinutes?: number;
 }
 
 export interface OverlayState {

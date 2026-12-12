@@ -33,9 +33,9 @@ pub const NOTICE_MESSAGE: &str = "Accept the privacy and usage notice to start."
 /// The hint under the privacy notice card.
 pub const NOTICE_HINT: &str = "You can also read it in full in Settings.";
 /// The one-sentence message of the first-run cloud-memory notice.
-pub const MEMORY_NOTICE_MESSAGE: &str = "Folder meetings are stored in your FinalClues account.";
+pub const MEMORY_NOTICE_MESSAGE: &str = "Series meetings are stored in your FinalClues account.";
 /// What the first-run cloud-memory notice explains.
-pub const MEMORY_NOTICE_HINT: &str = "Transcripts, answers and summaries from this folder are saved to your account. You can export or delete them from the website at any time.";
+pub const MEMORY_NOTICE_HINT: &str = "Transcripts, answers and summaries from this series are saved to your account. You can export or delete them from the website at any time.";
 /// Message of the idle hint.
 pub const IDLE_WITHOUT_SHORTCUT: &str = "Run `fclues listen` to start listening.";
 
@@ -65,7 +65,7 @@ pub enum CardKind {
     SignedOut,
     /// The privacy and usage notice must be accepted (C5).
     Notice,
-    /// The first-run explanation that folder meetings are stored in the cloud.
+    /// The first-run explanation that series meetings are stored in the cloud.
     MemoryNotice,
     /// The plan or the prepaid minutes are exhausted (C7).
     OutOfCredits,
@@ -264,6 +264,8 @@ pub enum CallPromptSource {
     Detected,
     /// The user asked to listen while no meeting was active.
     Manual,
+    /// An active meeting has been silent for a while.
+    Silence,
 }
 
 /// A prompt offered before a meeting starts. It never starts anything.
@@ -280,9 +282,18 @@ pub struct CallPrompt {
     /// The folder to continue, when one is known and suggestions are on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_folder: Option<SuggestedFolder>,
-    /// Detected call or a manual listen request.
+    /// Detected call, a manual listen request, or a silence prompt.
     #[serde(default)]
     pub source: CallPromptSource,
+    /// For a `silence` prompt: how many silent minutes triggered it. `0` for
+    /// every other source and omitted from the wire.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub silence_minutes: u32,
+}
+
+/// `skip_serializing_if` for the `silence_minutes` field.
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 impl CallPrompt {
@@ -297,17 +308,31 @@ impl CallPrompt {
             title: title.into(),
             suggested_folder,
             source: CallPromptSource::Detected,
+            silence_minutes: 0,
         }
     }
 
     /// The prompt shown when the user asks to listen with no active meeting.
-    /// It offers a folder or a quick meeting; nothing starts until picked.
+    /// It offers a series or a quick meeting; nothing starts until picked.
     pub fn manual(suggested_folder: Option<SuggestedFolder>) -> Self {
         Self {
             app: String::new(),
             title: String::new(),
             suggested_folder,
             source: CallPromptSource::Manual,
+            silence_minutes: 0,
+        }
+    }
+
+    /// The prompt shown after `minutes` of silence in an active meeting. It
+    /// offers to end the meeting or keep going; nothing happens until picked.
+    pub fn silence(minutes: u32) -> Self {
+        Self {
+            app: String::new(),
+            title: String::new(),
+            suggested_folder: None,
+            source: CallPromptSource::Silence,
+            silence_minutes: minutes,
         }
     }
 }
@@ -1334,6 +1359,15 @@ mod tests {
         let value = serde_json::to_value(store.snapshot()).expect("serialises");
         assert_eq!(value["call"]["source"], "manual");
         assert_eq!(value["call"]["app"], "");
+        assert!(value["call"].get("title").is_none());
+        assert!(value["call"].get("suggestedFolder").is_none());
+        assert!(value["call"].get("silenceMinutes").is_none());
+
+        // A silence prompt carries the number of silent minutes.
+        store.set_call(Some(CallPrompt::silence(3)));
+        let value = serde_json::to_value(store.snapshot()).expect("serialises");
+        assert_eq!(value["call"]["source"], "silence");
+        assert_eq!(value["call"]["silenceMinutes"], 3);
         assert!(value["call"].get("title").is_none());
         assert!(value["call"].get("suggestedFolder").is_none());
 

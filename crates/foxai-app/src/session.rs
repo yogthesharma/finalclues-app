@@ -35,6 +35,7 @@ use crate::overlay::{
 };
 use crate::rates::{ModeRates, ModeRatesCache};
 use crate::router::{WindowEmitter, WindowTarget};
+use crate::silence::{SilenceAction, SilenceWatcher};
 use crate::windows;
 
 /// How long a folder meeting waits for its cloud folder before starting
@@ -308,7 +309,7 @@ pub const MEMORY_NOTICE_ERROR: &str = "memory-notice";
 pub(crate) struct ModeDefaults {
     /// Quick (hidden auto folder) meetings.
     pub quick: MeetingMode,
-    /// Named Folder meetings.
+    /// Named Series meetings.
     pub folder: MeetingMode,
 }
 
@@ -326,7 +327,7 @@ impl Default for ModeDefaults {
     fn default() -> Self {
         Self {
             quick: MeetingMode::Assist,
-            folder: MeetingMode::Notes,
+            folder: MeetingMode::Assist,
         }
     }
 }
@@ -348,7 +349,7 @@ pub(crate) struct MeetingStartPlan {
 ///
 /// A quick meeting (`None`, or a hidden auto folder) takes the configured
 /// Quick default (Assist unless changed). A named folder takes the configured
-/// Folder default (Notes unless changed) and its memory switch gates the
+/// Series default (Assist unless changed) and its memory switch gates the
 /// content: memory off sends `memory: false` (the server stores nothing for the
 /// session), so the first-run notice is not required either.
 pub(crate) fn plan_meeting_start(
@@ -380,7 +381,7 @@ pub(crate) enum ListenAction {
     /// Start a quick meeting, which then listens. This is the old immediate
     /// behaviour, the second press on the chooser, and `ask_on_listen` off.
     QuickMeeting,
-    /// Ask "folder or quick meeting" and start nothing yet.
+    /// Ask "series or quick meeting" and start nothing yet.
     Prompt,
 }
 
@@ -426,6 +427,8 @@ pub struct Session {
     suggestions: CallSuggestions,
     /// One call prompt per detected call (debounce and auto-dismiss).
     call_watch: Mutex<CallWatcher>,
+    /// The silence clock for the active meeting (prompt and automatic end).
+    silence: Mutex<SilenceWatcher>,
     /// The call currently offered, kept so starting a meeting can learn its
     /// window-title keyword without storing the title anywhere.
     detected_call: Mutex<Option<DetectedCall>>,
@@ -482,6 +485,7 @@ impl Session {
             cloud,
             suggestions: CallSuggestions::new(CallSuggestions::default_path()),
             call_watch: Mutex::new(CallWatcher::default()),
+            silence: Mutex::new(SilenceWatcher::default()),
             detected_call: Mutex::new(None),
             outbound: Outbound::default(),
             capture_gate: CaptureGate::new(),
@@ -722,7 +726,7 @@ impl Session {
             .map_err(|error| error.to_string())?;
         let plan = plan_meeting_start(stored_folder.as_ref(), acknowledged, defaults);
         // The created document defaults to Assist; record the configured mode
-        // (a named folder is Notes by default) before the meeting is shown.
+        // (a named series is Assist by default) before the meeting is shown.
         if meeting.record_mode(plan.mode, now) {
             store.save(&meeting).map_err(|error| error.to_string())?;
         }
@@ -810,6 +814,8 @@ impl Session {
             self.send_json(mapping::meeting_end_frame());
         }
         self.overlay.set_meeting(None);
+        // A silence prompt belongs to the meeting that just ended.
+        self.overlay.set_call(None);
         windows::navigate(&self.app, Route::Home, None);
         self.publish_state();
     }
@@ -1173,6 +1179,9 @@ impl Session {
 
     /// Record a server frame in the active meeting and save it incrementally.
     pub fn observe_meeting_frame(&self, frame: &ServerFrame) {
+        if is_speech_frame(frame) {
+            self.note_speech(crate::meetings::now_millis());
+        }
         if let ServerFrame::MeetingMode(echo) = frame {
             self.apply_mode_echo(MeetingMode::parse(&echo.mode));
             return;
@@ -1429,6 +1438,81 @@ impl Session {
         self.publish_state();
     }
 
+    /// Record speech activity at `now`, dismissing a visible silence prompt.
+    ///
+    /// Called for every frame that shows the other side (or the user) speaking,
+    /// so the silence clock only advances through an actually quiet meeting.
+    pub fn note_speech(&self, now: u64) {
+        let was_prompted = self
+            .silence
+            .lock()
+            .expect("silence mutex is not poisoned")
+            .speech(now);
+        if was_prompted {
+            self.clear_silence_prompt();
+        }
+    }
+
+    /// The user chose "Keep going": restart the silence clock and clear the
+    /// prompt.
+    pub fn silence_keep_going(&self) {
+        self.silence
+            .lock()
+            .expect("silence mutex is not poisoned")
+            .keep_going(crate::meetings::now_millis());
+        self.clear_silence_prompt();
+    }
+
+    /// Clear the silence prompt when it is the prompt on screen.
+    fn clear_silence_prompt(&self) {
+        let is_silence = self
+            .overlay
+            .snapshot()
+            .call
+            .is_some_and(|call| call.source == CallPromptSource::Silence);
+        if is_silence {
+            self.overlay.set_call(None);
+            self.publish_state();
+        }
+    }
+
+    /// One silence tick: prompt after the prompt threshold, end after the end
+    /// threshold. `now` is Unix milliseconds, injected so the loop is testable.
+    pub fn tick_silence(self: &Arc<Self>, now: u64) {
+        let config = self.config();
+        let active = self.has_active_meeting() && self.voice_listening.load(Ordering::Acquire);
+        let action = self
+            .silence
+            .lock()
+            .expect("silence mutex is not poisoned")
+            .observe(
+                active,
+                now,
+                minutes_to_ms(config.meeting.silence_prompt_minutes),
+                minutes_to_ms(config.meeting.silence_end_minutes),
+            );
+        match action {
+            SilenceAction::None => {}
+            SilenceAction::Dismiss => self.clear_silence_prompt(),
+            SilenceAction::Prompt => {
+                let minutes = minutes_to_ms(config.meeting.silence_prompt_minutes) / 60_000;
+                let prompt = CallPrompt::silence(minutes.min(u64::from(u32::MAX)) as u32);
+                self.present_call_prompt(prompt);
+            }
+            SilenceAction::End => {
+                let minutes = config.meeting.silence_end_minutes.max(0);
+                self.end_meeting();
+                self.emitter.emit(
+                    WindowTarget::Overlay,
+                    "toast",
+                    serde_json::json!({
+                        "message": format!("Meeting ended after {minutes} minutes of silence"),
+                    }),
+                );
+            }
+        }
+    }
+
     /// Ask the supervisor to reconnect now (the overlay's Retry button, or a
     /// device login that just succeeded).
     pub fn request_reconnect(&self) {
@@ -1606,7 +1690,7 @@ impl Session {
     /// the tray and the microphone button all come through here).
     ///
     /// With no active meeting and `meeting.ask_on_listen` on, it first asks
-    /// "folder or a quick meeting"; a second press while that chooser is up
+    /// "series or a quick meeting"; a second press while that chooser is up
     /// takes the quick path. See [`listen_action`] for the decision.
     pub fn start_voice(self: &Arc<Self>) {
         let action = listen_action(
@@ -1643,9 +1727,9 @@ impl Session {
         }
     }
 
-    /// Offer the folder-or-quick chooser before listening with no active
+    /// Offer the series-or-quick chooser before listening with no active
     /// meeting. Nothing starts until the user picks (the page's Continue / New
-    /// meeting / Pick folder / Dismiss, wired to the call-prompt commands).
+    /// meeting / Pick series / Dismiss, wired to the call-prompt commands).
     fn show_listen_prompt(&self) {
         let prompt = CallPrompt::manual(self.recent_named_folder());
         self.present_call_prompt(prompt);
@@ -1680,8 +1764,11 @@ impl Session {
         if self.voice_listening.swap(true, Ordering::AcqRel) {
             return;
         }
-        self.send_json(mapping::voice_start_frame());
+        // Start listening counts as speech activity: the silence clock begins
+        // now rather than when the previous tick ran.
+        self.note_speech(crate::meetings::now_millis());
         let config = self.config();
+        self.send_json(mapping::voice_start_frame(&config.voice.spoken_language));
         let options = AudioOptions {
             capture_mic: config.voice.capture_mic,
             helper_path: self.helper_path(),
@@ -2162,6 +2249,11 @@ fn call_title(app: &str) -> String {
     }
 }
 
+/// Whole minutes as milliseconds (negative values clamp to zero).
+fn minutes_to_ms(minutes: i64) -> u64 {
+    minutes.max(0) as u64 * 60_000
+}
+
 /// The header the page shows for a meeting.
 fn meeting_header(store: &MeetingStore, meeting: &Meeting, read_only: bool) -> MeetingHeader {
     let folder = store.folder(&meeting.folder).ok().flatten();
@@ -2176,6 +2268,25 @@ fn meeting_header(store: &MeetingStore, meeting: &Meeting, read_only: bool) -> M
         folder_auto: folder.as_ref().is_some_and(|folder| folder.auto),
         read_only,
         mode: meeting.mode,
+    }
+}
+
+/// True when a server frame shows speech activity that resets the silence clock.
+///
+/// `transcript.partial`/`transcript.segment` are the live and final interviewer
+/// text; `transcript.turn_end` closes a turn (an ignored turn does not count);
+/// `voice.status` `starting`/`listening` and a dictation turn are the user's own
+/// voice activity. Everything else leaves the clock alone.
+fn is_speech_frame(frame: &ServerFrame) -> bool {
+    match frame {
+        ServerFrame::TranscriptPartial(_) | ServerFrame::TranscriptSegment(_) => true,
+        ServerFrame::TranscriptTurnEnd(turn) => !turn.ignored,
+        ServerFrame::VoiceStatus(voice) => voice.state == "starting" || voice.state == "listening",
+        ServerFrame::DictationStatus(dictation) => {
+            dictation.state == "recording"
+                || (dictation.state == "done" && !dictation.text.is_empty())
+        }
+        _ => false,
     }
 }
 
@@ -2493,7 +2604,7 @@ pub(crate) fn resend_setup(
         frames.push(mapping::meeting_start_frame(meeting));
     }
     if voice_start {
-        frames.push(mapping::voice_start_frame());
+        frames.push(mapping::voice_start_frame(&config.voice.spoken_language));
     }
     Some(ResendSetup {
         frames,
@@ -2550,6 +2661,7 @@ mod tests {
             config.voice.capture_mic
         );
         assert_eq!(listening.frames[1]["type"], "voice.start");
+        assert_eq!(listening.frames[1]["language"], "en");
         assert!(listening.workspace_full);
 
         // Not listening: config only, but the workspace is still re-sent.
@@ -2793,10 +2905,10 @@ mod tests {
         assert!(quick.folder_cloud.is_none());
         assert!(!quick.notice);
 
-        // A synced named folder defaults to notes and points at its cloud id.
+        // A synced named folder defaults to assist and points at its cloud id.
         let named = folder(false, true, Some("3f2504e0-4f89-41d3-9a0c-0305e82c3302"));
         let plan = plan_meeting_start(Some(&named), true, ModeDefaults::default());
-        assert_eq!(plan.mode, MeetingMode::Notes);
+        assert_eq!(plan.mode, MeetingMode::Assist);
         assert!(plan.memory);
         assert_eq!(
             plan.folder_cloud.as_deref(),
@@ -2807,7 +2919,7 @@ mod tests {
         // Settings can reverse both defaults.
         let reversed = ModeDefaults {
             quick: MeetingMode::Notes,
-            folder: MeetingMode::Assist,
+            folder: MeetingMode::Notes,
         };
         assert_eq!(
             plan_meeting_start(None, false, reversed).mode,
@@ -2815,7 +2927,7 @@ mod tests {
         );
         assert_eq!(
             plan_meeting_start(Some(&named), true, reversed).mode,
-            MeetingMode::Assist
+            MeetingMode::Notes
         );
     }
 
@@ -2826,7 +2938,7 @@ mod tests {
             ModeDefaults::from_config(&config),
             ModeDefaults {
                 quick: MeetingMode::Assist,
-                folder: MeetingMode::Notes
+                folder: MeetingMode::Assist
             }
         );
         config.meeting.quick_mode = "notes".to_owned();
