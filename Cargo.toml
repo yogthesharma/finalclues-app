@@ -25,6 +25,7 @@ futures-util = "0.3.34"
 image = { version = "0.25.9", default-features = false, features = ["png"] }
 inquire = "0.9.5"
 keyring = "4.2.0"
+libc = "0.2.191"
 notify = "8.2.0"
 mouse_position = "0.1.4"
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [

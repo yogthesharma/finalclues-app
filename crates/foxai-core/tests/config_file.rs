@@ -65,7 +65,7 @@ name = "newer version"
     assert!(!config.voice.capture_mic);
     assert_eq!(
         config.shortcuts.get("screenshot").map(String::as_str),
-        Some("CmdOrCtrl+Shift+S"),
+        Some("Ctrl+Alt+S"),
         "shortcut defaults survive a partial table"
     );
 }
@@ -81,7 +81,7 @@ fn entries_include_defaults_and_preserved_unknown_keys() {
 
     assert!(entries.contains(&("future.enabled".to_owned(), "true".to_owned())));
     assert!(entries.contains(&("voice.capture_mic".to_owned(), "true".to_owned())));
-    assert!(entries.contains(&("shortcuts.dictation".to_owned(), "Alt+M".to_owned())));
+    assert!(entries.contains(&("shortcuts.dictation".to_owned(), "Ctrl+Alt+M".to_owned())));
 }
 
 #[test]

@@ -49,7 +49,7 @@ Every command below can be run as `finalclues` or `fclues`.
 | `finalclues config list` | Print every known value plus unknown keys preserved from the file. |
 | `finalclues config edit` | Open the file in `$VISUAL`, `$EDITOR`, or the platform editor (`open -t` on macOS, `notepad` on Windows). |
 | `finalclues config path` | Print the configuration file path. |
-| `finalclues start` | Launch the app detached, with output in `app.log` and a pidfile. When the app is already running this exits 0 and brings the overlay to the front. |
+| `finalclues start` | Launch the app detached, with output in `app.log` and a pidfile. On Unix it starts the app in a new session, so it keeps running after the terminal that launched it is closed, until `stop`, the tray Quit or the quit shortcut. When the app is already running this exits 0 and brings the overlay to the front. |
 | `finalclues restart` | Stop the app if it is running, then start it. Works when it is not running. |
 | `finalclues stop` | Terminate the app (`SIGTERM`, escalating to `SIGKILL` when ignored) and remove the pidfile. |
 | `finalclues status` | Whether the app is running, the signed-in email and the balance (or `not logged in`), the config path, and the next command to run. |
@@ -86,7 +86,11 @@ prints a "GUI not installed yet" message and exits non-zero. GUI output goes to
 `<data dir>/logs/app.log`; the pidfile is `<data dir>/finalclues.pid` and records
 the executable path, so a reused pid of an unrelated process is neither treated
 as running nor stopped. A launch that exits immediately reports the last log
-lines. Concurrent `start` calls are serialised and create only one instance.
+lines. Concurrent `start` calls are serialised and create only one instance. The
+app is detached from the terminal: on Unix it is put in its own session
+(`setsid`) and on Windows created detached, so closing the terminal window does
+not `SIGHUP` or kill it; it keeps running until `finalclues stop`, the tray Quit
+or the quit shortcut.
 
 ## Configuration
 
@@ -126,12 +130,12 @@ the file only contains some of them.
 | `project.workspace_dir` | string | `""` | folder shared as project mode; empty disables it |
 | `profile.resume_path` | string | `""` | résumé file to attach |
 | `profile.profile_path` | string | `""` | profile file to attach |
-| `shortcuts.screenshot` | string | `"CmdOrCtrl+Shift+S"` | screenshot accelerator |
+| `shortcuts.screenshot` | string | `"Ctrl+Alt+S"` | screenshot accelerator |
 | `shortcuts.toggle_overlay` | string | `"CmdOrCtrl+Shift+Space"` | show/hide the answer overlay |
-| `shortcuts.cycle_tabs` | string | `"Alt+T"` | select the next tab (Design, Code, Notes) in the answer overlay |
-| `shortcuts.toggle_mode` | string | `"Alt+A"` | switch the live meeting between Notes and Assist |
-| `shortcuts.error_capture` | string | `"CmdOrCtrl+Shift+E"` | capture an error from the screen |
-| `shortcuts.dictation` | string | `"Alt+M"` | start/stop dictation |
+| `shortcuts.cycle_tabs` | string | `"Ctrl+Alt+T"` | select the next tab (Design, Code, Notes) in the answer overlay |
+| `shortcuts.toggle_mode` | string | `"Ctrl+Alt+A"` | switch the live meeting between Notes and Assist |
+| `shortcuts.error_capture` | string | `"Ctrl+Alt+E"` | capture an error from the screen |
+| `shortcuts.dictation` | string | `"Ctrl+Alt+M"` | start/stop dictation |
 | `ui.opacity` | float | `0.95` | overlay opacity, between 0.0 and 1.0 |
 | `ui.click_through` | bool | `false` | let mouse clicks pass through the overlay |
 | `notice.accepted_version` | int | `0` | privacy notice version accepted by the user |

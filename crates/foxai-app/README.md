@@ -5,7 +5,9 @@ with **no Node/npm step**. The UI is static HTML/CSS/JS under `ui/`, served
 through `frontendDist`, and talks to Rust through Tauri commands and events.
 
 The `fclues` / `finalclues` CLI launches this binary (`start` opens the overlay,
-`settings` opens the settings window). Control commands use
+`settings` opens the settings window). On Unix `start` puts the app in its own
+session (`setsid`), so it survives the terminal that launched it being closed;
+the app also ignores `SIGHUP` as a second line of defence. Control commands use
 `--action <show|hide|listen|pause|clear|screenshot|settings>`; a second launch
 forwards that argument to the running instance through the single-instance
 plugin. The interfaces with fox-api and fox-realtime are fixed by `contracts/`
@@ -51,8 +53,11 @@ native/macos-audio-tap/build.sh        # -> target/debug/finalclues-audio-tap
 override), `finalclues-audio-tap` next to the executable (also the `.app` bundle's
 `Contents/MacOS`), then `<repo>/native/macos-audio-tap/.build/finalclues-audio-tap`.
 The first run needs Screen Recording (screenshots) and Microphone / System Audio
-Recording permissions; a denied permission or a missing helper is shown as a card
-in the overlay with an Open System Settings (or copy-the-build-command) button.
+Recording permissions. Because the app is launched by the `fclues` CLI, macOS
+asks about the terminal app it was started from, not about FinalClues itself; the
+permission checklist names that app (or says "your terminal app"), and a denied
+permission or a missing helper is shown as a card in the overlay with an Open
+System Settings (or copy-the-build-command) button.
 
 `--replay <file.jsonl>` reads one server frame per line and feeds each through
 the same routing path the real WebSocket client will use — including the overlay
@@ -103,16 +108,16 @@ Top to bottom:
    `code`/`project` → **Code**, `qa`/`mcq`/`intro`/`story` (and anything else) →
    **Notes**. Each tab keeps its latest content, new content selects its tab,
    empty tabs show a short hint, and the whole area stays hidden until there is
-   something to show. `cycle_tabs` (default `Alt+T`) selects the next tab, since
-   the overlay may be click-through; `scroll_*` shortcuts and the project paging
-   shortcuts keep working.
+   something to show. `cycle_tabs` (default `Ctrl+Alt+T`) selects the next tab,
+   since the overlay may be click-through; `scroll_*` shortcuts and the project
+   paging shortcuts keep working.
 
 ### Notes and Assist
 
 Every live meeting has a mode. Quick meetings start in **Assist** (live answers)
 and Folder meetings in **Notes** (transcription only); Settings → Meeting sets
 both defaults. The compact mode button in the status bar and the
-`toggle_mode` shortcut (default `Alt+A`) send `meeting.mode`; the server's
+`toggle_mode` shortcut (default `Ctrl+Alt+A`) send `meeting.mode`; the server's
 `meeting.mode` echo is the source of truth for the button, the status tooltip
 and the meeting document, which records each confirmed change with a timestamp.
 
@@ -227,7 +232,7 @@ the single overlay replaces both.
    shortcuts apply without a restart.
 5. Press the `[shortcuts]` accelerators: `toggle_overlay` / `toggle_visibility`
    hide/show the overlay, `click_through` flips its click-through, `cycle_tabs`
-   selects the next detail tab, `toggle_mode` (default `Alt+A`) switches the
+   selects the next detail tab, `toggle_mode` (default `Ctrl+Alt+A`) switches the
    live meeting between Notes and Assist, `settings` opens settings,
    `screenshot`/`screenshot_continue` send `screenshot.add`, and `toggle_voice`
    starts/stops listening.

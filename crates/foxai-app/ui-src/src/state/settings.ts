@@ -47,6 +47,7 @@ export interface SettingsState {
   notice: NoticeView | null;
   signIn: SignInState;
   permissions: Partial<Record<keyof PermissionList, PermissionState>>;
+  permissionOwner: string | null;
   permissionBusy: string;
   status: { text: string; ok: boolean | null };
   activeSection: string;
@@ -61,6 +62,7 @@ export const settingsStore = createStore<SettingsState>({
   notice: null,
   signIn: { active: false, code: null, status: "", failed: "" },
   permissions: {},
+  permissionOwner: null,
   permissionBusy: "",
   status: { text: "", ok: null },
   activeSection: "meeting",
@@ -155,6 +157,7 @@ export function checkPermissions(request: string | null): Promise<void> {
     .then((result) => {
       set((state) => ({
         ...state,
+        permissionOwner: result.permissionOwner ?? null,
         permissions: {
           ...state.permissions,
           microphone: result.microphone,

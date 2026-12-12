@@ -25,3 +25,10 @@ pub use workspace::{
 };
 
 pub use input::seconds_since_input;
+
+/// The human name of the app macOS asks about for capture permissions (the
+/// terminal app FinalClues was started from), or "your terminal app" when it
+/// cannot be determined. Used in capture error messages.
+pub(crate) fn permission_owner() -> String {
+    foxai_core::platform::permission_owner_name().unwrap_or_else(|| "your terminal app".to_owned())
+}

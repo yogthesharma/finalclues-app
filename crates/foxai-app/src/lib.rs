@@ -90,8 +90,28 @@ fn build_auth(config: &Config) -> AuthManager {
     AuthManager::new(api, store)
 }
 
+/// Ignore `SIGHUP` so the app survives the terminal it was started from going
+/// away or being closed.
+///
+/// `fclues start` already puts the app in its own session on Unix; this is a
+/// second line of defence for when the binary is launched directly from a shell
+/// (for example `cargo run` during development), where the shell may send
+/// `SIGHUP` to its jobs on exit. `SIGTERM` is left alone so `fclues stop` can
+/// still terminate the app.
+#[cfg(unix)]
+fn ignore_sighup() {
+    // SAFETY: installing `SIG_IGN` is async-signal-safe and needs no handler;
+    // it only changes the disposition of `SIGHUP`.
+    unsafe {
+        libc::signal(libc::SIGHUP, libc::SIG_IGN);
+    }
+}
+
 /// Run the application. Blocks until the last window is closed.
 pub fn run() {
+    #[cfg(unix)]
+    ignore_sighup();
+
     let args = Args::parse();
     let _log_guard = logging::init();
 

@@ -427,10 +427,10 @@ pub fn capture_card(error: &AudioError) -> Card {
         AudioError::PermissionDenied { .. } => Card::new(
             CardKind::Microphone,
             "Recording access was denied.",
-            Some(
-                "Grant FinalClues access in System Settings › Privacy & Security, then retry."
-                    .to_owned(),
-            ),
+            Some(format!(
+                "macOS gives Microphone access to the app you started FinalClues from ({}). Allow it in System Settings › Privacy & Security, then retry.",
+                permission_owner()
+            )),
         ),
         other => Card::new(
             CardKind::Problem,
@@ -446,10 +446,10 @@ pub fn capture_error_card(error: &CaptureError) -> Card {
         CaptureError::PermissionDenied { .. } => Card::new(
             CardKind::ScreenRecording,
             "Screen recording access was denied.",
-            Some(
-                "Grant FinalClues access in System Settings › Privacy & Security › Screen Recording, then retry."
-                    .to_owned(),
-            ),
+            Some(format!(
+                "macOS gives Screen Recording access to the app you started FinalClues from ({}). Allow it in System Settings › Privacy & Security › Screen Recording, then retry.",
+                permission_owner()
+            )),
         ),
         other => Card::new(
             CardKind::Problem,
@@ -457,6 +457,11 @@ pub fn capture_error_card(error: &CaptureError) -> Card {
             Some(format!("{other} Retry when you are ready.")),
         ),
     }
+}
+
+/// The app macOS asks about for capture permissions, or a generic fallback.
+fn permission_owner() -> String {
+    foxai_core::platform::permission_owner_name().unwrap_or_else(|| "your terminal app".to_owned())
 }
 
 /// What the app does for a fatal realtime reason.

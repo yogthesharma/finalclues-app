@@ -2,7 +2,7 @@
  * Keyboard-accelerator and hint formatting, ported from `overlay.js`.
  */
 
-/** "CmdOrCtrl+Shift+V" reads as "⌘⇧V" on a Mac. */
+/** "Ctrl+Alt+R" reads as "⌃⌥R" on a Mac. */
 export function prettyKeys(text: unknown): string {
   const value = String(text ?? "");
   if (!/Mac/.test(navigator.platform)) {

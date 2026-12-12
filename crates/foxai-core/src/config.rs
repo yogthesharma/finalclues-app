@@ -33,30 +33,35 @@ pub const DEFAULT_SITE_URL: &str = "https://finalclues.com";
 /// The action names are the same as the legacy Electron `main/shortcuts.js`
 /// table (ported to Tauri handling in `foxai-app`). The paths are stored in
 /// full so [`key_spec`] can resolve them without a per-action match.
+///
+/// Defaults use `Ctrl+Alt` (Tauri's `Ctrl`, which is macos Control) for almost
+/// every action: on macOS that is Control+Option, which types nothing, unlike
+/// plain `Alt+<key>` (Option+letter produces characters such as `ç` or `µ`) and
+/// unlike `CmdOrCtrl+Arrow` / `CmdOrCtrl+Shift+Z` / `CmdOrCtrl+,`, which are
+/// text navigation, redo and settings in every other app. The only exceptions
+/// are `toggle_overlay` and `quit`, which keep their established chords. In
+/// `foxai-app`, only `toggle_overlay`, `toggle_voice` and `screenshot` are
+/// registered while the overlay is hidden; the rest are overlay-scoped.
 pub const SHORTCUTS: &[(&str, &str, &str)] = &[
-    (
-        "shortcuts.screenshot",
-        "CmdOrCtrl+Shift+S",
-        "Take a screenshot",
-    ),
+    ("shortcuts.screenshot", "Ctrl+Alt+S", "Take a screenshot"),
     (
         "shortcuts.screenshot_continue",
-        "CmdOrCtrl+Shift+X",
+        "Ctrl+Alt+X",
         "Take a screenshot and continue the current thread",
     ),
     (
         "shortcuts.error_capture",
-        "CmdOrCtrl+Shift+E",
+        "Ctrl+Alt+E",
         "Capture an error from the screen or clipboard",
     ),
     (
         "shortcuts.cycle_language",
-        "CmdOrCtrl+Shift+L",
+        "Ctrl+Alt+L",
         "Switch to the next programming language",
     ),
     (
         "shortcuts.toggle_visibility",
-        "CmdOrCtrl+Shift+V",
+        "Ctrl+Alt+V",
         "Show or hide the answer overlay",
     ),
     (
@@ -66,97 +71,105 @@ pub const SHORTCUTS: &[(&str, &str, &str)] = &[
     ),
     (
         "shortcuts.clear_session",
-        "CmdOrCtrl+Shift+\\",
+        "Ctrl+Alt+Backspace",
         "Clear the current session memory",
     ),
     (
         "shortcuts.settings",
-        "CmdOrCtrl+,",
+        "Ctrl+Alt+O",
         "Open the settings window",
     ),
     (
         "shortcuts.toggle_voice",
-        "Alt+R",
+        "Ctrl+Alt+R",
         "Start or stop listening to the other side",
     ),
-    ("shortcuts.dictation", "Alt+M", "Start and stop dictation"),
+    (
+        "shortcuts.dictation",
+        "Ctrl+Alt+M",
+        "Start and stop dictation",
+    ),
     (
         "shortcuts.project_next",
-        "Alt+.",
+        "Ctrl+Alt+Period",
         "Show the next project file",
     ),
     (
         "shortcuts.project_prev",
-        "Alt+,",
+        "Ctrl+Alt+Comma",
         "Show the previous project file",
     ),
     (
         "shortcuts.project_parent",
-        "Alt+/",
+        "Ctrl+Alt+Slash",
         "Show the parent of the current project file",
     ),
     (
         "shortcuts.project_toggle_mode",
-        "Alt+F",
+        "Ctrl+Alt+F",
         "Toggle between the project and single-file views",
     ),
     (
         "shortcuts.undo",
-        "CmdOrCtrl+Shift+Z",
+        "Ctrl+Alt+Z",
         "Undo the last answer in the primary window",
     ),
     (
         "shortcuts.scroll_up",
-        "CmdOrCtrl+Up",
+        "Ctrl+Alt+Up",
         "Scroll the answer overlay up",
     ),
     (
         "shortcuts.scroll_down",
-        "CmdOrCtrl+Down",
+        "Ctrl+Alt+Down",
         "Scroll the answer overlay down",
     ),
     (
         "shortcuts.scroll_left",
-        "CmdOrCtrl+Left",
+        "Ctrl+Alt+Left",
         "Scroll the answer overlay left",
     ),
     (
         "shortcuts.scroll_right",
-        "CmdOrCtrl+Right",
+        "Ctrl+Alt+Right",
         "Scroll the answer overlay right",
     ),
     (
         "shortcuts.click_through",
-        "CmdOrCtrl+Shift+I",
+        "Ctrl+Alt+I",
         "Let mouse clicks pass through the answer overlay",
     ),
     (
         "shortcuts.cycle_tabs",
-        "Alt+T",
+        "Ctrl+Alt+T",
         "Select the next tab (Design, Code, Notes) in the answer overlay",
     ),
     (
         "shortcuts.toggle_mode",
-        "Alt+A",
+        "Ctrl+Alt+A",
         "Switch the meeting between Notes (transcribing) and Assist (live answers)",
     ),
     (
         "shortcuts.confirm",
-        "CmdOrCtrl+Shift+Enter",
+        "Ctrl+Alt+Enter",
         "Press the main button on the overlay card",
     ),
     (
         "shortcuts.dismiss",
-        "CmdOrCtrl+Shift+Backspace",
+        "Ctrl+Alt+Escape",
         "Close the overlay card or shortcut list",
     ),
-    ("shortcuts.copy", "Alt+C", "Copy the code or the answer"),
+    (
+        "shortcuts.copy",
+        "Ctrl+Alt+C",
+        "Copy the code or the answer",
+    ),
     (
         "shortcuts.permissions",
-        "Alt+P",
+        "Ctrl+Alt+P",
         "Open the permission checklist",
     ),
-    ("shortcuts.help", "Alt+H", "Show all shortcuts"),
+    ("shortcuts.help", "Ctrl+Alt+H", "Show all shortcuts"),
     ("shortcuts.quit", "CmdOrCtrl+Alt+Q", "Quit FinalClues"),
 ];
 
@@ -854,34 +867,37 @@ resume_path = ""
 profile_path = ""
 
 [shortcuts]
-# Accelerators use the same names as the desktop app: CmdOrCtrl, Shift, Alt.
-screenshot = "CmdOrCtrl+Shift+S"
-screenshot_continue = "CmdOrCtrl+Shift+X"
-error_capture = "CmdOrCtrl+Shift+E"
-cycle_language = "CmdOrCtrl+Shift+L"
-toggle_visibility = "CmdOrCtrl+Shift+V"
+# Accelerators use the same names as the desktop app: CmdOrCtrl, Ctrl, Alt, Shift.
+# Defaults use Ctrl+Alt (Control+Option on macOS, which types nothing) so they
+# do not collide with normal typing in other apps. Only toggle_overlay,
+# toggle_voice and screenshot stay registered while the overlay is hidden.
+screenshot = "Ctrl+Alt+S"
+screenshot_continue = "Ctrl+Alt+X"
+error_capture = "Ctrl+Alt+E"
+cycle_language = "Ctrl+Alt+L"
+toggle_visibility = "Ctrl+Alt+V"
 toggle_overlay = "CmdOrCtrl+Shift+Space"
-clear_session = "CmdOrCtrl+Shift+\\"
-settings = "CmdOrCtrl+,"
-toggle_voice = "Alt+R"
-dictation = "Alt+M"
-project_next = "Alt+."
-project_prev = "Alt+,"
-project_parent = "Alt+/"
-project_toggle_mode = "Alt+F"
-undo = "CmdOrCtrl+Shift+Z"
-scroll_up = "CmdOrCtrl+Up"
-scroll_down = "CmdOrCtrl+Down"
-scroll_left = "CmdOrCtrl+Left"
-scroll_right = "CmdOrCtrl+Right"
-click_through = "CmdOrCtrl+Shift+I"
-cycle_tabs = "Alt+T"
-toggle_mode = "Alt+A"
-confirm = "CmdOrCtrl+Shift+Enter"
-dismiss = "CmdOrCtrl+Shift+Backspace"
-copy = "Alt+C"
-permissions = "Alt+P"
-help = "Alt+H"
+clear_session = "Ctrl+Alt+Backspace"
+settings = "Ctrl+Alt+O"
+toggle_voice = "Ctrl+Alt+R"
+dictation = "Ctrl+Alt+M"
+project_next = "Ctrl+Alt+Period"
+project_prev = "Ctrl+Alt+Comma"
+project_parent = "Ctrl+Alt+Slash"
+project_toggle_mode = "Ctrl+Alt+F"
+undo = "Ctrl+Alt+Z"
+scroll_up = "Ctrl+Alt+Up"
+scroll_down = "Ctrl+Alt+Down"
+scroll_left = "Ctrl+Alt+Left"
+scroll_right = "Ctrl+Alt+Right"
+click_through = "Ctrl+Alt+I"
+cycle_tabs = "Ctrl+Alt+T"
+toggle_mode = "Ctrl+Alt+A"
+confirm = "Ctrl+Alt+Enter"
+dismiss = "Ctrl+Alt+Escape"
+copy = "Ctrl+Alt+C"
+permissions = "Ctrl+Alt+P"
+help = "Ctrl+Alt+H"
 quit = "CmdOrCtrl+Alt+Q"
 
 [ui]
@@ -1091,7 +1107,7 @@ mod tests {
         assert!(config.ui.suggest_folders, "folder suggestions default on");
         assert_eq!(
             file.get("shortcuts.click_through").expect("get"),
-            "CmdOrCtrl+Shift+I"
+            "Ctrl+Alt+I"
         );
     }
 
@@ -1167,8 +1183,54 @@ mod tests {
         }
         assert_eq!(
             shortcut_defaults().get("toggle_mode").map(String::as_str),
-            Some("Alt+A")
+            Some("Ctrl+Alt+A")
         );
+    }
+
+    #[test]
+    fn default_shortcuts_avoid_text_editing_and_option_typing() {
+        for (path, accelerator, _) in SHORTCUTS {
+            let lower = accelerator.to_ascii_lowercase();
+            let tokens: Vec<&str> = lower.split('+').collect();
+            let (modifiers, key) = tokens.split_at(tokens.len() - 1);
+            let key = key[0];
+            let has = |name: &str| modifiers.contains(&name);
+            let command = has("cmdorctrl") || has("cmd") || has("command");
+
+            // A plain Alt+<key> (Option+letter/punctuation on macOS) types a
+            // character such as `ç` or `µ`, so it must never be a default.
+            let plain_option = has("alt") && !has("ctrl") && !has("control") && !command;
+            assert!(
+                !plain_option,
+                "{path} uses a plain Alt+ chord that types a character on macOS: {accelerator}"
+            );
+
+            // CmdOrCtrl+arrow is text navigation in every app.
+            assert!(
+                !(command
+                    && matches!(
+                        key,
+                        "up" | "down"
+                            | "left"
+                            | "right"
+                            | "arrowup"
+                            | "arrowdown"
+                            | "arrowleft"
+                            | "arrowright"
+                    )),
+                "{path} steals CmdOrCtrl+arrow text navigation: {accelerator}"
+            );
+            // CmdOrCtrl+Shift+Z is redo in every app.
+            assert!(
+                !(command && has("shift") && key == "z"),
+                "{path} steals CmdOrCtrl+Shift+Z redo: {accelerator}"
+            );
+            // CmdOrCtrl+, opens the frontmost app's settings.
+            assert!(
+                !(command && matches!(key, "," | "comma")),
+                "{path} steals CmdOrCtrl+, settings: {accelerator}"
+            );
+        }
     }
 
     #[test]

@@ -57,11 +57,11 @@ const SECTION_META: Record<string, { title: string; hint: string }> = {
   overlay: { title: "Overlay", hint: "How the panel looks and behaves over other apps." },
   shortcuts: {
     title: "Shortcuts",
-    hint: "Global accelerators. Use CmdOrCtrl, Shift and Alt, for example Alt+R.",
+    hint: "Global accelerators. Combine modifiers with a key, for example Ctrl+Alt+R.",
   },
   permissions: {
     title: "Permissions",
-    hint: "macOS asks once for each; you can change them later in System Settings.",
+    hint: "macOS asks the app you started FinalClues from. You can change each later in System Settings.",
   },
   account: { title: "Account", hint: "" },
 };
@@ -341,6 +341,9 @@ const PERMISSIONS: {
 function PermissionsSection({ state }: { state: SettingsState }): React.ReactElement {
   return (
     <div className="flex flex-col">
+      <p className="text-sm text-muted-foreground">
+        {`macOS asks for these on behalf of ${state.permissionOwner || "your terminal app"}, the app you started FinalClues from.`}
+      </p>
       {PERMISSIONS.map((item) => {
         const value: PermissionState = state.permissions[item.key] ?? "unknown";
         const busy = state.permissionBusy === item.id;

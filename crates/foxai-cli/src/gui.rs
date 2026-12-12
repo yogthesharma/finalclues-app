@@ -13,6 +13,16 @@
 //! When none exists the CLI prints a clear message instead of failing
 //! obscurely.
 //!
+//! The app is started detached so it keeps running after the terminal that ran
+//! `start` goes away, until the user runs `stop`, quits from the tray or uses
+//! the quit shortcut. On Unix the child calls `setsid` between fork and exec, so
+//! it leaves the terminal's session and process group and a closing terminal
+//! (or an editor that kills its process tree) can neither `SIGHUP` nor kill it.
+//! On Windows it is created with `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`.
+//! The child is always `exec`'ed directly by the CLI (never `open` or
+//! launchd), which on macOS keeps permission prompts attributed to the terminal
+//! app the user started FinalClues from.
+//!
 //! The pidfile stores the pid and the executable path of the app. A pid that has
 //! been reused by an unrelated process therefore neither counts as "running" nor
 //! gets killed. Starting is serialised with a lock file so two concurrent
@@ -417,6 +427,11 @@ fn lock_is_stale(path: &Path) -> bool {
 
 /// Launch the GUI detached from the terminal, with its output in `app.log`.
 ///
+/// On Unix the child starts a new session (`setsid`) so closing the terminal
+/// that ran `start` cannot `SIGHUP` or kill it; on Windows it gets
+/// `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`. The child is still spawned
+/// directly, never through `open` or launchd.
+///
 /// Waits briefly after spawning and reports the last log lines when the app
 /// exits immediately (a missing display, a crash, or an already running
 /// instance that the pidfile did not know about).
@@ -471,6 +486,25 @@ pub fn launch(request: LaunchRequest) -> Result<()> {
         use std::os::windows::process::CommandExt;
         // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         command.creation_flags(0x0000_0008 | 0x0000_0200);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Run `setsid` in the child between fork and exec so the app leads its
+        // own session and process group. The child stays `exec`'ed directly by
+        // this process (no `open`/launchd), which on macOS keeps permission
+        // prompts attributed to the terminal app the user ran `start` from.
+        // SAFETY: `setsid` is async-signal-safe and only affects the calling
+        // child; the closure runs after fork and before exec.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
     }
 
     let mut child = command

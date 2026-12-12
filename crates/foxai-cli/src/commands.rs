@@ -42,7 +42,7 @@ pub async fn run(command: Command) -> Result<()> {
         Command::Pause => control("pause"),
         Command::Clear => control("clear"),
         Command::Screenshot => control("screenshot"),
-        Command::Permissions => control("permissions"),
+        Command::Permissions => permissions(),
         Command::Update { check } => update_command(check).await,
         Command::Version => {
             print_version();
@@ -136,6 +136,22 @@ fn control(action: &str) -> Result<()> {
         .with_context(|| format!("could not send `{action}` to FinalClues (pid {pid})"))?;
     println!("{}", action_confirmation(action));
     Ok(())
+}
+
+/// Open the permission checklist, first explaining which app macOS asks about.
+fn permissions() -> Result<()> {
+    print_permission_owner_hint();
+    control("permissions")
+}
+
+/// One line explaining that macOS attributes capture permissions to the app
+/// FinalClues was started from (the terminal), and that a different terminal
+/// app needs them granted again.
+fn print_permission_owner_hint() {
+    let owner = platform::permission_owner_name().unwrap_or_else(|| "your terminal app".to_owned());
+    println!(
+        "macOS gives Microphone, Screen Recording and System Audio Recording to the app you started FinalClues from ({owner}); starting FinalClues from a different terminal app needs those permissions again there."
+    );
 }
 
 fn action_confirmation(action: &str) -> &'static str {
@@ -346,6 +362,8 @@ async fn setup() -> Result<()> {
 
     println!();
     println!("Configuration saved to {}.", app.config_path().display());
+    println!();
+    print_permission_owner_hint();
     println!("Run `{} start` to launch FinalClues.", invoked_name());
     Ok(())
 }

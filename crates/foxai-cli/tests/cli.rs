@@ -223,3 +223,86 @@ fn config_site_url_round_trips() {
         .success()
         .stdout("https://fox.example\n");
 }
+
+/// A fake GUI for the detachment test: it reports its pid and process group to
+/// `$FOXAI_TEST_APP_SESSION`, then sleeps so the launch does not look like an
+/// immediate exit.
+///
+/// It is named `sleep` deliberately: `gui::launch` skips waiting for the
+/// single-instance socket for a binary with that name, so the test does not
+/// wait five seconds for an app that will never answer.
+#[cfg(unix)]
+fn fake_detachable_app(dir: &std::path::Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let path = dir.join("sleep");
+    std::fs::write(
+        &path,
+        "#!/bin/sh\n\
+         pgid=$(ps -o pgid= -p $$ | tr -d ' ')\n\
+         printf '%s %s\\n' \"$$\" \"$pgid\" > \"$FOXAI_TEST_APP_SESSION\"\n\
+         sleep 30\n",
+    )
+    .expect("write fake app");
+    let mut permissions = std::fs::metadata(&path)
+        .expect("stat fake app")
+        .permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&path, permissions).expect("chmod fake app");
+    path
+}
+
+/// The process group of `pid`, via `ps` (portable across macOS and Linux).
+#[cfg(unix)]
+fn process_group(pid: u32) -> u32 {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "pgid=", "-p", &pid.to_string()])
+        .output()
+        .expect("run ps");
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .expect("numeric pgid")
+}
+
+#[cfg(unix)]
+#[test]
+fn start_detaches_the_app_into_a_new_session() {
+    let env = TestEnv::new();
+    let app = fake_detachable_app(env._dir.path());
+    let output = env._dir.path().join("app-session.txt");
+
+    env.finalclues()
+        .env("FOXAI_APP_BIN", &app)
+        .env("FOXAI_TEST_APP_SESSION", &output)
+        .arg("start")
+        .assert()
+        .success();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !output.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    let text = std::fs::read_to_string(&output).expect("the fake app reported its session");
+    let mut fields = text.split_whitespace();
+    let child_pid: u32 = fields.next().expect("pid").parse().expect("numeric pid");
+    let child_pgid: u32 = fields.next().expect("pgid").parse().expect("numeric pgid");
+
+    // `setsid` leaves the child leading its own process group (pgid == pid)...
+    assert_eq!(
+        child_pgid, child_pid,
+        "the app must lead its own process group after setsid"
+    );
+    // ...and outside the group the terminal and this test share.
+    assert_ne!(
+        child_pgid,
+        process_group(std::process::id()),
+        "the app must not stay in the launching terminal's process group"
+    );
+
+    // The fake app sleeps; stop its whole group so nothing is left behind.
+    // SAFETY: signalling a process group this test just created.
+    unsafe {
+        libc::kill(-(child_pgid as i32), libc::SIGTERM);
+    }
+}

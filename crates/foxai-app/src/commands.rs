@@ -620,6 +620,9 @@ pub struct PermissionList {
     microphone: Permission,
     screen: Permission,
     system_audio: Permission,
+    /// Human name of the app macOS asks about (the terminal FinalClues was
+    /// started from), or `None` when it cannot be determined.
+    permission_owner: Option<String>,
 }
 
 /// Read, ask for or test permissions. `request` names the one the user clicked.
@@ -648,6 +651,7 @@ pub async fn permissions_check(
             microphone: permissions::microphone_status(&helper),
             screen: permissions::screen_status(),
             system_audio,
+            permission_owner: platform::permission_owner_name(),
         }
     })
     .await
@@ -707,6 +711,8 @@ pub fn overlay_fit(app: tauri::AppHandle, height: f64) {
 #[tauri::command]
 pub fn close_window(window: tauri::WebviewWindow) {
     let _ = window.hide();
+    // The overlay is hidden, so its overlay-scoped global shortcuts must go too.
+    crate::shortcuts::sync_overlay(window.app_handle(), false);
 }
 
 /// Make the overlay focusable (or not) for a short text input.

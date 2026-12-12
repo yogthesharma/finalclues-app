@@ -172,6 +172,7 @@ export interface PermissionList {
   microphone: PermissionState;
   screen: PermissionState;
   systemAudio: PermissionState;
+  permissionOwner: string | null;
 }
 
 /** `mode_rates` / `credits_status` (C7 v3/v4). */

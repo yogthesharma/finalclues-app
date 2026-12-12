@@ -242,6 +242,7 @@ function PermissionsChecklist({
   onError: (message: string) => void;
 }): React.ReactElement {
   const [state, setState] = useState<Partial<Record<keyof PermissionList, PermissionState>>>({});
+  const [owner, setOwner] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const busyRef = useRef("");
 
@@ -252,6 +253,7 @@ function PermissionsChecklist({
     }
     void invoke<PermissionList>("permissions_check", { request })
       .then((result) => {
+        setOwner(result.permissionOwner);
         setState((previous) => ({
           ...previous,
           microphone: result.microphone,
@@ -279,6 +281,9 @@ function PermissionsChecklist({
 
   return (
     <div className="mt-2">
+      <p className="text-sm text-muted-foreground">
+        {`macOS asks for these on behalf of ${owner || "your terminal app"}, the app you started FinalClues from.`}
+      </p>
       <div className="flex flex-col">
         {PERMISSIONS.map((item) => {
           const value = state[item.key] ?? "unknown";
@@ -548,7 +553,7 @@ function EdgeCard({ card }: { card: CardData }): React.ReactElement {
         {stealthHint && (
           <p className="mt-1 text-sm text-muted-foreground">
             {prettyKeys(
-              "Stealth mode: CmdOrCtrl+Shift+Enter presses the main button, CmdOrCtrl+Shift+Backspace closes.",
+              "Stealth mode: Ctrl+Alt+Enter presses the main button, Ctrl+Alt+Escape closes.",
             )}
           </p>
         )}

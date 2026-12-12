@@ -57,7 +57,10 @@ pub enum AudioError {
     /// macOS refused system audio or microphone access.
     #[error(
         "recording permission was denied (channel {channel}): {detail}. \
-         Grant FinalClues access in System Settings > Privacy & Security, then restart."
+         macOS gives this permission to the app you started FinalClues from \
+         ({owner}). Allow it in System Settings > Privacy & Security \
+         (Microphone or Screen & System Audio Recording), then run `fclues restart`.",
+        owner = crate::permission_owner()
     )]
     PermissionDenied {
         /// Channel that failed.

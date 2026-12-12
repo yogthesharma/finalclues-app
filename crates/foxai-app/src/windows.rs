@@ -166,18 +166,23 @@ pub fn is_overlay_visible(app: &AppHandle) -> bool {
 }
 
 /// Show the overlay without stealing focus, recomputing its bounds first.
+///
+/// The overlay-scoped global shortcuts are registered here: they only need to
+/// exist while the overlay is visible.
 pub fn show_overlay(app: &AppHandle) {
     reposition_overlay(app);
     if let Some(window) = app.get_webview_window(OVERLAY) {
         let _ = window.show();
     }
+    crate::shortcuts::sync_overlay(app, true);
 }
 
-/// Hide the overlay.
+/// Hide the overlay and release its overlay-scoped global shortcuts.
 pub fn hide_overlay(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(OVERLAY) {
         let _ = window.hide();
     }
+    crate::shortcuts::sync_overlay(app, false);
 }
 
 /// Show/hide the overlay (the `toggle_overlay` / `toggle_visibility` shortcuts

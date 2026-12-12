@@ -1622,6 +1622,7 @@ dependencies = [
  "foxai-capture",
  "foxai-core",
  "foxai-realtime",
+ "libc",
  "notify",
  "open",
  "serde",
@@ -1643,6 +1644,7 @@ dependencies = [
 name = "foxai-capture"
 version = "0.1.0"
 dependencies = [
+ "foxai-core",
  "image",
  "mouse_position",
  "objc2-core-graphics",
@@ -1663,6 +1665,7 @@ dependencies = [
  "dirs",
  "foxai-core",
  "inquire",
+ "libc",
  "open",
  "predicates",
  "tempfile",

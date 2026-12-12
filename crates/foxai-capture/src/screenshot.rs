@@ -52,8 +52,10 @@ pub enum CaptureError {
     /// macOS denied Screen Recording permission.
     #[error(
         "screen recording permission was denied: {detail}. \
-         Grant FinalClues access in System Settings > Privacy & Security > Screen Recording, \
-         then restart."
+         macOS gives this permission to the app you started FinalClues from \
+         ({owner}). Allow it in System Settings > Privacy & Security > \
+         Screen Recording, then run `fclues restart`.",
+        owner = crate::permission_owner()
     )]
     PermissionDenied {
         /// Diagnostics from the capture backend.

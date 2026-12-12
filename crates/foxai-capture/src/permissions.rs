@@ -4,6 +4,12 @@
 //! records. Screen Recording is asked through Core Graphics. macOS has no query
 //! for System Audio Recording (a denied tap can simply deliver silence), so the
 //! only honest check is to listen briefly and see whether sound arrives.
+//!
+//! These permissions are attributed to the app that launched FinalClues, which
+//! is the terminal the user ran `fclues start` from, not to FinalClues itself
+//! (see [`foxai_core::platform::permission_owner_name`]). The same terminal
+//! keeps the permission across FinalClues updates; a different terminal app
+//! needs it granted again.
 
 use std::path::Path;
 use std::process::{Command, Stdio};

@@ -39,6 +39,71 @@ pub fn user_agent() -> String {
     format!("{} ({})", client_string(), platform())
 }
 
+/// The human name of the app macOS asks about for Microphone, Screen Recording
+/// and System Audio Recording.
+///
+/// FinalClues is normally launched from a terminal (`fclues start`), so macOS
+/// attributes those permissions to the terminal app the user started it from,
+/// not to FinalClues itself. This reads the environment the app inherited and
+/// returns `None` for an unrecognised terminal; callers then say "your terminal
+/// app".
+pub fn permission_owner_name() -> Option<String> {
+    let term_program = std::env::var("TERM_PROGRAM").ok();
+    let bundle_id = std::env::var("__CFBundleIdentifier").ok();
+    let cursor_hint = std::env::var_os("CURSOR_TRACE_ID").is_some()
+        || std::env::var_os("CURSOR_CHANNEL").is_some();
+    permission_owner_from_env(term_program.as_deref(), bundle_id.as_deref(), cursor_hint)
+}
+
+/// The pure mapping behind [`permission_owner_name`], so it can be unit tested
+/// without touching the process environment.
+fn permission_owner_from_env(
+    term_program: Option<&str>,
+    bundle_id: Option<&str>,
+    cursor_hint: bool,
+) -> Option<String> {
+    if let Some(bundle_id) = bundle_id
+        && let Some(name) = bundle_owner(bundle_id)
+    {
+        // Cursor is a VS Code fork and can still report VS Code's bundle id.
+        if name == "Visual Studio Code" && cursor_hint {
+            return Some("Cursor".to_owned());
+        }
+        return Some(name.to_owned());
+    }
+
+    let term_program = term_program?;
+    let name = match term_program {
+        "Apple_Terminal" => "Terminal",
+        "iTerm.app" => "iTerm",
+        "WarpTerminal" => "Warp",
+        "vscode" if cursor_hint => "Cursor",
+        "vscode" => "Visual Studio Code",
+        "ghostty" => "Ghostty",
+        "WezTerm" => "WezTerm",
+        "Hyper" => "Hyper",
+        // tmux and anything else do not identify the real terminal app.
+        _ => return None,
+    };
+    Some(name.to_owned())
+}
+
+/// The terminal app for a macOS bundle identifier, when it is one we know.
+fn bundle_owner(bundle_id: &str) -> Option<&'static str> {
+    match bundle_id {
+        "com.apple.Terminal" => Some("Terminal"),
+        "com.googlecode.iterm2" => Some("iTerm"),
+        "dev.warp.Warp-Stable" => Some("Warp"),
+        "com.microsoft.VSCode" => Some("Visual Studio Code"),
+        "com.mitchellh.ghostty" => Some("Ghostty"),
+        "net.kovidgoyal.kitty" => Some("kitty"),
+        "com.github.wez.wezterm" => Some("WezTerm"),
+        "co.zeit.hyper" => Some("Hyper"),
+        "com.todesktop.230313mzl4w4u92" => Some("Cursor"),
+        _ => None,
+    }
+}
+
 /// A human-readable device name for the C2 device-code request: the machine
 /// hostname when the platform exposes one, otherwise a generic name. `finalclues
 /// login` and the settings window both use it so the website's approval page
@@ -75,5 +140,81 @@ mod tests {
     #[test]
     fn client_string_has_the_contract_shape() {
         assert_eq!(client_string(), format!("fox-app/{}", version()));
+    }
+
+    fn owner(
+        term_program: Option<&str>,
+        bundle_id: Option<&str>,
+        cursor_hint: bool,
+    ) -> Option<String> {
+        permission_owner_from_env(term_program, bundle_id, cursor_hint)
+    }
+
+    #[test]
+    fn permission_owner_maps_known_term_programs() {
+        assert_eq!(
+            owner(Some("Apple_Terminal"), None, false).as_deref(),
+            Some("Terminal")
+        );
+        assert_eq!(
+            owner(Some("iTerm.app"), None, false).as_deref(),
+            Some("iTerm")
+        );
+        assert_eq!(
+            owner(Some("WarpTerminal"), None, false).as_deref(),
+            Some("Warp")
+        );
+        assert_eq!(
+            owner(Some("ghostty"), None, false).as_deref(),
+            Some("Ghostty")
+        );
+        assert_eq!(
+            owner(Some("WezTerm"), None, false).as_deref(),
+            Some("WezTerm")
+        );
+        assert_eq!(owner(Some("Hyper"), None, false).as_deref(), Some("Hyper"));
+    }
+
+    #[test]
+    fn permission_owner_maps_known_bundle_identifiers() {
+        assert_eq!(
+            owner(None, Some("com.apple.Terminal"), false).as_deref(),
+            Some("Terminal")
+        );
+        assert_eq!(
+            owner(None, Some("com.googlecode.iterm2"), false).as_deref(),
+            Some("iTerm")
+        );
+        assert_eq!(
+            owner(None, Some("net.kovidgoyal.kitty"), false).as_deref(),
+            Some("kitty")
+        );
+        assert_eq!(
+            owner(None, Some("com.todesktop.230313mzl4w4u92"), false).as_deref(),
+            Some("Cursor")
+        );
+    }
+
+    #[test]
+    fn permission_owner_prefers_cursor_for_vscode_hints() {
+        assert_eq!(
+            owner(Some("vscode"), None, false).as_deref(),
+            Some("Visual Studio Code")
+        );
+        assert_eq!(owner(Some("vscode"), None, true).as_deref(), Some("Cursor"));
+        assert_eq!(
+            owner(None, Some("com.microsoft.VSCode"), true).as_deref(),
+            Some("Cursor")
+        );
+    }
+
+    #[test]
+    fn permission_owner_is_unknown_for_tmux_and_unknowns() {
+        assert_eq!(owner(Some("tmux"), None, false), None);
+        assert_eq!(owner(None, None, false), None);
+        assert_eq!(
+            owner(Some("something"), Some("com.example.unknown"), false),
+            None
+        );
     }
 }

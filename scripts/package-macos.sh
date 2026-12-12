@@ -16,9 +16,13 @@
 # Environment:
 #   MACOS_SIGN_IDENTITY  codesign identity (for example
 #                        "Developer ID Application: FinalClues (TEAMID)").
-#                        When unset the build is ad-hoc signed and macOS
-#                        resets Screen Recording/Microphone permissions on
-#                        every update.
+#                        When unset the build is ad-hoc signed. Users launch
+#                        FinalClues through the `fclues` CLI, so Screen
+#                        Recording and Microphone permissions belong to their
+#                        terminal app and survive updates. Only launching
+#                        FinalClues.app directly (Finder/open) attributes the
+#                        permissions to the app itself, and those reset on each
+#                        ad-hoc-signed update.
 set -euo pipefail
 
 usage() {
@@ -123,7 +127,8 @@ if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
 else
   sign_args=(--force --deep --options runtime --sign -)
   echo "warning: MACOS_SIGN_IDENTITY is not set; signing ad-hoc." >&2
-  echo "warning: macOS will reset Screen Recording and Microphone permissions on every update." >&2
+  echo "warning: permissions belong to the terminal app when FinalClues is launched with \`fclues start\`, so they survive ad-hoc-signed updates." >&2
+  echo "warning: launching FinalClues.app directly (Finder/open) attributes the permissions to the app, and those reset on every ad-hoc-signed update." >&2
 fi
 codesign "${sign_args[@]}" --entitlements crates/foxai-app/entitlements.plist "$staging/FinalClues.app"
 codesign "${sign_args[@]}" "$staging/finalclues"

@@ -5,7 +5,10 @@
 //! either sent to the realtime connection as a frame, or applied to a window.
 //! The mapping is a pure function so it is unit tested without windows.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use foxai_core::config::{Config, ConfigFile};
 use foxai_core::paths;
@@ -128,6 +131,18 @@ pub enum Command {
 /// Pixels one `scroll_*` shortcut moves the overlay.
 pub const SCROLL_STEP: f64 = 40.0;
 
+/// True for the actions registered for the whole life of the app.
+///
+/// Everything else is *overlay-scoped*: registered only while the overlay is
+/// visible, so its accelerator is left to the frontmost app otherwise. Only
+/// `toggle_overlay`, `toggle_voice` and `screenshot` are always on.
+pub fn is_always_on(action: Action) -> bool {
+    matches!(
+        action,
+        Action::ToggleOverlay | Action::ToggleVoice | Action::Screenshot
+    )
+}
+
 /// Map a `[shortcuts]` key to its action.
 pub fn action_for(name: &str) -> Option<Action> {
     Some(match name {
@@ -246,13 +261,17 @@ pub fn shortcut_plan(config: &Config) -> Vec<(String, String, Action)> {
 /// Registering the same accelerator twice would silently break one of the two
 /// actions, so [`register`] keeps the first (BTreeMap order) and logs the rest.
 pub fn conflicting_shortcuts(config: &Config) -> Vec<(String, Vec<String>)> {
-    let mut by_accelerator: std::collections::BTreeMap<String, Vec<String>> =
-        std::collections::BTreeMap::new();
-    for (name, accelerator, _) in shortcut_plan(config) {
+    conflicts(&shortcut_plan(config))
+}
+
+/// The accelerators used by more than one action in `plan`.
+fn conflicts(plan: &[(String, String, Action)]) -> Vec<(String, Vec<String>)> {
+    let mut by_accelerator: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (name, accelerator, _) in plan {
         by_accelerator
             .entry(accelerator.to_ascii_lowercase())
             .or_default()
-            .push(name);
+            .push(name.clone());
     }
     by_accelerator
         .into_iter()
@@ -260,12 +279,66 @@ pub fn conflicting_shortcuts(config: &Config) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// Register every configured shortcut, replacing any previous registrations.
+/// The shortcuts to register for `plan`, given the overlay's visibility.
+///
+/// Always-on actions ([`is_always_on`]) are kept whether or not the overlay is
+/// visible; the overlay-scoped ones are included only while it is. The first
+/// action wins for a duplicated accelerator, matching [`conflicting_shortcuts`].
+pub fn registrations(
+    plan: &[(String, String, Action)],
+    visible: bool,
+) -> Vec<(String, String, Action)> {
+    let mut seen = BTreeSet::new();
+    plan.iter()
+        .filter(|(_, _, action)| visible || is_always_on(*action))
+        .filter(|(_, accelerator, _)| seen.insert(accelerator.to_ascii_lowercase()))
+        .cloned()
+        .collect()
+}
+
+/// The shortcut plan last applied from the configuration.
+///
+/// [`sync_overlay`] re-registers the overlay-scoped shortcuts when the overlay
+/// shows, without re-reading `config.toml`; it needs the plan [`register`]
+/// computed from it.
+static PLAN: Mutex<Vec<(String, String, Action)>> = Mutex::new(Vec::new());
+
+/// Whether the overlay was visible at the last registration, so a redundant
+/// show/hide does not re-register every shortcut.
+static VISIBLE: AtomicBool = AtomicBool::new(false);
+
+/// Register the configured shortcuts, matching the overlay's current visibility.
+///
+/// Always-on actions are registered whether or not the overlay is visible; the
+/// overlay-scoped ones only while it is. Called at startup and on every config
+/// reload (see [`crate::windows::apply_config`]).
 pub fn register(app: &AppHandle, config: &Config) {
+    let plan = shortcut_plan(config);
+    *PLAN.lock().expect("shortcut plan mutex is not poisoned") = plan.clone();
+    let visible = crate::windows::is_overlay_visible(app);
+    VISIBLE.store(visible, Ordering::SeqCst);
+    reconcile(app, &plan, visible);
+}
+
+/// Register or drop the overlay-scoped shortcuts after the overlay shows or
+/// hides. A no-op when the visibility has not changed.
+pub fn sync_overlay(app: &AppHandle, visible: bool) {
+    if VISIBLE.swap(visible, Ordering::SeqCst) == visible {
+        return;
+    }
+    let plan = PLAN
+        .lock()
+        .expect("shortcut plan mutex is not poisoned")
+        .clone();
+    reconcile(app, &plan, visible);
+}
+
+/// Replace every registration with the ones that match `visible`.
+fn reconcile(app: &AppHandle, plan: &[(String, String, Action)], visible: bool) {
     let shortcuts = app.global_shortcut();
     let _ = shortcuts.unregister_all();
 
-    for (accelerator, actions) in conflicting_shortcuts(config) {
+    for (accelerator, actions) in conflicts(plan) {
         tracing::warn!(
             accelerator,
             actions = ?actions,
@@ -273,11 +346,7 @@ pub fn register(app: &AppHandle, config: &Config) {
         );
     }
 
-    let mut seen = std::collections::BTreeSet::new();
-    for (name, accelerator, action) in shortcut_plan(config) {
-        if !seen.insert(accelerator.to_ascii_lowercase()) {
-            continue;
-        }
+    for (name, accelerator, action) in registrations(plan, visible) {
         if let Err(error) = register_one(app, &accelerator, action) {
             tracing::warn!(
                 accelerator,
@@ -465,7 +534,7 @@ mod tests {
             shortcut_plan(&config)
                 .iter()
                 .any(|(name, accelerator, action)| name == "toggle_mode"
-                    && accelerator == "Alt+A"
+                    && accelerator == "Ctrl+Alt+A"
                     && *action == Action::ToggleMode)
         );
 
@@ -473,10 +542,10 @@ mod tests {
         // reported so the registration loop can skip the duplicate.
         config
             .shortcuts
-            .insert("toggle_mode".to_owned(), "Alt+R".to_owned());
+            .insert("toggle_mode".to_owned(), "Ctrl+Alt+R".to_owned());
         let conflicts = conflicting_shortcuts(&config);
         assert_eq!(conflicts.len(), 1);
-        assert_eq!(conflicts[0].0, "alt+r");
+        assert_eq!(conflicts[0].0, "ctrl+alt+r");
         assert!(
             conflicts[0].1.contains(&"toggle_mode".to_owned())
                 && conflicts[0].1.contains(&"toggle_voice".to_owned())
@@ -485,11 +554,120 @@ mod tests {
         // An unknown action or an empty accelerator never registers.
         config
             .shortcuts
-            .insert("not_real".to_owned(), "Alt+9".to_owned());
+            .insert("not_real".to_owned(), "Ctrl+Alt+9".to_owned());
         config.shortcuts.insert("copy".to_owned(), "   ".to_owned());
         let plan = shortcut_plan(&config);
         assert!(!plan.iter().any(|(name, _, _)| name == "not_real"));
         assert!(!plan.iter().any(|(name, _, _)| name == "copy"));
+    }
+
+    #[test]
+    fn only_toggle_overlay_voice_and_screenshot_are_always_on() {
+        let always_on = [
+            Action::ToggleOverlay,
+            Action::ToggleVoice,
+            Action::Screenshot,
+        ];
+        let every_action = [
+            Action::ToggleOverlay,
+            Action::Screenshot,
+            Action::ScreenshotContinue,
+            Action::ErrorCapture,
+            Action::CycleLanguage,
+            Action::ToggleVisibility,
+            Action::ClearSession,
+            Action::Settings,
+            Action::ToggleVoice,
+            Action::Dictation,
+            Action::ProjectNext,
+            Action::ProjectPrev,
+            Action::ProjectParent,
+            Action::ProjectToggleMode,
+            Action::Undo,
+            Action::ScrollUp,
+            Action::ScrollDown,
+            Action::ScrollLeft,
+            Action::ScrollRight,
+            Action::ToggleClickThrough,
+            Action::CycleTabs,
+            Action::ToggleMode,
+            Action::Confirm,
+            Action::Dismiss,
+            Action::Copy,
+            Action::Permissions,
+            Action::Help,
+            Action::Quit,
+        ];
+        for action in every_action {
+            assert_eq!(
+                is_always_on(action),
+                always_on.contains(&action),
+                "wrong tier for {action:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn registrations_follow_the_overlay_visibility() {
+        let config = Config::default();
+        let plan = shortcut_plan(&config);
+
+        // Hidden: only the always-on tier is registered.
+        let hidden = registrations(&plan, false);
+        assert_eq!(hidden.len(), 3);
+        assert!(hidden.iter().all(|(_, _, action)| is_always_on(*action)));
+        let hidden_names: Vec<&str> = hidden.iter().map(|(name, _, _)| name.as_str()).collect();
+        assert!(hidden_names.contains(&"toggle_overlay"));
+        assert!(hidden_names.contains(&"toggle_voice"));
+        assert!(hidden_names.contains(&"screenshot"));
+
+        // Visible: everything, one registration per accelerator.
+        let visible = registrations(&plan, true);
+        assert_eq!(visible.len(), plan.len());
+        assert!(visible.iter().any(|(name, _, _)| name == "toggle_mode"));
+        for entry in &hidden {
+            assert!(visible.contains(entry), "hidden tier must be a subset");
+        }
+    }
+
+    #[test]
+    fn registrations_keep_the_first_action_per_accelerator() {
+        let plan = vec![
+            ("a".to_owned(), "Ctrl+Alt+R".to_owned(), Action::ToggleVoice),
+            ("b".to_owned(), "ctrl+alt+r".to_owned(), Action::ToggleMode),
+        ];
+        let registered = registrations(&plan, true);
+        assert_eq!(
+            registered.len(),
+            1,
+            "a duplicate accelerator registers once"
+        );
+        assert_eq!(registered[0].2, Action::ToggleVoice, "the first wins");
+
+        // A pair of duplicate overlay-scoped actions registers nothing hidden.
+        let scoped = vec![
+            ("a".to_owned(), "Ctrl+Alt+Z".to_owned(), Action::Undo),
+            (
+                "b".to_owned(),
+                "Ctrl+Alt+Z".to_owned(),
+                Action::ToggleClickThrough,
+            ),
+        ];
+        assert!(registrations(&scoped, false).is_empty());
+        assert_eq!(registrations(&scoped, true).len(), 1);
+    }
+
+    #[test]
+    fn every_default_accelerator_parses() {
+        use std::str::FromStr as _;
+        use tauri_plugin_global_shortcut::Shortcut;
+
+        for (path, accelerator, _) in foxai_core::config::SHORTCUTS {
+            assert!(
+                Shortcut::from_str(accelerator).is_ok(),
+                "{path} has an accelerator the global-shortcut parser rejects: {accelerator}"
+            );
+        }
     }
 
     #[test]

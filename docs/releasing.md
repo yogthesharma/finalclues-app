@@ -73,8 +73,12 @@ generates `latest.json` from fixture tarballs and checks the JSON with `jq`.
   because the helper uses the 14.2 Core Audio process-tap API, which does not
   compile with a lower deployment target;
 - signs `FinalClues.app` and `finalclues` with `MACOS_SIGN_IDENTITY` when it is set,
-  otherwise ad-hoc signs (`--sign -`) and warns that macOS will reset
-  Screen Recording and Microphone permissions on every update;
+  otherwise ad-hoc signs (`--sign -`). Ad-hoc signing is fine for the supported
+  flow: users launch through the `fclues` CLI, so macOS attributes Screen
+  Recording and Microphone permissions to their terminal app and those survive
+  updates. Launching `FinalClues.app` directly (Finder/`open`) would instead
+  attribute the permissions to the app itself, and those reset on every
+  ad-hoc-signed update;
 - writes `dist/finalclues-<version>-macos-<arch>.tar.gz` (containing `finalclues`,
   the `fclues` symlink and `FinalClues.app` at the archive root) and
   `dist/....sha256`.
@@ -127,9 +131,11 @@ Release.
 
 ### Creating the self-signed code-signing certificate
 
-A self-signed certificate is enough to keep a stable code identity across
-updates (so macOS keeps Screen Recording/Microphone permissions), but it is
-**not** trusted by Gatekeeper on other machines. Replace it with a Developer ID
+A self-signed certificate gives the app bundle a stable code identity across
+updates, so macOS keeps permissions granted to `FinalClues.app` itself when it
+is launched directly. This is **not** needed for the supported `fclues start`
+flow, where the permissions belong to the terminal app, and it is **not**
+trusted by Gatekeeper on other machines. Replace it with a Developer ID
 certificate before a public release.
 
 1. Open **Keychain Access**.
