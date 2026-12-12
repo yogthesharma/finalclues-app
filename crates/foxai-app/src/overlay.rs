@@ -351,6 +351,8 @@ pub struct OverlayState {
     pub listen_shortcut: String,
     /// Accelerator of the `toggle_mode` shortcut, shown in Notes mode.
     pub mode_shortcut: String,
+    /// Accelerator of the `cycle_tabs` shortcut, shown next to the detail tabs.
+    pub cycle_tabs_shortcut: String,
     /// The in-overlay device login, when one is running or failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SignInInfo>,
@@ -798,6 +800,11 @@ impl OverlayStore {
     /// The accelerator shown in the Notes-mode empty state.
     pub fn set_mode_shortcut(&self, shortcut: &str) -> OverlayState {
         self.update(|state| state.mode_shortcut = shortcut.to_owned())
+    }
+
+    /// The accelerator shown next to the overlay's detail tabs.
+    pub fn set_cycle_tabs_shortcut(&self, shortcut: &str) -> OverlayState {
+        self.update(|state| state.cycle_tabs_shortcut = shortcut.to_owned())
     }
 
     /// Apply the server-confirmed mode to the meeting on screen.
@@ -1279,11 +1286,13 @@ mod tests {
     #[test]
     fn state_serializes_for_the_page() {
         let store = OverlayStore::new(false, "", "Alt+R", true);
+        store.set_cycle_tabs_shortcut("Alt+T");
         let value = serde_json::to_value(store.snapshot()).expect("serialises");
         assert_eq!(value["route"], "home");
         assert_eq!(value["connection"], "connecting");
         assert_eq!(value["signedIn"], false);
         assert_eq!(value["listenShortcut"], "Alt+R");
+        assert_eq!(value["cycleTabsShortcut"], "Alt+T");
         assert_eq!(value["card"]["kind"], "signed-out");
         assert!(value["card"]["hint"].is_string());
     }

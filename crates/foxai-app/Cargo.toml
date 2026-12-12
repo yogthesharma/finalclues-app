@@ -24,6 +24,7 @@ clap.workspace = true
 foxai-capture = { path = "../foxai-capture" }
 foxai-core = { path = "../foxai-core" }
 foxai-realtime = { path = "../foxai-realtime" }
+muda.workspace = true
 notify.workspace = true
 open.workspace = true
 serde.workspace = true

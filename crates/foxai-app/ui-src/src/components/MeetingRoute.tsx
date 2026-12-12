@@ -354,6 +354,7 @@ export function MeetingRoute(): React.ReactElement {
               ariaLabel="Answer details"
               value={activeTab}
               onChange={(value) => setActiveTab(value as TabName)}
+              shortcut={state.overlay.cycleTabsShortcut}
               items={TABS.map((name) => {
                 const Icon = TAB_ICONS[name];
                 return {

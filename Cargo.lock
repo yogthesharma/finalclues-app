@@ -1623,6 +1623,7 @@ dependencies = [
  "foxai-core",
  "foxai-realtime",
  "libc",
+ "muda",
  "notify",
  "open",
  "serde",
