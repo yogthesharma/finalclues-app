@@ -63,7 +63,7 @@ export function CallPrompt(): React.ReactElement | null {
       } else if ((event.key === "c" || event.key === "C") && suggested?.id) {
         event.preventDefault();
         continueCall(suggested.id);
-      } else if (event.key === "f" || event.key === "F") {
+      } else if (["s", "S", "f", "F"].includes(event.key)) {
         event.preventDefault();
         pickCallFolder();
       }
@@ -135,7 +135,7 @@ export function CallPrompt(): React.ReactElement | null {
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {suggested?.id && (
             <Button variant="primary" onClick={() => continueCall(suggested.id)}>
-              Continue “{suggested.name || "folder"}”
+              Continue “{suggested.name || "series"}”
               <Kbd aria-hidden="true">C</Kbd>
             </Button>
           )}
@@ -147,8 +147,8 @@ export function CallPrompt(): React.ReactElement | null {
             <Kbd aria-hidden="true">N</Kbd>
           </Button>
           <Button variant="secondary" onClick={pickCallFolder}>
-            Pick folder…
-            <Kbd aria-hidden="true">F</Kbd>
+            Pick series…
+            <Kbd aria-hidden="true">S</Kbd>
           </Button>
           <Button variant="secondary" onClick={dismissCallPrompt}>
             Dismiss
