@@ -73,7 +73,7 @@ fn parse() -> Cli {
 
 /// Turn an error into the one-line message the CLI prints.
 ///
-/// Known failure modes (unreachable API, expired session, keychain access,
+/// Known failure modes (unreachable API, expired session, token storage access,
 /// corrupt `config.toml`) get an actionable sentence; everything else keeps its
 /// original context. Hints use the name the user invoked.
 pub fn report_error(err: &anyhow::Error) -> String {
@@ -128,6 +128,12 @@ pub fn report_error(err: &anyhow::Error) -> String {
             AuthError::TokenStore(TokenStoreError::Keyring(cause)) => {
                 return format!(
                     "could not access the login keychain ({}); unlock the keychain and try again",
+                    one_line(&cause.to_string())
+                );
+            }
+            AuthError::TokenStore(TokenStoreError::Io(cause)) => {
+                return format!(
+                    "could not read the stored login credentials ({}); check the data directory permissions",
                     one_line(&cause.to_string())
                 );
             }

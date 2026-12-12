@@ -17,7 +17,7 @@ use foxai_core::config::{Config, ConfigFile, ValueKind, key_spec, valid_keys};
 use foxai_core::device_flow::{CancelToken, DeviceFlowProgress};
 use foxai_core::paths;
 use foxai_core::platform;
-use foxai_core::token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
+use foxai_core::token_store::{MemoryTokenStore, TokenStore, default_token_store};
 use serde::Serialize;
 use tauri::{Emitter as _, Manager as _};
 
@@ -106,7 +106,7 @@ fn build_auth(config: &Config) -> AuthManager {
         if std::env::var("FOXAI_DISABLE_KEYCHAIN").as_deref() == Ok("1") {
             Arc::new(MemoryTokenStore::new())
         } else {
-            Arc::new(KeyringTokenStore::default())
+            default_token_store()
         };
     AuthManager::new(api, store)
 }

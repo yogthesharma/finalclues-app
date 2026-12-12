@@ -128,7 +128,7 @@ pub struct DeviceTokenResponse {
     pub access_token: String,
     /// Access token lifetime in seconds.
     pub expires_in: u64,
-    /// Refresh token, to be stored in the keychain.
+    /// Refresh token, to be stored in the credentials file.
     pub refresh_token: String,
     /// Device id created by fox-api.
     pub device_id: String,

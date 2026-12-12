@@ -10,7 +10,12 @@ window). It captures audio and screenshots and talks to fox-realtime over
   if one looks wrong, stop and say so instead of changing it.
 - `legacy/` holds the Electron code being ported. Reference only, never built.
 - Config: `~/.config/finalclues/config.toml` (Windows: `%APPDATA%\finalclues\config.toml`).
-  Secrets (refresh token) only in the OS keychain, service `finalclues`.
+  Secrets (refresh token) only in a `credentials` file (mode 0600) in the app
+  data directory (`~/Library/Application Support/finalclues/` on macOS), never
+  in `config.toml` or logs. A file is used instead of the OS keychain because
+  ad-hoc signed builds (no Developer ID) make the keychain ask for the login
+  password again after every update. The old keychain entry (service
+  `finalclues`, account `refresh_token`) is read once and migrated.
 - Verify: `cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test`.
 - No network calls in tests: use traits with fakes / local mock servers.
 

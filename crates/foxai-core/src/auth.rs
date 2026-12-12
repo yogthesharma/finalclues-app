@@ -83,7 +83,7 @@ pub struct AuthManager {
 
 impl AuthManager {
     /// Create an auth manager. The token store is shared with the caller so a
-    /// GUI can observe the same keychain entry.
+    /// GUI can observe the same stored refresh token.
     pub fn new(api: ApiClient, store: Arc<dyn TokenStore>) -> Self {
         Self {
             api,
@@ -98,7 +98,8 @@ impl AuthManager {
         &self.api
     }
 
-    /// True when a refresh token is stored. This touches the keychain.
+    /// True when a refresh token is stored. Reads through the (cached) token
+    /// store, so repeated calls do not hit disk or the keychain again.
     pub fn is_logged_in(&self) -> bool {
         match self.store.get_refresh_token() {
             Ok(Some(_)) => true,

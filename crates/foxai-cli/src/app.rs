@@ -9,7 +9,7 @@ use foxai_core::api::ApiClient;
 use foxai_core::auth::AuthManager;
 use foxai_core::config::{Config, ConfigFile};
 use foxai_core::paths;
-use foxai_core::token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
+use foxai_core::token_store::{MemoryTokenStore, TokenStore, default_token_store};
 
 /// Everything a command needs. Config is loaded once and written explicitly so
 /// comment-preserving edits are easy to follow.
@@ -31,7 +31,7 @@ impl App {
         {
             Arc::new(MemoryTokenStore::new())
         } else {
-            Arc::new(KeyringTokenStore::default())
+            default_token_store()
         };
         Ok(Self {
             auth: AuthManager::new(api, store),

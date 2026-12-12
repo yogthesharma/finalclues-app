@@ -833,7 +833,7 @@ fn format_value(value: &toml::Value) -> String {
 /// The default file written when no configuration exists yet. Keeping this as
 /// text (instead of serializing [`Config`]) gives new files useful comments.
 const DEFAULT_CONFIG: &str = r#"# FinalClues configuration.
-# The refresh token is stored in the OS keychain, never in this file.
+# The refresh token is stored in a user-only credentials file, never in this file.
 # `finalclues config set <key> <value>` edits this file without losing comments.
 
 [account]

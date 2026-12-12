@@ -44,7 +44,7 @@ use foxai_core::api::ApiClient;
 use foxai_core::auth::AuthManager;
 use foxai_core::config::{Config, ConfigFile};
 use foxai_core::paths;
-use foxai_core::token_store::{KeyringTokenStore, MemoryTokenStore, TokenStore};
+use foxai_core::token_store::{MemoryTokenStore, TokenStore, default_token_store};
 use tauri::{Emitter as _, Manager as _, WindowEvent};
 
 use crate::backend::{AppSink, DevReplayBackend, FrameSink};
@@ -77,15 +77,15 @@ pub(crate) fn load_config() -> Config {
         .unwrap_or_default()
 }
 
-/// Build the auth manager with the keychain token store (`FOXAI_DISABLE_KEYCHAIN`
-/// switches to the in-memory store for tests/dev).
+/// Build the auth manager with the default (file-backed, cached) token store
+/// (`FOXAI_DISABLE_KEYCHAIN` switches to the in-memory store for tests/dev).
 fn build_auth(config: &Config) -> AuthManager {
     let api = ApiClient::new(config.account.api_base_url.clone());
     let store: Arc<dyn TokenStore> =
         if std::env::var("FOXAI_DISABLE_KEYCHAIN").as_deref() == Ok("1") {
             Arc::new(MemoryTokenStore::new())
         } else {
-            Arc::new(KeyringTokenStore::default())
+            default_token_store()
         };
     AuthManager::new(api, store)
 }

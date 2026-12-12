@@ -6,7 +6,7 @@ configuration, authentication and API access. The command is installed as both
 `finalclues` and the short `fclues` (the same binary; hints use whichever name
 you invoked).
 
-- `crates/foxai-core` — configuration, platform paths, keychain token storage,
+- `crates/foxai-core` — configuration, platform paths, file token storage,
   and the typed fox-api client for contracts C1 (tokens), C2 (device login),
   C5 (privacy notice) and C7 (credits and the Bearer rates read). No UI
   dependencies.
@@ -40,8 +40,8 @@ Every command below can be run as `finalclues` or `fclues`.
 |---|---|
 | `finalclues` (no command) | Start the app. Same as `finalclues start`. |
 | `finalclues setup` | Show the current privacy notice, ask for acceptance, sign in if needed, then ask for microphone, language and project folder. Declining the notice exits non-zero and no login request is made. |
-| `finalclues login [--no-browser]` | OAuth 2.0 device flow (C2). Prints the code and verification URL, opens the browser unless `--no-browser`, stores the refresh token in the keychain and saves the device id and email in the config. Says so when you are already signed in. |
-| `finalclues logout` | Revoke this device (network errors are ignored) and delete the keychain entry. Says so when you are already signed out. |
+| `finalclues login [--no-browser]` | OAuth 2.0 device flow (C2). Prints the code and verification URL, opens the browser unless `--no-browser`, stores the refresh token in the user-only `credentials` file and saves the device id and email in the config. Says so when you are already signed in. |
+| `finalclues logout` | Revoke this device (network errors are ignored) and delete the stored refresh token (the `credentials` file and any legacy keychain entry). Says so when you are already signed out. |
 | `finalclues whoami` | `GET /api/me`, showing email, balance and devices. |
 | `finalclues buy` | Open `<account.site_url>/account/` in the browser to add credits. |
 | `finalclues config get <key>` | Print one value. |
@@ -100,9 +100,16 @@ Unix systems. A macOS install deliberately uses `~/.config` rather than
 `~/Library/Application Support`, matching the path documented to users and
 `AGENTS.md`.
 
-**Secrets:** the refresh token is never written here. It lives in the OS
-keychain (service `finalclues`, account `refresh_token`). The access token is kept
-in memory for the lifetime of one command only.
+**Secrets:** the refresh token is never written here. It lives in a `credentials`
+file (JSON `{"refresh_token": "..."}`, mode 0600) in the app data directory —
+`~/Library/Application Support/finalclues/` on macOS, `%LOCALAPPDATA%\finalclues\`
+on Windows, `$XDG_DATA_HOME/finalclues/` (usually `~/.local/share`) on other Unix
+systems — readable only by the user. A file is used instead of the OS keychain
+because ad-hoc signed macOS builds have no Developer ID, so the keychain asks for
+the login password again after every update. On first run the old keychain entry
+(service `finalclues`, account `refresh_token`) is read once, moved into the file
+and deleted. The access token is kept in memory for the lifetime of one command
+only.
 
 The default URLs point at the production domain, `finalclues.com` (the
 contracts spell these as `api.<domain>`, `rt.<domain>`, `dl.<domain>` and
@@ -151,7 +158,7 @@ comments, because writes go through `toml_edit`.
 | Variable | Purpose |
 |---|---|
 | `FOXAI_CONFIG_DIR` | Replace the directory holding `config.toml` (tests, portable installs). |
-| `FOXAI_DATA_DIR` | Replace the directory holding logs and the pidfile. |
+| `FOXAI_DATA_DIR` | Replace the directory holding logs, the pidfile and the `credentials` file. |
 | `FOXAI_APP_BIN` | Explicit path of the GUI binary for `start`/`settings`. |
 | `FOXAI_DISABLE_KEYCHAIN` | `1` uses an in-memory token store. For tests only. |
 | `RUST_LOG` | Log filter for the rotating CLI log in `<data dir>/logs/cli.log`. |
@@ -190,7 +197,7 @@ the command refuses with a clear message.
 
 ## Tests
 
-Tests never use the network or the real keychain:
+Tests never use the network, the real keychain or the real home directory:
 
 - config defaults, comment/unknown-key preservation, typing and range errors;
 - the device flow against `wiremock` (success, pending, slow_down, denied,
@@ -213,7 +220,8 @@ Tests never use the network or the real keychain:
 `foxai-core` is UI-free and reusable:
 
 - `config::ConfigFile` for reads and comment-preserving writes;
-- `token_store::{TokenStore, KeyringTokenStore}` for the keychain;
+- `token_store::{TokenStore, FileTokenStore, CachedTokenStore, MigratingTokenStore}` for
+  the user-only `credentials` file (with a one-time migration from the keychain);
 - `auth::AuthManager` for login, refresh and notice acceptance, with
   `api::ApiClient` for the raw C1/C2/C5 endpoints.
 
