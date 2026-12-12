@@ -15,6 +15,7 @@ use foxai_core::balance::{
 use foxai_core::config::{ConfigFile, account_url};
 use foxai_core::paths;
 use foxai_core::platform;
+#[cfg(not(windows))]
 use foxai_core::update::{self, InstallPaths, ReqwestHttp};
 use inquire::{Confirm, Text};
 
