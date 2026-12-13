@@ -59,7 +59,7 @@ Every command below can be run as `finalclues` or `fclues`.
 | `finalclues listen` / `pause` | Start or stop listening to the other side of the call. |
 | `finalclues clear` | Clear the current session memory in the running app. |
 | `finalclues screenshot` | Take a screenshot and ask about it. |
-| `finalclues update [--check]` | Check `<account.download_url>/releases/latest.json` for a newer version. `--check` only reports it; otherwise the tarball is downloaded, checksum-verified and installed over `finalclues`, `fclues` and `~/Applications/FinalClues.app`. |
+| `finalclues update [--check]` | Check `<account.download_url>/releases/latest.json` for a newer version. `--check` only reports it; otherwise the platform archive (`.tar.gz` on macOS, `.zip` on Windows) is downloaded, checksum-verified and installed: on macOS over `finalclues`, `fclues` and `~/Applications/FinalClues.app`, on Windows over `finalclues.exe`, `fclues.exe` and `foxai-app.exe`. |
 | `finalclues permissions` | Open the permission checklist (microphone, system audio, screen recording) in the running app. |
 | `finalclues version` | Client version and platform (`macos-arm64`, `macos-x64`, `windows-x64`, …). |
 
@@ -171,13 +171,26 @@ comments, because writes go through `toml_edit`.
 `finalclues update` fetches `<account.download_url>/releases/latest.json` (see
 `docs/releasing.md` for the manifest format and the release pipeline), compares
 its `version` with the running version using semver, and — when a newer version
-exists — downloads the tarball for the current platform, verifies its SHA-256,
-stops the running app (`finalclues stop`), then replaces the `finalclues` binary (staged
-next to the target and renamed, so a failure keeps the old binary), refreshes the
-`fclues` symlink next to it, and replaces `~/Applications/FinalClues.app` (the old
-bundle is moved to a backup, restored if the swap fails). `finalclues update --check`
-only prints whether a newer version is available. Windows is not supported yet and
-the command refuses with a clear message.
+exists — downloads the archive for the current platform (`.tar.gz` on macOS,
+`.zip` on Windows), verifies its SHA-256, stops the running app (`finalclues
+stop`), installs the new files, and restarts the app if it had been running.
+`finalclues update --check` only prints whether a newer version is available.
+
+On macOS the `finalclues` binary is replaced (staged next to the target and
+renamed, so a failure keeps the old binary), the `fclues` symlink next to it is
+refreshed, and `~/Applications/FinalClues.app` is replaced (the old bundle is
+moved to a backup, restored if the swap fails).
+
+On Windows the installer puts `finalclues.exe`, `fclues.exe` and `foxai-app.exe`
+in one folder (`%LOCALAPPDATA%\finalclues\bin`) and the CLI finds the app as
+`foxai-app.exe` next to itself. A running `.exe` cannot be overwritten or
+deleted but can be renamed, so each executable is staged next to its target, the
+existing file is renamed aside to `<name>.old-<pid>`, and the staged file is
+renamed into place (the old file is restored if that fails). Because
+`fclues.exe` is a copy of the CLI, both `finalclues.exe` and `fclues.exe` are
+replaced no matter which name the update was run through. The running CLI's own
+previous file cannot be deleted while it runs, so the leftover `*.old-*` files
+are removed at the start of the next update.
 
 ## Authentication behaviour
 
@@ -209,10 +222,12 @@ Tests never use the network, the real keychain or the real home directory:
 - notice download and acceptance;
 - the Bearer rates read (parsing, `404`/`401` fallback, refresh and retry, a
   malformed body) and the app's five-minute rates cache expiry;
-- self-update against a local `wiremock` server and an in-process `tar.gz`:
-  up to date, a newer version installing into a temporary install directory,
-  a bad checksum aborting without changing any file, and a manifest missing the
-  current platform;
+- self-update against a local `wiremock` server and an in-process `tar.gz` or
+  `.zip`: up to date, a newer version installing into a temporary install
+  directory, a bad checksum aborting without changing any file, a manifest
+  missing the current platform, zip extraction (including a rejected path
+  traversal) and the Windows rename-aside replacement (both CLI names, and the
+  `fclues.exe` fallback) run on any host;
 - CLI smoke tests with `assert_cmd` for `version`, `config set/get/list/path`,
   `status`, the `fclues` name, `logout` while signed out and the control
   commands while the app is not running, using temporary `FOXAI_CONFIG_DIR` and

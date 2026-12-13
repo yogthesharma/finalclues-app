@@ -1,11 +1,12 @@
 # Releasing FinalClues
 
-This document describes how macOS releases of the FinalClues desktop client are
-built and published, and how to configure the CI secrets and variables.
+This document describes how macOS and Windows releases of the FinalClues
+desktop client are built and published, and how to configure the CI secrets and
+variables.
 
-> **Windows is not released yet.** The pipeline only builds and publishes
-> macOS (`arm64` and `x64`) artifacts, and `finalclues update` refuses to run on
-> Windows with a clear message. Windows support will be added later.
+> **Platforms.** The pipeline builds and publishes macOS (`arm64` and `x64`)
+> tarballs and a `windows-x64` zip, and `finalclues update` installs either
+> format.
 
 ## Overview
 
@@ -101,8 +102,8 @@ Writes `dist/latest.json` in exactly this shape (this is what the website's
 {"version": "0.1.0", "released_at": "2026-01-01T00:00:00Z", "platforms": {"macos-arm64": {"url": "<base_url>/releases/<version>/finalclues-<version>-macos-arm64.tar.gz", "sha256": "<hex>"}, "macos-x64": {"url": "...", "sha256": "<hex>"}}}
 ```
 
-Only platforms whose tarball exists in `<dist_dir>` are included. A trailing
-slash on `<base_url>` is ignored.
+Only platforms whose archive (macOS `.tar.gz`, Windows `.zip`) exists in
+`<dist_dir>` are included. A trailing slash on `<base_url>` is ignored.
 
 ## Secrets and variables
 
@@ -176,9 +177,11 @@ base URL is stable.
 
 `finalclues update` (see the README) fetches `<account.download_url>/releases/latest.json`,
 compares it with the running version using semver, downloads and verifies the
-tarball's SHA-256, then stops the app, replaces the `finalclues` binary, refreshes
-the `fclues` symlink next to it, replaces `~/Applications/FinalClues.app`, and
-restarts the app if it had been running.
+platform archive's SHA-256 (`.tar.gz` on macOS, `.zip` on Windows), then stops
+the app, installs the new files and restarts the app if it had been running. On
+macOS it replaces the `finalclues` binary and `~/Applications/FinalClues.app` and
+refreshes the `fclues` symlink; on Windows it replaces `finalclues.exe`,
+`fclues.exe` and `foxai-app.exe` in place.
 `finalclues update --check` only reports whether a newer version exists.
 
 Set `account.download_url` to the same value as `DOWNLOAD_BASE_URL` before

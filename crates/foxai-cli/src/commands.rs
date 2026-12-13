@@ -15,7 +15,6 @@ use foxai_core::balance::{
 use foxai_core::config::{ConfigFile, account_url};
 use foxai_core::paths;
 use foxai_core::platform;
-#[cfg(not(windows))]
 use foxai_core::update::{self, InstallPaths, ReqwestHttp};
 use inquire::{Confirm, Text};
 
@@ -227,72 +226,74 @@ async fn prepare_start(app: &mut App, interactive: bool) -> Result<()> {
 }
 
 async fn update_command(check_only: bool) -> Result<()> {
+    let app = App::load()?;
+    let config = app.config()?;
+    let current = platform::version();
+    let http = ReqwestHttp::new();
+
+    // On Windows a running executable cannot delete its own previous file, so
+    // remove `*.old-*` leftovers from an earlier update before doing anything
+    // else. macOS replaces its files without leaving those behind.
     #[cfg(windows)]
     {
-        let _ = check_only;
-        bail!(
-            "`{} update` is not available on Windows yet. \
-             Download the latest FinalClues installer from the website instead.",
-            invoked_name()
-        );
-    }
-
-    #[cfg(not(windows))]
-    {
-        let app = App::load()?;
-        let config = app.config()?;
-        let current = platform::version();
-        let http = ReqwestHttp::new();
-
-        let manifest = update::fetch_manifest(&http, &config.account.download_url)
-            .await
-            .context("could not fetch the release manifest")?;
-        let Some(latest) = update::available_update(&current, &manifest)
-            .context("could not read the release version")?
-        else {
-            println!("FinalClues is up to date ({current}).");
-            return Ok(());
-        };
-
-        if check_only {
-            println!("FinalClues {latest} is available (you have {current}).");
-            println!("Run `{} update` to install it.", invoked_name());
-            return Ok(());
-        }
-
-        // Download and verify before touching anything, so a failed download or
-        // checksum leaves the installed files untouched.
-        println!("Downloading FinalClues {latest}...");
-        let work_dir = env::temp_dir().join(format!("finalclues-update-{}", std::process::id()));
-        let prepared = update::prepare(&http, &manifest, platform::platform(), &work_dir)
-            .await
-            .context("could not download the update")?;
-
-        let paths = InstallPaths::discover().context("could not locate the installed files")?;
-
-        // Stop the app only right before replacing files, and restart it after.
-        let was_running = gui::running_pid()?.is_some();
-        if was_running {
-            println!("Stopping the running app...");
-            gui::stop()?;
-        }
-
-        let applied = prepared.apply(&paths);
-        if was_running {
-            match gui::launch(gui::LaunchRequest::Start) {
-                Ok(()) => {}
-                Err(err) => eprintln!("warning: could not restart FinalClues: {err:#}"),
+        if let Ok(paths) = InstallPaths::discover() {
+            if let Some(dir) = paths.binary.parent() {
+                update::cleanup_stale_backups(dir);
+            }
+            if let Some(dir) = paths.app.parent() {
+                update::cleanup_stale_backups(dir);
             }
         }
-        prepared.cleanup();
-        applied.context("could not install the update")?;
-
-        println!(
-            "Updated FinalClues from {current} to {}.",
-            prepared.version()
-        );
-        Ok(())
     }
+
+    let manifest = update::fetch_manifest(&http, &config.account.download_url)
+        .await
+        .context("could not fetch the release manifest")?;
+    let Some(latest) = update::available_update(&current, &manifest)
+        .context("could not read the release version")?
+    else {
+        println!("FinalClues is up to date ({current}).");
+        return Ok(());
+    };
+
+    if check_only {
+        println!("FinalClues {latest} is available (you have {current}).");
+        println!("Run `{} update` to install it.", invoked_name());
+        return Ok(());
+    }
+
+    // Download and verify before touching anything, so a failed download or
+    // checksum leaves the installed files untouched.
+    println!("Downloading FinalClues {latest}...");
+    let work_dir = env::temp_dir().join(format!("finalclues-update-{}", std::process::id()));
+    let prepared = update::prepare(&http, &manifest, platform::platform(), &work_dir)
+        .await
+        .context("could not download the update")?;
+
+    let paths = InstallPaths::discover().context("could not locate the installed files")?;
+
+    // Stop the app only right before replacing files, and restart it after.
+    let was_running = gui::running_pid()?.is_some();
+    if was_running {
+        println!("Stopping the running app...");
+        gui::stop()?;
+    }
+
+    let applied = prepared.apply(&paths);
+    if was_running {
+        match gui::launch(gui::LaunchRequest::Start) {
+            Ok(()) => {}
+            Err(err) => eprintln!("warning: could not restart FinalClues: {err:#}"),
+        }
+    }
+    prepared.cleanup();
+    applied.context("could not install the update")?;
+
+    println!(
+        "Updated FinalClues from {current} to {}.",
+        prepared.version()
+    );
+    Ok(())
 }
 
 fn print_version() {

@@ -72,3 +72,4 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 uuid = { version = "1.26.1", features = ["v4"] }
 wiremock = "0.6.5"
 xcap = "0.9.11"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
