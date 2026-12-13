@@ -19,9 +19,9 @@ git push origin v0.2.0
 
 `.github/workflows/release.yml` then:
 
-1. **build** — on `macos-14` for both architectures (arm64 natively, x64
-   cross-built by adding the `x86_64-apple-darwin` Rust target and passing
-   `--target`):
+1. **build** — on `macos-latest` (arm64) for both architectures (arm64
+   natively, x64 cross-built by adding the `x86_64-apple-darwin` Rust target
+   and passing `--target`), the two legs in parallel:
    - fails early when the tag version (`v1.2.3` → `1.2.3`) does not match the
      version in `Cargo.toml` and `crates/foxai-app/tauri.conf.json`;
    - installs Rust stable and `tauri-cli` (cached per architecture between
@@ -30,7 +30,10 @@ git push origin v0.2.0
      when the secrets are set, and deletes it in an `always()` cleanup step;
    - runs `scripts/package-macos.sh <version> <arch>`;
    - uploads the tarball and its `.sha256` as a workflow artifact.
-2. **publish** — on `ubuntu-latest`:
+2. **windows** — on `windows-latest`, after the macOS legs: builds and packages
+   `scripts/package-windows.ps1 <version>` and uploads
+   `finalclues-<version>-windows-x64.zip` and its `.sha256`.
+3. **publish** — on `ubuntu-latest`:
    - downloads all artifacts into `dist/`;
    - runs `scripts/make-latest-json.sh <version> <base_url> dist`;
    - uploads `releases/<version>/*` and `releases/latest.json` to Cloudflare R2
@@ -42,8 +45,9 @@ git push origin v0.2.0
 The website's `install.sh` and `finalclues update` both read
 `<DOWNLOAD_BASE_URL>/releases/latest.json`.
 
-The build job uses a per-tag `concurrency` group, so re-pushing one tag does
-not start it twice while different tags still build in parallel. The publish
+The build job uses a per-tag, per-arch `concurrency` group
+(`release-build-<ref>-<arch>`), so re-pushing one tag does not start it twice
+while the two arches and different tags still build in parallel. The publish
 job uses a single `release-publish` group (with `cancel-in-progress: false`) so
 two releases cannot race on `releases/latest.json`. The GitHub Release step is
 idempotent: it creates the release, or uploads the tarballs and `.sha256` files

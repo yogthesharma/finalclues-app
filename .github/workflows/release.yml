@@ -11,10 +11,11 @@ permissions:
 jobs:
   build:
     name: macos-${{ matrix.arch }}
-    # A per-tag group keeps re-pushes of the same tag from running twice while
-    # letting different tags build in parallel. Publishing is serialized below.
+    # A per-tag, per-arch group keeps re-pushes of the same tag from running
+    # twice while letting the two arches (and different tags) build in parallel.
+    # Leave matrix.arch out and both legs share one group, so they run serially.
     concurrency:
-      group: release-build-${{ github.ref }}
+      group: release-build-${{ github.ref }}-${{ matrix.arch }}
       cancel-in-progress: false
     # macos-13 and macos-14 were retired. Build both arches on macos-latest (arm64):
     # arm64 natively and x64 by adding the x86_64-apple-darwin target and passing
