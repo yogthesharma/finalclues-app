@@ -9,6 +9,7 @@ pub mod audio;
 mod input;
 pub mod meeting;
 pub mod permissions;
+pub mod project_detect;
 pub mod screenshot;
 pub mod workspace;
 
@@ -16,12 +17,13 @@ pub use audio::{
     AudioCapture, AudioError, AudioFrame, AudioOptions, CHANNEL_MIC, CHANNEL_SYSTEM,
     PCM_FRAME_BYTES, ProcessSpawner, SAMPLES_PER_FRAME, SystemSpawner,
 };
+pub use project_detect::{CandidateSource, ProjectCandidate};
 pub use screenshot::{
     CaptureError, MAX_LONGEST_SIDE, Screenshot, ScreenshotOptions, capture_screenshot,
 };
 pub use workspace::{
-    MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, SKIP_DIRS, SOURCE_EXTENSIONS, SOURCE_NAMES,
-    ScanError, WorkspaceDelta, WorkspaceFile, WorkspaceScanner,
+    MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, SECRET_DIRS, SKIP_DIRS, SOURCE_EXTENSIONS,
+    SOURCE_NAMES, ScanError, WorkspaceDelta, WorkspaceFile, WorkspaceScanner,
 };
 
 pub use input::seconds_since_input;

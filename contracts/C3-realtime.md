@@ -1,4 +1,4 @@
-# C3 — fox-app ↔ fox-realtime connection (v2)
+# C3 — fox-app ↔ fox-realtime connection (v3)
 
 The existing backend protocol (`docs/protocol.md` in fox-realtime) carried over
 a network connection. This file lists only what changes. Every frame type and
@@ -152,6 +152,7 @@ changes; the server keeps an in-memory workspace with the same `files()`,
 
 ```json
 {"type": "workspace.sync", "id": "…", "full": true,
+ "root_name": "my-project", "source": "detected",
  "upsert": [{"path": "src/app.py", "text": "…", "mtime": 1796000000.123}],
  "delete": []}
 ```
@@ -159,9 +160,18 @@ changes; the server keeps an in-memory workspace with the same `files()`,
 - `full: true` replaces the whole workspace (sent on connect, resume and
   folder change); `full: false` applies `upsert` / `delete` only.
 - `path`: relative, POSIX separators, no `..`, no leading `/`.
+- `root_name` (v3, optional): the folder name only (never the full path), so
+  the server can choose codebase mode without learning a local path. Empty when
+  unknown.
+- `source` (v3, optional): `manual` (the `project.workspace_dir` override),
+  `series` (remembered for the current Series) or `detected` (found by project
+  detection for this call). Unknown values must be treated as absent.
 - Scan once a second; send only when something changed.
 - `{"type": "workspace.clear", "id": "…"}` turns project mode's folder off.
 - Server enforces the same limits and answers `job.error` `bad_request` if exceeded.
+- The client applies its safety filter (root and nested `.gitignore` plus a
+  built-in secret list) to every path, whether the folder was chosen manually
+  or detected.
 
 ## Resume after a dropped connection
 

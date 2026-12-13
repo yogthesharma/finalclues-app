@@ -23,6 +23,7 @@ dirs = "7.0.0"
 flate2 = "1.1.11"
 futures-util = "0.3.34"
 image = { version = "0.25.9", default-features = false, features = ["png"] }
+ignore = "0.4.33"
 inquire = "0.9.5"
 keyring = "4.2.0"
 libc = "0.2.191"
@@ -57,6 +58,7 @@ tokio = { version = "1.54.1", features = [
 ] }
 tauri = { version = "2.12.6", features = ["macos-private-api", "tray-icon", "image-png"] }
 tauri-build = "2.7.5"
+tauri-plugin-dialog = "2.4.1"
 tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-single-instance = "2.4.1"
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = [

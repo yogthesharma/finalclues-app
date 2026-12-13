@@ -35,6 +35,7 @@ import {
   openBuyPage,
   openSaveFolder,
   openSettings,
+  shareStop,
   switchMode,
   toggleVoice,
   useOverlay,
@@ -314,6 +315,32 @@ export function StatusBar(): React.ReactElement {
             <NotebookText size={14} strokeWidth={1.75} aria-hidden="true" />
             <span className="text-[11px] leading-none font-bold">{memory.count}</span>
           </Badge>
+        )}
+
+        {overlay.shared && (
+          <Menu
+            label={`Sharing ${overlay.shared.name}, ${overlay.shared.files} files`}
+            tooltip={`Sharing ${overlay.shared.name} · ${overlay.shared.files} files`}
+            triggerClassName="h-5.5 gap-1 px-2 text-muted-foreground"
+            trigger={
+              <>
+                <Folder size={13} strokeWidth={1.75} aria-hidden="true" />
+                <span className="max-w-[9rem] truncate text-[11px] leading-none font-medium text-foreground">
+                  {overlay.shared.name}
+                </span>
+                <span className="text-[11px] leading-none text-muted-foreground/80">
+                  · {overlay.shared.files} {overlay.shared.files === 1 ? "file" : "files"}
+                </span>
+              </>
+            }
+            items={[
+              {
+                label: "Stop sharing",
+                icon: <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />,
+                onSelect: shareStop,
+              },
+            ]}
+          />
         )}
 
         {overlay.stealth && live && (

@@ -9,6 +9,8 @@ import { CallPrompt } from "./components/CallPrompt";
 import { Cards } from "./components/Cards";
 import { MeetingRoute } from "./components/MeetingRoute";
 import { ModeToast } from "./components/ModeToast";
+import { ShareNotice } from "./components/ShareNotice";
+import { SharePrompt } from "./components/SharePrompt";
 import { SignedOutScreen } from "./components/SignedOutScreen";
 import { StatusBar } from "./components/StatusBar";
 import {
@@ -227,7 +229,9 @@ export function App(): React.ReactElement {
           <StatusBar />
           <Cards />
           <ModeToast />
+          <ShareNotice />
           <CallPrompt />
+          <SharePrompt />
           <MeetingRoute />
         </>
       ) : (
@@ -240,7 +244,9 @@ export function App(): React.ReactElement {
         >
           <Cards />
           <ModeToast />
+          <ShareNotice />
           <CallPrompt />
+          <SharePrompt />
           <AppShell />
         </motion.div>
       )}

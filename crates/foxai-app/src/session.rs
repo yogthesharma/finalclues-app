@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use foxai_capture::meeting::DetectedCall;
 use foxai_capture::permissions::{self, Permission};
+use foxai_capture::project_detect::{self, ProjectCandidate};
 use foxai_capture::{AudioCapture, AudioOptions, WorkspaceScanner, capture_screenshot};
 use foxai_core::auth::{AuthManager, LoginState};
 use foxai_core::config::{Config, ConfigFile};
@@ -27,12 +28,13 @@ use crate::call_suggestions::CallSuggestions;
 use crate::cloud::{AuthCloudApi, CloudClient};
 use crate::detection::{CALL_PROMPT_TTL_MS, CallWatcher, WatchAction};
 use crate::frames::{ScreenCapture, ServerFrame};
-use crate::mapping::{self, CaptureGate, MeetingMode, MeetingStart};
+use crate::mapping::{self, CaptureGate, MeetingMode, MeetingStart, WorkspaceSource};
 use crate::meetings::{AnswerSource, Folder, Meeting, MeetingStore, MeetingsView};
 use crate::overlay::{
     self, CallPrompt, CallPromptSource, Card, CardKind, Connection, FatalOutcome, MeetingHeader,
-    OverlayStore, Route, SuggestedFolder,
+    OverlayStore, Route, ShareNotice, SharePrompt, SharedFolder, SuggestedFolder,
 };
+use crate::project::ProjectMemory;
 use crate::rates::{ModeRates, ModeRatesCache};
 use crate::router::{WindowEmitter, WindowTarget};
 use crate::silence::{SilenceAction, SilenceWatcher};
@@ -73,8 +75,31 @@ enum Outcome {
 #[derive(Default)]
 struct WorkspaceState {
     dir: String,
+    root_name: String,
+    source: WorkspaceSource,
     scanner: Option<WorkspaceScanner>,
     needs_full: bool,
+    file_count: usize,
+}
+
+/// The folder shared for the current call (when the manual config is empty).
+#[derive(Debug, Clone)]
+struct ActiveShare {
+    /// Absolute folder path.
+    path: String,
+    /// Folder name shown in the chip.
+    name: String,
+    /// How it was chosen.
+    source: WorkspaceSource,
+    /// The Series (folder id) it belongs to, when the call has one.
+    series: Option<String>,
+}
+
+/// The candidate the "share this folder" prompt is currently offering.
+#[derive(Debug, Clone)]
+struct PendingShare {
+    path: std::path::PathBuf,
+    series: Option<String>,
 }
 
 /// The meeting documents plus the meeting currently being recorded.
@@ -425,6 +450,14 @@ pub struct Session {
     cloud: Arc<CloudClient>,
     /// Learned "this call app used this folder" suggestions.
     suggestions: CallSuggestions,
+    /// Remembered project folder per Series.
+    project: ProjectMemory,
+    /// The folder shared for the current call, when the manual config is empty.
+    share: Mutex<Option<ActiveShare>>,
+    /// The candidate the "share this folder" prompt is offering.
+    pending_share: Mutex<Option<PendingShare>>,
+    /// True once the share prompt was offered (or auto-shared) for this call.
+    share_asked: AtomicBool,
     /// One call prompt per detected call (debounce and auto-dismiss).
     call_watch: Mutex<CallWatcher>,
     /// The silence clock for the active meeting (prompt and automatic end).
@@ -484,6 +517,10 @@ impl Session {
             }),
             cloud,
             suggestions: CallSuggestions::new(CallSuggestions::default_path()),
+            project: ProjectMemory::new(ProjectMemory::default_path()),
+            share: Mutex::new(None),
+            pending_share: Mutex::new(None),
+            share_asked: AtomicBool::new(false),
             call_watch: Mutex::new(CallWatcher::default()),
             silence: Mutex::new(SilenceWatcher::default()),
             detected_call: Mutex::new(None),
@@ -797,6 +834,9 @@ impl Session {
         windows::navigate(&self.app, Route::Meeting, None);
         self.publish_state();
         self.start_voice_inner();
+        // A new call: forget the previous call's share and offer a folder.
+        self.reset_share_for_call();
+        self.maybe_offer_share();
         Ok(meeting)
     }
 
@@ -831,8 +871,23 @@ impl Session {
         self.overlay.set_meeting(None);
         // A silence prompt belongs to the meeting that just ended.
         self.overlay.set_call(None);
+        // A per-call share ends with the call; a manual folder stays shared.
+        self.reset_share_for_call();
         windows::navigate(&self.app, Route::Home, None);
         self.publish_state();
+    }
+
+    /// Forget the call's share state (the manual config is untouched).
+    fn reset_share_for_call(&self) {
+        *self.share.lock().expect("share mutex is not poisoned") = None;
+        self.pending_share
+            .lock()
+            .expect("pending share mutex is not poisoned")
+            .take();
+        self.share_asked.store(false, Ordering::Release);
+        self.overlay.set_shared(None);
+        self.overlay.set_share_prompt(None);
+        self.overlay.set_share_notice(None);
     }
 
     /// Open a saved meeting read-only (the live view, no listening).
@@ -1654,40 +1709,350 @@ impl Session {
     }
 
     /// One workspace scan (called from the 1 Hz blocking thread).
+    ///
+    /// The folder in effect is the manual `project.workspace_dir` when it is
+    /// set, otherwise the folder shared for this call (Series memory or a
+    /// detected candidate). The scan is a cheap directory walk on this
+    /// dedicated thread, so it never blocks audio.
     pub fn scan_workspace(&self) {
-        let dir = self.config().project.workspace_dir.trim().to_owned();
+        let effective = self.effective_workspace();
         let mut state = self
             .workspace
             .lock()
             .expect("workspace mutex is not poisoned");
 
-        if dir.is_empty() {
+        let Some(effective) = effective else {
             if state.scanner.is_some() || !state.dir.is_empty() {
                 let id = self.next_request_id("workspace-clear");
                 self.send_json(mapping::workspace_clear_frame(&id));
                 state.scanner = None;
                 state.dir.clear();
+                state.root_name.clear();
+                state.file_count = 0;
+                self.overlay.set_shared(None);
+                self.publish_state();
             }
             return;
-        }
+        };
 
+        let dir = effective.path.clone();
         let rebuild = state.dir != dir || state.needs_full || state.scanner.is_none();
         if rebuild {
             state.dir = dir.clone();
+            state.root_name = effective.name.clone();
+            state.source = effective.source;
             state.scanner = Some(WorkspaceScanner::new(&dir));
+            // Force the chip to refresh with the new folder's count.
+            state.file_count = 0;
         }
         state.needs_full = false;
 
-        let Some(scanner) = state.scanner.as_mut() else {
-            return;
+        let outcome = {
+            let Some(scanner) = state.scanner.as_mut() else {
+                return;
+            };
+            match scanner.scan() {
+                Ok(delta) => Ok((delta, scanner.file_count())),
+                Err(error) => Err(error),
+            }
         };
-        match scanner.scan() {
-            Ok(delta) => {
-                if let Some(frame) = mapping::workspace_sync_frame(&dir, &delta) {
+
+        match outcome {
+            Ok((delta, count)) => {
+                let count = count as u32;
+                if let Some(frame) =
+                    mapping::workspace_sync_frame(&dir, &state.root_name, state.source, &delta)
+                {
                     self.send_json(frame);
+                }
+                if state.file_count != count as usize {
+                    state.file_count = count as usize;
+                    self.overlay.set_shared(Some(SharedFolder {
+                        name: state.root_name.clone(),
+                        files: count,
+                        source: state.source,
+                    }));
+                    self.publish_state();
                 }
             }
             Err(error) => tracing::warn!(error = %error, dir, "workspace scan failed"),
+        }
+    }
+
+    // ── Project sharing ───────────────────────────────────────────────────
+
+    /// The folder currently in effect: the manual config value wins, otherwise
+    /// the folder shared for this call.
+    fn effective_workspace(&self) -> Option<ActiveShare> {
+        let manual = self.config().project.workspace_dir.trim().to_owned();
+        if !manual.is_empty() {
+            return Some(ActiveShare {
+                name: folder_name(&manual),
+                path: manual,
+                source: WorkspaceSource::Manual,
+                series: None,
+            });
+        }
+        self.share
+            .lock()
+            .expect("share mutex is not poisoned")
+            .clone()
+    }
+
+    /// Whether a folder is currently shared (manual or for this call).
+    pub fn workspace_shared(&self) -> bool {
+        self.effective_workspace().is_some()
+    }
+
+    /// The effective workspace for the Settings row and the status chip.
+    pub fn workspace_status(&self) -> Option<(String, String, WorkspaceSource, u32)> {
+        let effective = self.effective_workspace()?;
+        let files = self
+            .workspace
+            .lock()
+            .expect("workspace mutex is not poisoned")
+            .file_count as u32;
+        Some((effective.path, effective.name, effective.source, files))
+    }
+
+    /// The active meeting's Series (folder id), when it is a named folder.
+    fn active_series(&self) -> Option<String> {
+        let state = self
+            .meetings
+            .lock()
+            .expect("meetings mutex is not poisoned");
+        let meeting = state.active.as_ref()?;
+        let folder = state.store.folder(&meeting.folder).ok().flatten()?;
+        (!folder.auto).then_some(folder.id)
+    }
+
+    /// Share `path` for the current call.
+    ///
+    /// A folder chosen in a Series is remembered for that Series, so the next
+    /// call there shares it automatically. The manual config is never written
+    /// here (see [`Self::set_manual_workspace`]).
+    pub fn share_folder(&self, path: &str, source: WorkspaceSource, series: Option<String>) {
+        let path = path.trim().to_owned();
+        if path.is_empty() || !Path::new(&path).is_dir() {
+            tracing::warn!(
+                path,
+                "ignoring a share request for a folder that is not a directory"
+            );
+            return;
+        }
+        let name = folder_name(&path);
+        if source != WorkspaceSource::Manual
+            && let Some(series_id) = series.as_deref()
+            && let Err(error) = self
+                .project
+                .set(series_id, &path, crate::meetings::now_millis())
+        {
+            tracing::warn!(error = %error, "could not remember the Series project folder");
+        }
+        *self.share.lock().expect("share mutex is not poisoned") = Some(ActiveShare {
+            path,
+            name: name.clone(),
+            source,
+            series,
+        });
+        self.pending_share
+            .lock()
+            .expect("pending share mutex is not poisoned")
+            .take();
+        self.overlay.set_share_prompt(None);
+        self.request_workspace_full();
+        self.overlay.set_shared(Some(SharedFolder {
+            name,
+            files: 0,
+            source,
+        }));
+        self.publish_state();
+        tracing::info!(
+            source = source.as_str(),
+            "sharing a project folder for this call"
+        );
+    }
+
+    /// Set the manual project folder in `config.toml` and share it.
+    pub fn set_manual_workspace(&self, path: &str) -> Result<(), String> {
+        let path = path.trim();
+        if path.is_empty() || !Path::new(path).is_dir() {
+            return Err("Choose an existing folder.".to_owned());
+        }
+        {
+            let mut config = self.config.lock().expect("config mutex is not poisoned");
+            config.project.workspace_dir = path.to_owned();
+        }
+        let mut file = ConfigFile::load(&self.config_path).map_err(|error| error.to_string())?;
+        file.set_string("project.workspace_dir", path)
+            .map_err(|error| error.to_string())?;
+        file.save().map_err(|error| error.to_string())?;
+
+        *self.share.lock().expect("share mutex is not poisoned") = None;
+        self.pending_share
+            .lock()
+            .expect("pending share mutex is not poisoned")
+            .take();
+        self.overlay.set_share_prompt(None);
+        self.overlay.set_share_notice(None);
+        self.request_workspace_full();
+        self.overlay.set_shared(Some(SharedFolder {
+            name: folder_name(path),
+            files: 0,
+            source: WorkspaceSource::Manual,
+        }));
+        self.publish_state();
+        Ok(())
+    }
+
+    /// Stop sharing: clear the call's folder, the manual override and the
+    /// Series memory for the folder that was shared.
+    pub fn stop_sharing(&self) {
+        let share = self
+            .share
+            .lock()
+            .expect("share mutex is not poisoned")
+            .take();
+        if let Some(series_id) = share.as_ref().and_then(|share| share.series.as_deref())
+            && let Err(error) = self.project.clear(series_id)
+        {
+            tracing::warn!(error = %error, "could not clear the Series project folder");
+        }
+        self.clear_manual_workspace();
+        self.pending_share
+            .lock()
+            .expect("pending share mutex is not poisoned")
+            .take();
+        self.overlay.set_shared(None);
+        self.overlay.set_share_prompt(None);
+        self.overlay.set_share_notice(None);
+        self.request_workspace_full();
+        self.publish_state();
+        // Send `workspace.clear` now rather than waiting for the next tick.
+        self.scan_workspace();
+    }
+
+    /// Clear the manual `project.workspace_dir` override, if any.
+    fn clear_manual_workspace(&self) {
+        if self.config().project.workspace_dir.trim().is_empty() {
+            return;
+        }
+        {
+            let mut config = self.config.lock().expect("config mutex is not poisoned");
+            config.project.workspace_dir.clear();
+        }
+        if let Ok(mut file) = ConfigFile::load(&self.config_path) {
+            let _ = file.set_string("project.workspace_dir", "");
+            let _ = file.save();
+        }
+    }
+
+    /// Offer to share a project folder when a call starts.
+    ///
+    /// A Series with a remembered folder that still exists is shared at once
+    /// (with a non-blocking notice); otherwise detection runs once, on a
+    /// background thread, and offers the best candidate.
+    pub fn maybe_offer_share(self: &Arc<Self>) {
+        if self.workspace_shared() {
+            return;
+        }
+        let series = self.active_series();
+        if let Some(series_id) = series.as_deref()
+            && let Some(path) = self.project.get(series_id)
+            && Path::new(&path).is_dir()
+        {
+            let name = folder_name(&path);
+            self.share_folder(&path, WorkspaceSource::Series, Some(series_id.to_owned()));
+            self.share_asked.store(true, Ordering::Release);
+            self.overlay.set_share_notice(Some(ShareNotice {
+                name,
+                source: WorkspaceSource::Series,
+            }));
+            self.publish_state();
+            return;
+        }
+        if self.share_asked.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.spawn_detection(series);
+    }
+
+    /// Run project detection off the audio path, then offer the top candidate.
+    fn spawn_detection(self: &Arc<Self>, series: Option<String>) {
+        let session = Arc::clone(self);
+        std::thread::spawn(move || {
+            let mut recent = session.project.recent_dirs(8);
+            let manual = session.config().project.workspace_dir.trim().to_owned();
+            if !manual.is_empty() {
+                let manual = std::path::PathBuf::from(manual);
+                if !recent.contains(&manual) {
+                    recent.push(manual);
+                }
+            }
+            let candidate = project_detect::detect(&recent).into_iter().next();
+            if let Some(candidate) = candidate {
+                session.offer_candidate(candidate, series);
+            }
+        });
+    }
+
+    /// Show the "share this folder" prompt for `candidate`.
+    fn offer_candidate(&self, candidate: ProjectCandidate, series: Option<String>) {
+        if !self.has_active_meeting() || self.workspace_shared() {
+            return;
+        }
+        let path = candidate.path.to_string_lossy().into_owned();
+        let name = folder_name(&path);
+        *self
+            .pending_share
+            .lock()
+            .expect("pending share mutex is not poisoned") = Some(PendingShare {
+            path: candidate.path,
+            series,
+        });
+        self.overlay.set_share_prompt(Some(SharePrompt {
+            name,
+            path: shorten_home(&path),
+            source: candidate_source_str(candidate.source).to_owned(),
+            app_name: candidate.app_name,
+        }));
+        self.publish_state();
+    }
+
+    /// Accept the offered folder (the Share button).
+    pub fn accept_share(&self) {
+        let Some(pending) = self
+            .pending_share
+            .lock()
+            .expect("pending share mutex is not poisoned")
+            .take()
+        else {
+            return;
+        };
+        let path = pending.path.to_string_lossy().into_owned();
+        self.share_folder(&path, WorkspaceSource::Detected, pending.series);
+    }
+
+    /// Dismiss the offered folder for this call (the Not now button).
+    pub fn dismiss_share(&self) {
+        self.pending_share
+            .lock()
+            .expect("pending share mutex is not poisoned")
+            .take();
+        self.overlay.set_share_prompt(None);
+        self.publish_state();
+    }
+
+    /// Share a folder the user picked from the native picker.
+    pub fn share_picked(&self, path: &str) {
+        let series = self.active_series();
+        self.share_folder(path, WorkspaceSource::Detected, series);
+    }
+
+    /// Offer project sharing when the meeting turns to code or design.
+    pub fn note_topic(self: &Arc<Self>, title: &str) {
+        if is_coding_topic(title) {
+            self.maybe_offer_share();
         }
     }
 
@@ -2194,6 +2559,9 @@ impl Session {
                     if let ServerFrame::ScreenCapture(frame) = &frame {
                         self.handle_screen_capture(frame);
                     }
+                    if let ServerFrame::Topic(topic) = &frame {
+                        self.note_topic(&topic.title);
+                    }
                     self.observe_meeting_frame(&frame);
                     sink.send(value);
                 }
@@ -2280,6 +2648,65 @@ fn call_title(app: &str) -> String {
     } else {
         format!("{app} call")
     }
+}
+
+/// The last path component of `path`, or the path itself when it has none.
+fn folder_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| path.to_owned())
+}
+
+/// Replace the user's home prefix with `~` for display.
+pub(crate) fn shorten_home(path: &str) -> String {
+    if let Some(home) = dirs::home_dir() {
+        let home = home.to_string_lossy();
+        if let Some(rest) = path.strip_prefix(home.as_ref()) {
+            return format!("~{rest}");
+        }
+    }
+    path.to_owned()
+}
+
+/// The wire value for a detection source.
+fn candidate_source_str(source: foxai_capture::CandidateSource) -> &'static str {
+    match source {
+        foxai_capture::CandidateSource::Editor => "editor",
+        foxai_capture::CandidateSource::Terminal => "terminal",
+        foxai_capture::CandidateSource::RecentRepo => "recent_repo",
+    }
+}
+
+/// True when a topic title suggests code or design work.
+fn is_coding_topic(title: &str) -> bool {
+    const KEYWORDS: &[&str] = &[
+        "code",
+        "coding",
+        "function",
+        "class",
+        "api",
+        "bug",
+        "debug",
+        "refactor",
+        "database",
+        "schema",
+        "algorithm",
+        "architecture",
+        "design",
+        "diagram",
+        "system",
+        "implementation",
+        "test",
+        "deploy",
+        "infrastructure",
+        "repository",
+    ];
+    let title = title.to_ascii_lowercase();
+    title
+        .split(|ch: char| !ch.is_alphanumeric())
+        .any(|word| KEYWORDS.contains(&word))
 }
 
 /// Whole minutes as milliseconds (negative values clamp to zero).
@@ -2936,6 +3363,8 @@ mod tests {
             false,
             mapping::workspace_sync_frame(
                 "dir",
+                "dir",
+                mapping::WorkspaceSource::Manual,
                 &foxai_capture::WorkspaceDelta {
                     full: true,
                     ..foxai_capture::WorkspaceDelta::default()
@@ -3340,5 +3769,54 @@ mod tests {
             1_500,
         ));
         assert_eq!(meeting.answers[1].confidence, None);
+    }
+
+    #[test]
+    fn folder_names_and_home_shortening_are_display_ready() {
+        assert_eq!(folder_name("/Users/me/Code/my-project"), "my-project");
+        assert_eq!(folder_name("/"), "/");
+        let home = dirs::home_dir().expect("home");
+        let path = home.join("Code").join("x");
+        let shortened = shorten_home(&path.to_string_lossy());
+        assert!(shortened.starts_with("~/"), "got {shortened}");
+        assert!(shortened.ends_with("Code/x"));
+        assert_eq!(shorten_home("/opt/other"), "/opt/other");
+    }
+
+    #[test]
+    fn coding_topics_trigger_and_others_do_not() {
+        for title in [
+            "Refactoring the API",
+            "System design",
+            "Fix the bug",
+            "Database schema",
+            "Code review",
+        ] {
+            assert!(is_coding_topic(title), "{title} should trigger detection");
+        }
+        for title in [
+            "Salary expectations",
+            "Tell me about yourself",
+            "Company culture",
+            "",
+        ] {
+            assert!(!is_coding_topic(title), "{title} should not trigger");
+        }
+    }
+
+    #[test]
+    fn detection_sources_map_to_wire_values() {
+        assert_eq!(
+            candidate_source_str(foxai_capture::CandidateSource::Editor),
+            "editor"
+        );
+        assert_eq!(
+            candidate_source_str(foxai_capture::CandidateSource::Terminal),
+            "terminal"
+        );
+        assert_eq!(
+            candidate_source_str(foxai_capture::CandidateSource::RecentRepo),
+            "recent_repo"
+        );
     }
 }

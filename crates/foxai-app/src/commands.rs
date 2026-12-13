@@ -968,6 +968,101 @@ pub fn meeting_keep_going(session: tauri::State<'_, Arc<Session>>) {
     session.silence_keep_going();
 }
 
+/// The project folder currently shared, for the Settings row.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectStatus {
+    /// True when a folder is shared (manual or for this call).
+    pub active: bool,
+    /// Path shortened with `~` for the user's home.
+    pub path: String,
+    /// Folder name.
+    pub name: String,
+    /// Number of source files shared.
+    pub files: u32,
+    /// `manual`, `series`, `detected`, or empty when nothing is shared.
+    pub source: String,
+}
+
+/// The project folder currently shared.
+#[tauri::command]
+pub fn project_status(session: tauri::State<'_, Arc<Session>>) -> ProjectStatus {
+    match session.inner().workspace_status() {
+        Some((path, name, source, files)) => ProjectStatus {
+            active: true,
+            path: crate::session::shorten_home(&path),
+            name,
+            files,
+            source: source.as_str().to_owned(),
+        },
+        None => ProjectStatus {
+            active: false,
+            path: String::new(),
+            name: String::new(),
+            files: 0,
+            source: String::new(),
+        },
+    }
+}
+
+/// Accept the offered project folder for this call.
+#[tauri::command]
+pub fn share_accept(session: tauri::State<'_, Arc<Session>>) {
+    session.inner().accept_share();
+}
+
+/// Dismiss the offered project folder for this call.
+#[tauri::command]
+pub fn share_dismiss(session: tauri::State<'_, Arc<Session>>) {
+    session.inner().dismiss_share();
+}
+
+/// Pick another folder to share for this call (native picker).
+#[tauri::command]
+pub async fn share_pick_another(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, Arc<Session>>,
+) -> Result<(), String> {
+    let session = session.inner().clone();
+    if let Some(path) = choose_folder(&app).await {
+        session.share_picked(&path);
+    }
+    Ok(())
+}
+
+/// Change the manual project folder (native picker).
+#[tauri::command]
+pub async fn workspace_change(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, Arc<Session>>,
+) -> Result<(), String> {
+    let session = session.inner().clone();
+    if let Some(path) = choose_folder(&app).await {
+        session.set_manual_workspace(&path)?;
+    }
+    Ok(())
+}
+
+/// Stop sharing the project folder (clears the call's share, the manual
+/// override and the active Series memory).
+#[tauri::command]
+pub fn workspace_stop(session: tauri::State<'_, Arc<Session>>) {
+    session.inner().stop_sharing();
+}
+
+/// Show the native folder picker and return the chosen path.
+async fn choose_folder(app: &tauri::AppHandle) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt as _;
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_folder(move |path| {
+        let chosen = path
+            .and_then(|file| file.into_path().ok())
+            .map(|path| path.to_string_lossy().into_owned());
+        let _ = sender.send(chosen);
+    });
+    receiver.await.ok().flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

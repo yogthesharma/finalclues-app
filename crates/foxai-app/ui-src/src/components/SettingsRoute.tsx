@@ -17,7 +17,16 @@ import { formatCredits, formatShortDate, minutesLeftLabel } from "../lib/format"
 import { Markdown } from "../lib/markdown";
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from "../lib/theme";
 import type { PermissionState } from "../lib/types";
-import { openBuyPage, openPrivacy, openUrl, useOverlay } from "../state/overlay";
+import {
+  loadProjectStatus,
+  openBuyPage,
+  openPrivacy,
+  openUrl,
+  shareStop,
+  useOverlay,
+  useProjectStatus,
+  workspaceChange,
+} from "../state/overlay";
 import {
   acceptNotice,
   cancelSignIn,
@@ -722,6 +731,77 @@ function ShortcutField({
   );
 }
 
+/**
+ * The "Shared folder" row: the folder currently shared (manual, Series or
+ * detected), with Change and Stop sharing. The manual field below stays for
+ * `fclues config` parity.
+ */
+function ProjectFolderField(): React.ReactElement {
+  const { status, loaded } = useProjectStatus();
+
+  useEffect(() => {
+    loadProjectStatus();
+  }, []);
+
+  const active = Boolean(status?.active);
+  const sourceLabel =
+    status?.source === "series"
+      ? "from this Series"
+      : status?.source === "detected"
+        ? "detected"
+        : status?.source === "manual"
+          ? "set here"
+          : "";
+  const change = (): void => {
+    void workspaceChange().then(() => loadProjectStatus());
+  };
+  const stop = (): void => {
+    void shareStop().then(() => loadProjectStatus());
+  };
+
+  return (
+    <Field
+      label="Shared folder"
+      help={
+        active
+          ? "The folder currently shared with FinalClues. Change it or stop sharing."
+          : "Nothing is shared right now. Choose a folder or set one manually below."
+      }
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        {active ? (
+          <>
+            <span
+              className="max-w-[16rem] truncate font-mono text-xs text-muted-foreground"
+              data-tooltip={status?.path}
+            >
+              {status?.path}
+            </span>
+            {sourceLabel && (
+              <span className="text-xs text-muted-foreground/80">({sourceLabel})</span>
+            )}
+            <Button variant="secondary" size="sm" onClick={change}>
+              Change…
+            </Button>
+            <Button variant="secondary" size="sm" onClick={stop}>
+              Stop sharing
+            </Button>
+          </>
+        ) : (
+          <>
+            <span className="text-xs text-muted-foreground">
+              {loaded ? "Not sharing" : "Checking…"}
+            </span>
+            <Button variant="secondary" size="sm" onClick={change}>
+              Choose folder…
+            </Button>
+          </>
+        )}
+      </div>
+    </Field>
+  );
+}
+
 /** The settings route: a sidebar of sections and their content cards. */
 export function SettingsRoute(): React.ReactElement {
   const state = useSettings((s) => s);
@@ -862,6 +942,7 @@ export function SettingsRoute(): React.ReactElement {
                 help="Full path to a short bio or notes about you."
                 placeholder="/Users/you/Documents/profile.md"
               />
+              <ProjectFolderField />
               <DraftField
                 state={state}
                 keyName="project.workspace_dir"

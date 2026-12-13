@@ -29,6 +29,7 @@ pub mod mapping;
 pub mod meetings;
 pub mod overlay;
 mod pointer;
+pub mod project;
 pub mod rates;
 pub mod router;
 pub mod session;
@@ -136,6 +137,7 @@ pub fn run() {
             action::perform(app, action);
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             commands::config_list,
             commands::config_set,
@@ -185,6 +187,12 @@ pub fn run() {
             commands::folder_delete,
             commands::folder_set_memory,
             commands::memory_notice_accept,
+            commands::project_status,
+            commands::share_accept,
+            commands::share_dismiss,
+            commands::share_pick_another,
+            commands::workspace_change,
+            commands::workspace_stop,
         ])
         .on_window_event(|window, event| {
             // Retry the login/account check whenever the window is focused (the

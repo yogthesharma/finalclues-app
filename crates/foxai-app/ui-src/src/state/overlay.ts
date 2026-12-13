@@ -11,6 +11,7 @@ import type {
   MemoryUsedPayload,
   ModeRates,
   OverlayState,
+  ProjectStatus,
   Route,
   ScrollPayload,
   StoredAnswer,
@@ -531,6 +532,57 @@ export async function openMeeting(id: string): Promise<void> {
 
 export function dismissCallPrompt(): void {
   void invoke("meeting_dismiss_prompt").catch(() => {});
+}
+
+// ── Project sharing ────────────────────────────────────────────────────────
+
+/** Accept the offered project folder for this call. */
+export function shareAccept(): void {
+  void invoke("share_accept").catch((error) => console.warn("[overlay] share failed", error));
+}
+
+/** Pick another folder for this call (native picker). */
+export function sharePickAnother(): void {
+  void invoke("share_pick_another").catch((error) => console.warn("[overlay] picker failed", error));
+}
+
+/** Dismiss the offered folder for this call. */
+export function shareDismiss(): void {
+  void invoke("share_dismiss").catch(() => {});
+}
+
+/** Stop sharing the project folder. */
+export function shareStop(): Promise<void> {
+  return invoke("workspace_stop")
+    .then(() => {})
+    .catch((error) => {
+      console.warn("[overlay] stop sharing failed", error);
+    });
+}
+
+/** Change the manual project folder (native picker). Resolves when it closes. */
+export function workspaceChange(): Promise<void> {
+  return invoke("workspace_change")
+    .then(() => {})
+    .catch((error) => {
+      console.warn("[overlay] change folder failed", error);
+    });
+}
+
+/** The project folder currently shared, for the Settings row. */
+export const projectStatusStore = createStore<{ status: ProjectStatus | null; loaded: boolean }>({
+  status: null,
+  loaded: false,
+});
+
+export function useProjectStatus(): { status: ProjectStatus | null; loaded: boolean } {
+  return useStore(projectStatusStore, (state) => state);
+}
+
+export function loadProjectStatus(): void {
+  void invoke<ProjectStatus>("project_status")
+    .then((status) => projectStatusStore.set(() => ({ status: status ?? null, loaded: true })))
+    .catch(() => projectStatusStore.set(() => ({ status: null, loaded: true })));
 }
 
 export function newCallMeeting(): void {

@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use ignore::WalkBuilder;
 use thiserror::Error;
 
 /// File extensions that are considered source files.
@@ -41,6 +42,10 @@ pub const SKIP_DIRS: &[&str] = &[
     ".pytest_cache",
     ".mypy_cache",
 ];
+
+/// Directory names that are never scanned because they hold secrets, whatever
+/// the extension rules would otherwise allow.
+pub const SECRET_DIRS: &[&str] = &[".ssh", ".aws", ".gnupg", ".docker", ".kube"];
 
 /// Largest single file that is shared (200 KiB).
 pub const MAX_FILE_BYTES: u64 = 200 * 1024;
@@ -117,6 +122,11 @@ impl WorkspaceScanner {
         &self.root
     }
 
+    /// How many files the previous scan kept (the status-bar chip's count).
+    pub fn file_count(&self) -> usize {
+        self.seen.len()
+    }
+
     /// Scan the folder and return the change set since the previous scan.
     pub fn scan(&mut self) -> Result<WorkspaceDelta, ScanError> {
         let metadata = fs::metadata(&self.root).map_err(|source| ScanError::Root {
@@ -171,49 +181,67 @@ impl WorkspaceScanner {
         })
     }
 
-    /// Walk the tree and apply the file count / total size limits.
+    /// Walk the tree and apply the ignore and secret rules, then the file
+    /// count / total size limits.
+    ///
+    /// The walk uses the [`ignore`] crate, so `.gitignore` files at the root
+    /// and in nested folders are respected (with the standard negation rules),
+    /// and never descends into [`SKIP_DIRS`] / [`SECRET_DIRS`]. Hidden files are
+    /// still visited so `.env.example` can be shared.
     fn collect(&self) -> Vec<(String, PathBuf, Stamp)> {
         let mut candidates: Vec<(String, PathBuf, Stamp)> = Vec::new();
-        let mut stack = vec![self.root.clone()];
 
-        while let Some(dir) = stack.pop() {
-            let entries = match fs::read_dir(&dir) {
-                Ok(entries) => entries,
-                Err(_) => continue,
-            };
-            for entry in entries.flatten() {
-                let file_type = match entry.file_type() {
-                    Ok(file_type) => file_type,
-                    Err(_) => continue,
-                };
-                let path = entry.path();
-                if file_type.is_dir() {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if SKIP_DIRS.contains(&name.as_str()) {
-                        continue;
-                    }
-                    stack.push(path);
-                } else if file_type.is_file() {
-                    if !is_source(&path) {
-                        continue;
-                    }
-                    let metadata = match entry.metadata() {
-                        Ok(metadata) => metadata,
-                        Err(_) => continue,
-                    };
-                    if metadata.len() > MAX_FILE_BYTES {
-                        continue;
-                    }
-                    candidates.push((
-                        relative_posix(&self.root, &path),
-                        path,
-                        Stamp {
-                            mtime: mtime_seconds(&metadata),
-                            size: metadata.len(),
-                        },
-                    ));
+        let walker = WalkBuilder::new(&self.root)
+            .hidden(false)
+            .parents(false)
+            .ignore(false)
+            .git_ignore(true)
+            .git_global(false)
+            .git_exclude(false)
+            .require_git(false)
+            .follow_links(false)
+            .filter_entry(|entry| {
+                if entry.depth() == 0 || !entry.file_type().is_some_and(|kind| kind.is_dir()) {
+                    return true;
                 }
+                let name = entry.file_name().to_string_lossy();
+                !SKIP_DIRS.contains(&name.as_ref()) && !SECRET_DIRS.contains(&name.as_ref())
+            })
+            .build();
+
+        for entry in walker {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            if entry.depth() == 0 {
+                continue;
             }
+            let Some(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if !is_source(path)
+                || is_secret_file(&path.file_name().unwrap_or_default().to_string_lossy())
+            {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if metadata.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            candidates.push((
+                relative_posix(&self.root, path),
+                path.to_path_buf(),
+                Stamp {
+                    mtime: mtime_seconds(&metadata),
+                    size: metadata.len(),
+                },
+            ));
         }
 
         candidates.sort_by(|left, right| left.0.cmp(&right.0));
@@ -232,6 +260,38 @@ impl WorkspaceScanner {
         }
         selected
     }
+}
+
+/// True when a file name must never be shared, whatever its extension.
+///
+/// Secrets are skipped even when a `.gitignore` does not mention them, so a
+/// manually chosen folder cannot leak credentials. `.env.example` and
+/// `.env.sample` are templates, not secrets, and stay shareable.
+pub fn is_secret_file(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if lower == ".env.example" || lower == ".env.sample" {
+        return false;
+    }
+    if lower == ".env" || lower.starts_with(".env.") {
+        return true;
+    }
+    if matches!(lower.as_str(), ".npmrc" | ".pypirc" | ".netrc") {
+        return true;
+    }
+    if lower.starts_with("credentials") || lower.starts_with("secrets") {
+        return true;
+    }
+    if lower.starts_with("id_rsa") || lower.starts_with("id_ed25519") {
+        return true;
+    }
+    let extension = Path::new(&lower)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default();
+    matches!(extension, "pem" | "key" | "p12" | "pfx" | "keystore")
 }
 
 fn is_source(path: &Path) -> bool {
@@ -354,6 +414,122 @@ mod tests {
         let delta = WorkspaceScanner::new(temp.path()).scan().expect("scan");
         let paths: Vec<&str> = delta.upsert.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, vec![".env.example", "keep.rs"]);
+    }
+
+    #[test]
+    fn secret_files_are_never_shared() {
+        for name in [
+            ".env",
+            ".env.local",
+            ".env.production",
+            "server.pem",
+            "private.key",
+            "cert.p12",
+            "bundle.pfx",
+            "release.keystore",
+            "id_rsa",
+            "id_rsa.pub",
+            "id_ed25519",
+            "credentials",
+            "credentials.json",
+            "secrets.toml",
+            ".npmrc",
+            ".pypirc",
+            ".netrc",
+        ] {
+            assert!(is_secret_file(name), "{name} must be treated as a secret");
+        }
+        // Templates and ordinary files are not secrets.
+        for name in [
+            ".env.example",
+            ".env.sample",
+            "keyboard.rs",
+            "main.py",
+            "README.md",
+        ] {
+            assert!(!is_secret_file(name), "{name} must not be a secret");
+        }
+        // The rule is case-insensitive.
+        assert!(is_secret_file(".ENV"));
+        assert!(is_secret_file("SERVER.PEM"));
+    }
+
+    #[test]
+    fn secret_files_and_dirs_are_skipped_by_a_scan() {
+        let temp = TempDir::new().expect("tempdir");
+        write(temp.path(), "app.py", b"ok");
+        write(temp.path(), ".env", b"SECRET=1");
+        write(temp.path(), ".env.local", b"SECRET=2");
+        write(temp.path(), "deploy.pem", b"-----BEGIN");
+        write(temp.path(), "id_rsa", b"key");
+        write(temp.path(), ".ssh/config", b"host");
+        write(temp.path(), ".aws/credentials", b"aws");
+        write(temp.path(), ".env.example", b"TEMPLATE=1");
+
+        let delta = WorkspaceScanner::new(temp.path()).scan().expect("scan");
+        let paths: Vec<&str> = delta.upsert.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, vec![".env.example", "app.py"]);
+    }
+
+    #[test]
+    fn root_gitignore_is_respected() {
+        let temp = TempDir::new().expect("tempdir");
+        write(temp.path(), ".gitignore", b"ignored.py\nbuild_dir/\n");
+        write(temp.path(), "kept.py", b"ok");
+        write(temp.path(), "ignored.py", b"nope");
+        write(temp.path(), "build_dir/inside.py", b"nope");
+
+        let delta = WorkspaceScanner::new(temp.path()).scan().expect("scan");
+        let paths: Vec<&str> = delta.upsert.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, vec!["kept.py"]);
+    }
+
+    #[test]
+    fn nested_gitignore_and_negation_are_respected() {
+        let temp = TempDir::new().expect("tempdir");
+        write(temp.path(), "app.py", b"ok");
+        write(temp.path(), "pkg/.gitignore", b"*.py\n!keep.py\n");
+        write(temp.path(), "pkg/drop.py", b"nope");
+        write(temp.path(), "pkg/keep.py", b"kept");
+
+        let delta = WorkspaceScanner::new(temp.path()).scan().expect("scan");
+        let paths: Vec<&str> = delta.upsert.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, vec!["app.py", "pkg/keep.py"]);
+    }
+
+    #[test]
+    fn gitignored_files_never_surface_or_reappear() {
+        let temp = TempDir::new().expect("tempdir");
+        write(temp.path(), ".gitignore", b"secret.py\n");
+        write(temp.path(), "app.py", b"ok");
+
+        let mut scanner = WorkspaceScanner::new(temp.path());
+        let first = scanner.scan().expect("first");
+        assert_eq!(
+            first
+                .upsert
+                .iter()
+                .map(|f| f.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["app.py"]
+        );
+
+        // A file added later that the .gitignore matches is never shared.
+        write(temp.path(), "secret.py", b"nope");
+        let second = scanner.scan().expect("second");
+        assert!(second.upsert.is_empty());
+        assert!(second.delete.is_empty());
+    }
+
+    #[test]
+    fn the_file_count_tracks_the_last_scan() {
+        let temp = TempDir::new().expect("tempdir");
+        write(temp.path(), "a.py", b"1");
+        write(temp.path(), "b.py", b"2");
+        let mut scanner = WorkspaceScanner::new(temp.path());
+        assert_eq!(scanner.file_count(), 0);
+        scanner.scan().expect("scan");
+        assert_eq!(scanner.file_count(), 2);
     }
 
     #[test]

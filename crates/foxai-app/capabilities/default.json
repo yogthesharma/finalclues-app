@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Capability for the single FinalClues overlay window.",
   "windows": ["overlay"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:default"]
 }

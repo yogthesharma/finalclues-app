@@ -62,6 +62,43 @@ export interface SuggestedFolder {
   name: string;
 }
 
+/** How a shared workspace was chosen. */
+export type WorkspaceSource = "manual" | "series" | "detected";
+
+/** A folder the overlay offers to share with FinalClues (once per call). */
+export interface SharePrompt {
+  name: string;
+  /** Path shortened with `~`. */
+  path: string;
+  /** `editor`, `terminal` or `recent_repo`. */
+  source: string;
+  appName: string;
+}
+
+/** The folder currently shared, for the status-bar chip. */
+export interface SharedFolder {
+  name: string;
+  files: number;
+  source: WorkspaceSource;
+}
+
+/** A non-blocking notice that a folder was shared automatically. */
+export interface ShareNotice {
+  name: string;
+  source: WorkspaceSource;
+}
+
+/** The project folder currently shared, for the Settings row. */
+export interface ProjectStatus {
+  active: boolean;
+  /** Path shortened with `~`. */
+  path: string;
+  name: string;
+  files: number;
+  /** `manual`, `series`, `detected`, or empty. */
+  source: string;
+}
+
 export interface CallPrompt {
   app: string;
   title?: string;
@@ -78,6 +115,9 @@ export interface OverlayState {
   route: Route;
   meeting?: MeetingHeader;
   call?: CallPrompt;
+  sharePrompt?: SharePrompt;
+  shared?: SharedFolder;
+  shareNotice?: ShareNotice;
   connection: Connection;
   listening: boolean;
   speechEngine: string;

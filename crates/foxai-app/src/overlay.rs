@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::frames::ServerFrame;
-use crate::mapping::MeetingMode;
+use crate::mapping::{MeetingMode, WorkspaceSource};
 use crate::router::{WindowEmitter, WindowTarget};
 
 /// The one-sentence message of the signed-out card (C8 §6).
@@ -255,6 +255,42 @@ pub struct SuggestedFolder {
     pub name: String,
 }
 
+/// A folder the overlay offers to share with FinalClues. Shown once per call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharePrompt {
+    /// Folder name, shown in the title.
+    pub name: String,
+    /// Path shortened with `~` for the user's home.
+    pub path: String,
+    /// How it was found: `editor`, `terminal` or `recent_repo`.
+    pub source: String,
+    /// App that produced the candidate, for example `Cursor`.
+    pub app_name: String,
+}
+
+/// The folder currently shared, for the status-bar chip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedFolder {
+    /// Folder name.
+    pub name: String,
+    /// Number of source files shared.
+    pub files: u32,
+    /// How the folder was chosen.
+    pub source: WorkspaceSource,
+}
+
+/// A non-blocking notice that a folder was shared automatically.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareNotice {
+    /// Folder name.
+    pub name: String,
+    /// How the folder was chosen.
+    pub source: WorkspaceSource,
+}
+
 /// What produced a [`CallPrompt`], so the page can word it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -349,6 +385,15 @@ pub struct OverlayState {
     /// The detected-call prompt, until dismissed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub call: Option<CallPrompt>,
+    /// A folder the app offers to share with FinalClues (once per call).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_prompt: Option<SharePrompt>,
+    /// The folder currently shared, for the status-bar chip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<SharedFolder>,
+    /// A non-blocking "sharing <name> (from this Series)" notice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_notice: Option<ShareNotice>,
     /// Realtime connection state.
     pub connection: Connection,
     /// True while the app listens to the call.
@@ -719,6 +764,21 @@ impl OverlayStore {
     /// Show or dismiss the detected-call prompt.
     pub fn set_call(&self, call: Option<CallPrompt>) -> OverlayState {
         self.update(|state| state.call = call)
+    }
+
+    /// Show or dismiss the "share this folder" prompt.
+    pub fn set_share_prompt(&self, prompt: Option<SharePrompt>) -> OverlayState {
+        self.update(|state| state.share_prompt = prompt)
+    }
+
+    /// Show, update or clear the shared-folder chip.
+    pub fn set_shared(&self, shared: Option<SharedFolder>) -> OverlayState {
+        self.update(|state| state.shared = shared)
+    }
+
+    /// Show or clear the automatic-share notice.
+    pub fn set_share_notice(&self, notice: Option<ShareNotice>) -> OverlayState {
+        self.update(|state| state.share_notice = notice)
     }
 
     /// Update the connection state; a connection that comes back clears the
@@ -1471,5 +1531,56 @@ mod tests {
         assert_eq!(value["route"], "home");
         assert!(value.get("meeting").is_none());
         assert!(value.get("call").is_none());
+    }
+
+    #[test]
+    fn share_prompt_shared_chip_and_notice_transition() {
+        let store = OverlayStore::new(true, "me@example.com", "Alt+R", false);
+
+        // The offer is hidden until detection finds a folder.
+        assert!(store.snapshot().share_prompt.is_none());
+
+        store.set_share_prompt(Some(SharePrompt {
+            name: "my-project".to_owned(),
+            path: "~/Code/my-project".to_owned(),
+            source: "editor".to_owned(),
+            app_name: "Cursor".to_owned(),
+        }));
+        let value = serde_json::to_value(store.snapshot()).expect("serialises");
+        assert_eq!(value["sharePrompt"]["name"], "my-project");
+        assert_eq!(value["sharePrompt"]["path"], "~/Code/my-project");
+        assert_eq!(value["sharePrompt"]["source"], "editor");
+        assert_eq!(value["sharePrompt"]["appName"], "Cursor");
+        assert!(value.get("shared").is_none());
+
+        // Accepting replaces the prompt with the chip.
+        store.set_share_prompt(None);
+        store.set_shared(Some(SharedFolder {
+            name: "my-project".to_owned(),
+            files: 12,
+            source: WorkspaceSource::Detected,
+        }));
+        let value = serde_json::to_value(store.snapshot()).expect("serialises");
+        assert!(value.get("sharePrompt").is_none());
+        assert_eq!(value["shared"]["name"], "my-project");
+        assert_eq!(value["shared"]["files"], 12);
+        assert_eq!(value["shared"]["source"], "detected");
+
+        // The automatic-share notice is separate and non-blocking.
+        store.set_share_notice(Some(ShareNotice {
+            name: "my-project".to_owned(),
+            source: WorkspaceSource::Series,
+        }));
+        let value = serde_json::to_value(store.snapshot()).expect("serialises");
+        assert_eq!(value["shareNotice"]["name"], "my-project");
+        assert_eq!(value["shareNotice"]["source"], "series");
+
+        // Stopping sharing clears the chip and the notice.
+        store.set_shared(None);
+        store.set_share_notice(None);
+        let value = serde_json::to_value(store.snapshot()).expect("serialises");
+        assert!(value.get("shared").is_none());
+        assert!(value.get("shareNotice").is_none());
+        assert!(value.get("sharePrompt").is_none());
     }
 }

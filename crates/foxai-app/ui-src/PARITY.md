@@ -60,6 +60,12 @@ needs Node.
 | `notice` | overlay.js `acceptNotice`, settings-view.js `loadNotice` | `state/overlay.ts` `acceptNotice`, `state/settings.ts` `loadNotice` |
 | `notice_accept` | overlay.js, settings-view.js | `state/overlay.ts` `acceptNotice`, `state/settings.ts` `acceptNotice` |
 | `credits_status` | **new** (C7 v4) | `state/settings.ts` `loadCredits` (Rust command in `commands.rs`) |
+| `project_status` | **new** (project sharing) | `state/overlay.ts` `loadProjectStatus`; `SettingsRoute.tsx` `ProjectFolderField` |
+| `share_accept` | **new** (project sharing) | `state/overlay.ts` `shareAccept`; `SharePrompt.tsx` |
+| `share_pick_another` | **new** (project sharing) | `state/overlay.ts` `sharePickAnother`; `SharePrompt.tsx` (native picker) |
+| `share_dismiss` | **new** (project sharing) | `state/overlay.ts` `shareDismiss`; `SharePrompt.tsx` |
+| `workspace_change` | **new** (project sharing) | `state/overlay.ts` `workspaceChange`; `SettingsRoute.tsx` `ProjectFolderField` (native picker) |
+| `workspace_stop` | **new** (project sharing) | `state/overlay.ts` `shareStop`; `SettingsRoute.tsx` `ProjectFolderField`; `ShareNotice.tsx` |
 
 ## Tauri `listen` events
 
@@ -143,6 +149,9 @@ needs Node.
 | Design tokens | `theme.css` | `styles/globals.css` (copied from fox-site `app/globals.css`) |
 | Light / Dark / System theme | **new** | `lib/theme.ts` + `SettingsRoute.tsx` `ThemeField` (config `ui.theme`) |
 | Credits (total / plan + reset / pack / minutes) | **new** (C7 v4) | `SettingsRoute.tsx` `CreditsSummary` (Rust `credits_status`) |
+| Project share prompt (S/P/Esc) | **new** (project sharing) | `SharePrompt.tsx` (from the `sharePrompt` overlay state) |
+| Shared-folder chip + Stop sharing | **new** (project sharing) | `StatusBar.tsx` (the `shared` overlay state) |
+| Automatic-share notice + Stop sharing | **new** (project sharing) | `ShareNotice.tsx` (the `shareNotice` overlay state) |
 
 ## Notes
 
@@ -161,6 +170,13 @@ needs Node.
   `MeetingRoute`. Settings is still the real `settings` route, so the CLI, the
   tray and `reveal-section` reach it unchanged.
 - `finalclues`-style wording (the `fclues` command hint) is unchanged.
+- **Project sharing**: the overlay gains a once-per-call "Share <folder>?" card
+  (`SharePrompt.tsx`), a compact `<name> · N files` chip with Stop sharing in
+  the status bar, and a non-blocking "Sharing <name> (from this Series)" notice
+  (`ShareNotice.tsx`). All three read new optional fields on the overlay state
+  (`sharePrompt`, `shared`, `shareNotice`); no new `listen` event is involved.
+  Settings shows the effective folder (`ProjectFolderField`) above the manual
+  `project.workspace_dir` field, which still works with `fclues config`.
 - **Manual listen chooser**: the call-prompt card (`CallPrompt.tsx`, the
   `meeting_dismiss_prompt` command and the `call` overlay state) is reused when
   a listen request (`fclues listen`, the `toggle_voice` shortcut, the tray or

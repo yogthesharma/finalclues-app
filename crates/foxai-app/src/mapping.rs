@@ -451,13 +451,46 @@ pub fn resolve_helper_path(
         .find(|path| exists(path))
 }
 
+/// Where the shared workspace came from (C3 `workspace.sync.source`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceSource {
+    /// Chosen by the user in Settings or with `fclues config`.
+    #[default]
+    Manual,
+    /// Remembered for the current Series.
+    Series,
+    /// Found by project detection for this call.
+    Detected,
+}
+
+impl WorkspaceSource {
+    /// The wire value of the `source` field.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Series => "series",
+            Self::Detected => "detected",
+        }
+    }
+}
+
 /// Build a `workspace.sync` frame, or `None` when nothing changed.
 ///
 /// `full` replaces the whole workspace (sent on start and folder change);
 /// otherwise `upsert`/`delete` are applied against the server's copy. A full
 /// sync is emitted even when both lists are empty, so switching to a folder
 /// with no source files replaces the server's files.
-pub fn workspace_sync_frame(id: &str, delta: &WorkspaceDelta) -> Option<Value> {
+///
+/// `root_name` is the folder name only (never the full path) and `source` says
+/// how the folder was chosen, so the server can pick codebase mode. Both are
+/// optional additions to C3: a server that does not know them ignores them.
+pub fn workspace_sync_frame(
+    id: &str,
+    root_name: &str,
+    source: WorkspaceSource,
+    delta: &WorkspaceDelta,
+) -> Option<Value> {
     if !delta.full && delta.upsert.is_empty() && delta.delete.is_empty() {
         return None;
     }
@@ -476,6 +509,8 @@ pub fn workspace_sync_frame(id: &str, delta: &WorkspaceDelta) -> Option<Value> {
         "type": "workspace.sync",
         "id": id,
         "full": delta.full,
+        "root_name": root_name,
+        "source": source.as_str(),
         "upsert": upsert,
         "delete": delta.delete,
     }))
@@ -933,7 +968,7 @@ mod tests {
     #[test]
     fn workspace_sync_is_built_only_when_something_changed() {
         let empty = WorkspaceDelta::default();
-        assert!(workspace_sync_frame("/work", &empty).is_none());
+        assert!(workspace_sync_frame("/work", "work", WorkspaceSource::Manual, &empty).is_none());
 
         // A full sync is sent even when empty: switching to a folder with no
         // source files must replace the server's copy.
@@ -941,10 +976,13 @@ mod tests {
             full: true,
             ..WorkspaceDelta::default()
         };
-        let frame = workspace_sync_frame("/empty", &empty_full).expect("full frame");
+        let frame = workspace_sync_frame("/empty", "empty", WorkspaceSource::Detected, &empty_full)
+            .expect("full frame");
         assert_eq!(frame["type"], "workspace.sync");
         assert_eq!(frame["id"], "/empty");
         assert_eq!(frame["full"], true);
+        assert_eq!(frame["root_name"], "empty");
+        assert_eq!(frame["source"], "detected");
         assert_eq!(frame["upsert"].as_array().map(|v| v.len()), Some(0));
         assert_eq!(frame["delete"].as_array().map(|v| v.len()), Some(0));
 
@@ -957,10 +995,13 @@ mod tests {
             }],
             delete: vec!["old.py".to_owned()],
         };
-        let frame = workspace_sync_frame("/work", &delta).expect("frame");
+        let frame =
+            workspace_sync_frame("/work", "work", WorkspaceSource::Series, &delta).expect("frame");
         assert_eq!(frame["type"], "workspace.sync");
         assert_eq!(frame["id"], "/work");
         assert_eq!(frame["full"], true);
+        assert_eq!(frame["root_name"], "work");
+        assert_eq!(frame["source"], "series");
         assert_eq!(frame["upsert"][0]["path"], "src/app.py");
         assert_eq!(frame["upsert"][0]["text"], "print('hi')");
         assert_eq!(frame["upsert"][0]["mtime"], 1.5);
