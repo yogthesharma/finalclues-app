@@ -69,15 +69,23 @@ pub struct AppSink {
     router: Mutex<FrameRouter>,
     emitter: Arc<dyn WindowEmitter>,
     state: Option<Arc<OverlayStore>>,
+    /// The sign-in generation when this sink (one connection attempt) was
+    /// created, so a stale auth failure can be recognised.
+    generation: u64,
 }
 
 impl AppSink {
     /// Create a sink that routes frames through a fresh router.
     pub fn new(emitter: Arc<dyn WindowEmitter>, state: Option<Arc<OverlayStore>>) -> Self {
+        let generation = state
+            .as_ref()
+            .map(|state| state.sign_in_generation())
+            .unwrap_or(0);
         Self {
             router: Mutex::new(FrameRouter::new()),
             emitter,
             state,
+            generation,
         }
     }
 }
@@ -95,7 +103,7 @@ impl FrameSink for AppSink {
             remember_speech_engine(engine, live);
         }
         if let Some(state) = &self.state
-            && state.observe_frame(&parsed).is_some()
+            && state.observe_frame_from(&parsed, self.generation).is_some()
         {
             overlay::publish(self.emitter.as_ref(), state);
         }

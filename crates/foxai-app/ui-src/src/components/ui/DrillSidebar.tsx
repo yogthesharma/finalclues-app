@@ -145,7 +145,7 @@ export function DrillSidebar({
               onClick={onBack}
               aria-label={`Back to ${current.parentLabel || "the previous list"}`}
               data-tooltip={current.parentLabel || "Back"}
-              className="mx-auto inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="mx-auto inline-flex size-7 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -156,7 +156,7 @@ export function DrillSidebar({
               aria-label="Expand the sidebar"
               aria-pressed
               data-tooltip="Expand"
-              className="mx-auto inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="mx-auto inline-flex size-7 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <PanelLeftOpen size={15} strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -168,7 +168,7 @@ export function DrillSidebar({
                 type="button"
                 onClick={onBack}
                 aria-label={`Back to ${current.parentLabel || "the previous list"}`}
-                className="inline-flex h-7 min-w-0 cursor-pointer items-center gap-1 rounded-full border border-transparent px-2 text-sm font-medium text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex h-7 min-w-0 items-center gap-1 rounded-full border border-transparent px-2 text-sm font-medium text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
                 <span className="truncate">{current.parentLabel || "Back"}</span>
@@ -190,7 +190,7 @@ export function DrillSidebar({
               aria-label="Collapse the sidebar"
               aria-pressed={false}
               data-tooltip="Collapse"
-              className="ml-auto inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="ml-auto inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors duration-150 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <PanelLeftClose size={15} strokeWidth={1.75} aria-hidden="true" />
             </button>
@@ -226,7 +226,7 @@ export function DrillSidebar({
                 title={collapsed ? item.label : undefined}
                 onClick={item.onSelect}
                 className={cn(
-                  "drill-item group flex cursor-pointer items-center rounded-full text-left text-sm font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+                  "drill-item group flex items-center rounded-full text-left text-sm font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
                   collapsed ? "h-9 justify-center px-0" : "h-9 gap-2.5 px-3",
                   item.active
                     ? "bg-brand-lime text-brand-lime-ink hover:bg-brand-lime"

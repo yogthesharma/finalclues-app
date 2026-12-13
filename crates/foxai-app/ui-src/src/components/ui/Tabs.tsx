@@ -88,7 +88,7 @@ export function Tabs({
                 }
               }}
               className={cn(
-                "relative inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-[10px] border border-transparent px-3 text-sm font-medium outline-none transition-colors duration-150 hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                "relative inline-flex h-7 items-center justify-center gap-1 rounded-[10px] border border-transparent px-3 text-sm font-medium outline-none transition-colors duration-150 hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                 selected && "text-foreground",
                 selected &&
                   "after:absolute after:right-0 after:-bottom-px after:left-0 after:h-0.5 after:rounded-[2px] after:bg-primary after:content-['']",

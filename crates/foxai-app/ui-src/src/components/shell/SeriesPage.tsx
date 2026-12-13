@@ -72,7 +72,7 @@ export function SeriesPage({
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex w-fit cursor-pointer items-center gap-1 rounded-full px-1 text-sm font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex w-fit items-center gap-1 rounded-full px-1 text-sm font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronLeft size={14} strokeWidth={1.75} aria-hidden="true" />
           All series

@@ -11,7 +11,7 @@
 //! a windowing system.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use foxai_capture::{AudioError, CaptureError};
 use foxai_core::auth::AuthError;
@@ -607,6 +607,19 @@ pub fn fatal_outcome(reason: &FatalReason) -> FatalOutcome {
 pub struct OverlayStore {
     state: Mutex<OverlayState>,
     click_through: AtomicBool,
+    /// Bumped on every successful sign-in. A connection attempt records the
+    /// value it started with, so an auth failure from an attempt that began
+    /// before the latest sign-in (a stale `hello.error`) is ignored instead of
+    /// signing the freshly signed-in user back out.
+    sign_in_generation: AtomicU64,
+}
+
+/// Log a `signed_in` transition. `reason` names the cause; tokens and the email
+/// are never logged.
+fn log_signed_in_change(from: bool, to: bool, reason: &str) {
+    if from != to {
+        tracing::info!(signed_in = to, reason, "sign-in state changed");
+    }
 }
 
 impl OverlayStore {
@@ -622,6 +635,7 @@ impl OverlayStore {
         Self {
             state: Mutex::new(state),
             click_through: AtomicBool::new(click_through),
+            sign_in_generation: AtomicU64::new(0),
         }
     }
 
@@ -734,6 +748,7 @@ impl OverlayStore {
     pub fn set_account(&self, signed_in: bool, email: &str) -> OverlayState {
         self.update(|state| {
             if state.signed_in != signed_in {
+                log_signed_in_change(state.signed_in, signed_in, "account refresh");
                 state.signed_in = signed_in;
                 if !signed_in {
                     state.sign_in = None;
@@ -809,12 +824,28 @@ impl OverlayStore {
 
     /// Finish the device login successfully.
     pub fn sign_in_succeeded(&self, email: &str) -> OverlayState {
+        // A fresh sign-in invalidates any auth failure still in flight from an
+        // earlier connection attempt.
+        self.sign_in_generation.fetch_add(1, Ordering::AcqRel);
         self.update(|state| {
+            log_signed_in_change(state.signed_in, true, "device sign-in completed");
             state.sign_in = None;
             state.signed_in = true;
             state.email = email.to_owned();
             state.connection = Connection::Connecting;
         })
+    }
+
+    /// The current sign-in generation (see the field).
+    pub fn sign_in_generation(&self) -> u64 {
+        self.sign_in_generation.load(Ordering::Acquire)
+    }
+
+    /// True when an auth failure stamped with `attempt_generation` belongs to a
+    /// connection attempt that started before the latest sign-in. Such a
+    /// failure must not sign the user back out.
+    pub fn auth_failure_is_stale(&self, attempt_generation: u64) -> bool {
+        attempt_generation < self.sign_in_generation()
     }
 
     /// The accelerator shown in the idle hint.
@@ -843,6 +874,27 @@ impl OverlayStore {
         })
     }
 
+    /// Like [`Self::observe_frame`], but for a frame that arrived on a specific
+    /// connection attempt.
+    ///
+    /// An auth failure from a connection attempt that began before the latest
+    /// sign-in is stale — the account is fine — so it is dropped instead of
+    /// flipping the UI back to the sign-in screen.
+    pub fn observe_frame_from(
+        &self,
+        frame: &ServerFrame,
+        attempt_generation: u64,
+    ) -> Option<OverlayState> {
+        if let ServerFrame::HelloError(error) = frame
+            && error.code == "auth"
+            && self.auth_failure_is_stale(attempt_generation)
+        {
+            tracing::info!("ignoring a stale auth failure from before the latest sign-in");
+            return None;
+        }
+        self.observe_frame(frame)
+    }
+
     /// Apply the parts of a server frame the overlay state depends on.
     ///
     /// Returns the new state when something changed, so the caller only sends
@@ -851,6 +903,7 @@ impl OverlayStore {
     pub fn observe_frame(&self, frame: &ServerFrame) -> Option<OverlayState> {
         self.update_if(|state| match frame {
             ServerFrame::HelloOk(hello) => {
+                log_signed_in_change(state.signed_in, true, "hello.ok");
                 state.signed_in = true;
                 state.connection = Connection::Connected;
                 state.fatal = None;
@@ -860,6 +913,7 @@ impl OverlayStore {
             }
             ServerFrame::HelloError(error) => match error.code.as_str() {
                 "auth" => {
+                    log_signed_in_change(state.signed_in, false, "hello.error auth");
                     state.signed_in = false;
                     state.connection = Connection::Connecting;
                     true
@@ -1128,6 +1182,45 @@ mod tests {
         let state = store.snapshot();
         assert!(!state.signed_in);
         assert_eq!(state.card.map(|c| c.kind), Some(CardKind::SignedOut));
+    }
+
+    #[test]
+    fn a_stale_auth_failure_does_not_sign_the_user_back_out() {
+        let store = OverlayStore::new(false, "", "Alt+R", true);
+        // The connection attempt started before sign-in (generation 0).
+        let attempt = store.sign_in_generation();
+        store.sign_in_succeeded("me@example.com");
+        assert!(store.snapshot().signed_in);
+        assert!(
+            store.sign_in_generation() > attempt,
+            "sign-in bumps the generation"
+        );
+
+        // A `hello.error auth` from the old attempt is stale: ignored.
+        let auth = ServerFrame::from_value(
+            json!({"type": "hello.error", "code": "auth", "message": "expired"}),
+        );
+        assert!(store.observe_frame_from(&auth, attempt).is_none());
+        let state = store.snapshot();
+        assert!(state.signed_in, "the fresh sign-in is kept");
+        assert_ne!(state.card.map(|c| c.kind), Some(CardKind::SignedOut));
+
+        // An auth failure on the current attempt still signs out.
+        store.observe_frame_from(&auth, store.sign_in_generation());
+        assert!(!store.snapshot().signed_in);
+    }
+
+    #[test]
+    fn a_successful_sign_in_stays_signed_in_when_refreshed() {
+        let store = OverlayStore::new(false, "", "Alt+R", true);
+        store.sign_in_succeeded("me@example.com");
+        // What `refresh_account` does on the next supervisor pass with the
+        // same stored token.
+        store.set_account(true, "me@example.com");
+        let state = store.snapshot();
+        assert!(state.signed_in);
+        assert_eq!(state.email, "me@example.com");
+        assert_ne!(state.card.map(|c| c.kind), Some(CardKind::SignedOut));
     }
 
     #[test]

@@ -32,7 +32,7 @@ export function SegmentedControl({
           aria-pressed={index === value}
           onClick={() => onSelect(index)}
           className={cn(
-            "h-6 cursor-pointer rounded-full border-0 bg-transparent px-2 text-sm font-medium whitespace-nowrap outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+            "h-6 rounded-full border-0 bg-transparent px-2 text-sm font-medium whitespace-nowrap outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
             index === value
               ? "bg-background text-foreground shadow-xs"
               : "text-muted-foreground hover:text-foreground",

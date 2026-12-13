@@ -71,7 +71,7 @@ export function Menu({
         data-tooltip={tooltip ?? label}
         onClick={() => setOpen((value) => !value)}
         className={cn(
-          "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full border border-input text-muted-foreground outline-none transition-[background-color,border-color,color] duration-150 ease-out hover:border-border hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+          "inline-flex shrink-0 items-center justify-center gap-1 rounded-full border border-input text-muted-foreground outline-none transition-[background-color,border-color,color] duration-150 ease-out hover:border-border hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
           triggerClassName,
         )}
       >
@@ -98,7 +98,7 @@ export function Menu({
                 item.onSelect();
               }}
               className={cn(
-                "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-64",
+                "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-64",
                 item.destructive && "text-destructive-foreground",
               )}
             >

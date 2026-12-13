@@ -38,6 +38,21 @@ impl Default for PollTiming {
     }
 }
 
+/// The stored login state, as read from the token store.
+///
+/// [`AuthManager::login_state`] distinguishes "no token" from "could not read
+/// the store": an unreadable file must not be mistaken for a sign-out, because
+/// that would flash the sign-in screen while the account is still valid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginState {
+    /// A refresh token is stored.
+    SignedIn,
+    /// The store is readable and empty.
+    SignedOut,
+    /// The store could not be read; the caller should keep its previous state.
+    Unknown,
+}
+
 /// Errors from authentication.
 #[derive(Debug, Error)]
 pub enum AuthError {
@@ -100,13 +115,25 @@ impl AuthManager {
 
     /// True when a refresh token is stored. Reads through the (cached) token
     /// store, so repeated calls do not hit disk or the keychain again.
+    ///
+    /// A read error is reported as `false`; callers that drive the sign-in UI
+    /// should use [`Self::login_state`] instead so an unreadable store does not
+    /// count as a sign-out.
     pub fn is_logged_in(&self) -> bool {
+        matches!(self.login_state(), LoginState::SignedIn)
+    }
+
+    /// The stored login state, keeping "unreadable" separate from "empty".
+    ///
+    /// Read errors are logged (never the token) and returned as
+    /// [`LoginState::Unknown`], which callers treat as "keep the current state".
+    pub fn login_state(&self) -> LoginState {
         match self.store.get_refresh_token() {
-            Ok(Some(_)) => true,
-            Ok(None) => false,
+            Ok(Some(_)) => LoginState::SignedIn,
+            Ok(None) => LoginState::SignedOut,
             Err(err) => {
-                tracing::warn!(error = %err, "could not read the refresh token");
-                false
+                tracing::warn!(error = %err, "could not read the stored login state");
+                LoginState::Unknown
             }
         }
     }
@@ -393,5 +420,63 @@ impl AuthManager {
         self.store.delete_refresh_token()?;
         self.clear_access_token();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::api::ApiClient;
+    use crate::token_store::{MemoryTokenStore, TokenStoreError};
+
+    /// A store whose reads always fail, to model an unreadable credentials file.
+    struct FailingStore;
+
+    impl TokenStore for FailingStore {
+        fn get_refresh_token(&self) -> Result<Option<String>, TokenStoreError> {
+            Err(TokenStoreError::Io(std::io::Error::other("boom")))
+        }
+
+        fn set_refresh_token(&self, _token: &str) -> Result<(), TokenStoreError> {
+            Ok(())
+        }
+
+        fn delete_refresh_token(&self) -> Result<(), TokenStoreError> {
+            Ok(())
+        }
+    }
+
+    fn manager(store: Arc<dyn TokenStore>) -> AuthManager {
+        AuthManager::new(ApiClient::new("http://127.0.0.1:1"), store)
+    }
+
+    #[test]
+    fn login_state_separates_empty_unreadable_and_stored() {
+        let empty = manager(Arc::new(MemoryTokenStore::new()));
+        assert_eq!(empty.login_state(), LoginState::SignedOut);
+        assert!(!empty.is_logged_in());
+
+        let stored = manager(Arc::new(MemoryTokenStore::with_token("frt_abc")));
+        assert_eq!(stored.login_state(), LoginState::SignedIn);
+        assert!(stored.is_logged_in());
+
+        // A read error is "unknown", never "signed out": the sign-in UI keeps
+        // its previous state instead of flashing the sign-in screen.
+        let broken = manager(Arc::new(FailingStore));
+        assert_eq!(broken.login_state(), LoginState::Unknown);
+        assert!(!broken.is_logged_in());
+    }
+
+    #[test]
+    fn a_freshly_stored_token_reads_back_as_signed_in() {
+        // What `refresh_account` sees right after a device login stored the
+        // rotated token: it must not flip back to signed out.
+        let store = Arc::new(MemoryTokenStore::new());
+        let auth = manager(store.clone());
+        store.set_refresh_token("frt_new").expect("store the token");
+        assert_eq!(auth.login_state(), LoginState::SignedIn);
+        assert!(auth.is_logged_in());
     }
 }

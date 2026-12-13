@@ -133,7 +133,7 @@ export function StatusBar(): React.ReactElement {
 
   return (
     <header
-      className="statusbar flex min-h-7 flex-1 shrink-0 cursor-grab items-center gap-2"
+      className="statusbar flex min-h-7 flex-1 shrink-0 items-center gap-2"
       data-drag-handle=""
     >
       {route !== "home" && !live && (
@@ -260,7 +260,7 @@ export function StatusBar(): React.ReactElement {
           aria-label={stateTitle}
           data-tooltip={connectionTooltip}
           className={cn(
-            "relative inline-flex size-7 shrink-0 cursor-default items-center justify-center rounded-full border border-input text-muted-foreground transition-colors duration-150",
+            "relative inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-input text-muted-foreground transition-colors duration-150",
             view.mode === "listening" &&
               "border-transparent bg-brand-lime text-brand-lime-ink",
             view.mode === "error" && "text-destructive",
@@ -336,7 +336,7 @@ export function StatusBar(): React.ReactElement {
               aria-label={balanceTip}
               data-tooltip={balanceTip}
               onClick={openBuyPage}
-              className="inline-flex size-full cursor-pointer items-center justify-center rounded-full px-1 text-inherit hover:bg-foreground/6"
+              className="inline-flex size-full items-center justify-center rounded-full px-1 text-inherit hover:bg-foreground/6"
             >
               <Wallet size={14} strokeWidth={1.75} aria-hidden="true" />
             </button>

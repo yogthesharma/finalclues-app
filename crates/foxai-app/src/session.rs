@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use foxai_capture::meeting::DetectedCall;
 use foxai_capture::permissions::{self, Permission};
 use foxai_capture::{AudioCapture, AudioOptions, WorkspaceScanner, capture_screenshot};
-use foxai_core::auth::AuthManager;
+use foxai_core::auth::{AuthManager, LoginState};
 use foxai_core::config::{Config, ConfigFile};
 use foxai_realtime::{RealtimeClient, RealtimeConfig, RealtimeEvent, RealtimeHandle};
 use serde_json::Value;
@@ -563,11 +563,26 @@ impl Session {
     ///
     /// Called by the supervisor on every pass, so a login (or logout) done with
     /// a `fclues` command in a terminal shows up automatically.
-    pub fn refresh_account(&self) {
-        let signed_in = self.auth.is_logged_in();
+    ///
+    /// A read error is [`LoginState::Unknown`]: the previous state is kept
+    /// (never flipped to signed out) so an unreadable credentials file cannot
+    /// flash the sign-in screen.
+    pub fn refresh_account(&self) -> LoginState {
+        let state = self.auth.login_state();
         let email = self.config().account.email;
-        self.overlay.set_account(signed_in, &email);
+        match state {
+            LoginState::SignedIn => {
+                self.overlay.set_account(true, &email);
+            }
+            LoginState::SignedOut => {
+                self.overlay.set_account(false, "");
+            }
+            LoginState::Unknown => {
+                tracing::warn!("could not read the account; keeping the current sign-in state");
+            }
+        }
         self.publish_state();
+        state
     }
 
     /// The path of `config.toml`.
@@ -2096,6 +2111,9 @@ impl Session {
 
     /// Open one realtime connection and pump its events until it ends.
     async fn connect_and_run(self: &Arc<Self>) -> Outcome {
+        // The attempt's sign-in generation: an auth failure whose attempt began
+        // before the latest sign-in is stale and must not sign the user out.
+        let attempt_generation = self.overlay.sign_in_generation();
         let config = self.config();
         let realtime_config = RealtimeConfig::new(config.account.realtime_url.clone());
         let handle = RealtimeClient::connect(realtime_config, Arc::clone(&self.auth));
@@ -2180,7 +2198,7 @@ impl Session {
                     sink.send(value);
                 }
                 RealtimeEvent::Disconnected { .. } => self.set_connected(false),
-                RealtimeEvent::Fatal(reason) => break self.on_fatal(reason),
+                RealtimeEvent::Fatal(reason) => break self.on_fatal(reason, attempt_generation),
             }
         };
 
@@ -2199,7 +2217,7 @@ impl Session {
         outcome
     }
 
-    fn on_fatal(&self, reason: foxai_realtime::FatalReason) -> Outcome {
+    fn on_fatal(&self, reason: foxai_realtime::FatalReason, attempt_generation: u64) -> Outcome {
         match overlay::fatal_outcome(&reason) {
             FatalOutcome::Notice { message } => {
                 // C5: the notice is accepted in the overlay (or in Settings);
@@ -2217,8 +2235,23 @@ impl Session {
                 Outcome::Reconnect
             }
             FatalOutcome::SignedOut => {
-                // C8 §4/§6: the device was revoked elsewhere. There is nothing
-                // to refresh; clear it locally and stay signed out.
+                // A failure from an attempt that began before the latest
+                // sign-in is stale: the account is fine, so keep it and retry
+                // instead of wiping the fresh credentials.
+                if self.overlay.auth_failure_is_stale(attempt_generation) {
+                    tracing::info!("ignoring an auth failure from before the latest sign-in");
+                    return Outcome::Reconnect;
+                }
+                // C8 §4/§6: the device was revoked elsewhere (the server's
+                // `4401`): there is nothing to refresh, so clear it locally and
+                // stay signed out. A `session expired` refresh, however, is
+                // only a sign-out when the token store is genuinely empty or
+                // readable-and-empty; a read error is not a sign-out.
+                let needs_login = matches!(reason, foxai_realtime::FatalReason::NeedsLogin);
+                if needs_login && !matches!(self.auth.login_state(), LoginState::SignedOut) {
+                    tracing::info!("auth failed but a token is still stored; reconnecting");
+                    return Outcome::Reconnect;
+                }
                 self.on_signed_out();
                 Outcome::Reconnect
             }
@@ -2467,6 +2500,27 @@ pub(crate) fn signed_out_prompt_needed(signed_in: bool, already_shown: bool) -> 
     !signed_in && !already_shown
 }
 
+/// What the supervisor does for a freshly-read login state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AccountAction {
+    /// Connect: a token is stored.
+    Connect,
+    /// Show (or refresh) the signed-out card.
+    SignedOut,
+    /// The token store could not be read: keep the previous state and retry on
+    /// the next pass instead of flashing the sign-in screen.
+    KeepState,
+}
+
+/// The supervisor's action for a freshly-read [`LoginState`].
+pub(crate) fn account_action(state: LoginState) -> AccountAction {
+    match state {
+        LoginState::SignedIn => AccountAction::Connect,
+        LoginState::SignedOut => AccountAction::SignedOut,
+        LoginState::Unknown => AccountAction::KeepState,
+    }
+}
+
 /// Login supervision: connect when logged in, show the signed-out card
 /// otherwise, retrying every 10 seconds until the app exits. The account is
 /// re-read on every pass, so a login done with `fclues login` in a terminal is
@@ -2477,24 +2531,31 @@ pub async fn supervise(session: Arc<Session>) {
     // spell; reset whenever the user is signed in.
     let mut signed_out_shown = false;
     loop {
-        session.refresh_account();
-        let signed_in = session.auth.is_logged_in();
-        if signed_in {
-            signed_out_shown = false;
-            if session.connect_and_run().await == Outcome::Stop {
-                tracing::info!("realtime stopped permanently; not reconnecting");
-                break;
+        match account_action(session.refresh_account()) {
+            AccountAction::Connect => {
+                signed_out_shown = false;
+                if session.connect_and_run().await == Outcome::Stop {
+                    tracing::info!("realtime stopped permanently; not reconnecting");
+                    break;
+                }
+                // A revocation (C3 `4401`) during the connection signs the user
+                // out and raises the card itself; treat the spell as already
+                // shown.
+                if !session.auth.is_logged_in() {
+                    signed_out_shown = true;
+                }
             }
-            // A revocation (C3 `4401`) during the connection signs the user out
-            // and raises the card itself; treat the spell as already shown.
-            if !session.auth.is_logged_in() {
-                signed_out_shown = true;
+            AccountAction::SignedOut => {
+                if signed_out_prompt_needed(false, signed_out_shown) {
+                    signed_out_shown = true;
+                    session.prompt_signed_out();
+                } else {
+                    session.refresh_signed_out();
+                }
             }
-        } else if signed_out_prompt_needed(signed_in, signed_out_shown) {
-            signed_out_shown = true;
-            session.prompt_signed_out();
-        } else {
-            session.refresh_signed_out();
+            // The credentials file could not be read; keep the state we show
+            // and retry on the next pass.
+            AccountAction::KeepState => {}
         }
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(10)) => {}
@@ -3011,6 +3072,22 @@ mod tests {
         // `already_shown` on a signed-in pass, so a fresh sign-out raises it
         // again.
         assert!(!signed_out_prompt_needed(false, true));
+    }
+
+    #[test]
+    fn an_unreadable_store_keeps_the_state_instead_of_signing_out() {
+        // Signed in: connect.
+        assert_eq!(account_action(LoginState::SignedIn), AccountAction::Connect);
+        // Readable and empty: show the signed-out card.
+        assert_eq!(
+            account_action(LoginState::SignedOut),
+            AccountAction::SignedOut
+        );
+        // Unreadable: keep whatever is on screen (never treat it as a sign-out).
+        assert_eq!(
+            account_action(LoginState::Unknown),
+            AccountAction::KeepState
+        );
     }
 
     #[test]

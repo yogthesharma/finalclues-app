@@ -194,7 +194,7 @@ export function MeetingRow({
       <button
         type="button"
         onClick={() => void openMeeting(meeting.id)}
-        className="flex min-w-0 flex-1 cursor-pointer flex-col items-start gap-px rounded-sm px-1 py-1 text-left outline-none hover:bg-muted/65 focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-w-0 flex-1 flex-col items-start gap-px rounded-sm px-1 py-1 text-left outline-none hover:bg-muted/65 focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="max-w-full truncate text-sm font-semibold text-foreground">
           {meeting.title || "Meeting"}
@@ -253,7 +253,7 @@ export function MeetingSummaryRow({ meeting }: { meeting: Meeting }): React.Reac
     <button
       type="button"
       onClick={() => void openMeeting(meeting.id)}
-      className="meeting-summary flex w-full cursor-pointer flex-col items-start gap-px rounded-[12px] border border-border bg-muted/45 px-3 py-2 text-left outline-none transition-[box-shadow,border-color,background-color] duration-150 hover:border-input hover:bg-muted/65 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring"
+      className="meeting-summary flex w-full flex-col items-start gap-px rounded-[12px] border border-border bg-muted/45 px-3 py-2 text-left outline-none transition-[box-shadow,border-color,background-color] duration-150 hover:border-input hover:bg-muted/65 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span className="max-w-full truncate text-sm font-semibold text-foreground">
         {meeting.title || "Meeting"}
@@ -448,7 +448,7 @@ export function SeriesPickerDialog(): React.ReactElement | null {
               key={folder.id}
               type="button"
               onClick={() => void startMeeting(folder.id)}
-              className="flex h-9 w-full cursor-pointer items-center gap-2 rounded-[10px] border border-border bg-muted/45 px-2 text-left text-sm font-medium outline-none hover:border-input hover:bg-muted/65 focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex h-9 w-full items-center gap-2 rounded-[10px] border border-border bg-muted/45 px-2 text-left text-sm font-medium outline-none hover:border-input hover:bg-muted/65 focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Folder size={16} strokeWidth={1.75} aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate">{folder.name}</span>

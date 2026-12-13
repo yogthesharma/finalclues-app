@@ -36,7 +36,7 @@ export function ModeToast(): React.ReactElement | null {
         aria-label="Dismiss"
         data-tooltip="Dismiss"
         onClick={hideModeToast}
-        className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/6 hover:text-foreground"
+        className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/6 hover:text-foreground"
       >
         <X size={14} strokeWidth={1.75} aria-hidden="true" />
       </button>

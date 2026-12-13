@@ -64,7 +64,7 @@ function CodeCells({ code }: { code: string }): React.ReactElement {
       <button
         type="button"
         aria-label="Copy the sign-in code"
-        className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/6 hover:text-foreground"
+        className="inline-flex size-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/6 hover:text-foreground"
         onClick={() => {
           void copyToClipboard(code).then((ok) => {
             if (!ok) return;

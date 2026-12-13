@@ -89,7 +89,7 @@ function SidebarFooter({ collapsed }: { collapsed: boolean }): React.ReactElemen
           onClick={closeWindow}
           aria-label="Hide the overlay"
           data-tooltip="Hide"
-          className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <X size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
@@ -119,7 +119,7 @@ function SidebarFooter({ collapsed }: { collapsed: boolean }): React.ReactElemen
           onClick={closeWindow}
           aria-label="Hide the overlay"
           data-tooltip="Hide"
-          className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <X size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
@@ -257,7 +257,7 @@ export function AppShell(): React.ReactElement {
         onClick={() => void startMeeting(null)}
         aria-label="Quick meeting"
         data-tooltip="Quick meeting"
-        className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground outline-none transition-transform duration-150 hover:scale-[1.03] active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex size-9 items-center justify-center rounded-full bg-primary text-primary-foreground outline-none transition-transform duration-150 hover:scale-[1.03] active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring"
       >
         <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
       </button>

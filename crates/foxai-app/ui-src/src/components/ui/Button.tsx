@@ -52,7 +52,7 @@ export function Button({
     <button
       type={type}
       className={cn(
-        "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border font-medium outline-none transition-[transform,background-color,border-color,color] duration-150 ease-out hover:-translate-y-px active:translate-y-0 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:hover:translate-y-0",
+        "relative inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border font-medium outline-none transition-[transform,background-color,border-color,color] duration-150 ease-out hover:-translate-y-px active:translate-y-0 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:hover:translate-y-0",
         VARIANTS[variant],
         SIZES[size],
         className,

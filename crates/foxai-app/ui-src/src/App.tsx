@@ -22,6 +22,33 @@ import {
 import { initSettings } from "./state/settings";
 
 /**
+ * True when a press landed on a scrollbar of `target` or one of its scrollable
+ * ancestors. The press offset is measured from the element's padding box, so an
+ * offset past `clientWidth`/`clientHeight` is on the scrollbar (or border).
+ */
+function pressingScrollbar(target: HTMLElement, event: MouseEvent): boolean {
+  let element: HTMLElement | null = target;
+  while (element) {
+    const style = window.getComputedStyle(element);
+    const scrollsY =
+      element.scrollHeight > element.clientHeight + 1 &&
+      /(auto|scroll|overlay)/.test(style.overflowY);
+    const scrollsX =
+      element.scrollWidth > element.clientWidth + 1 &&
+      /(auto|scroll|overlay)/.test(style.overflowX);
+    if (scrollsX || scrollsY) {
+      const box = element.getBoundingClientRect();
+      const offsetY = event.clientY - box.top - element.clientTop;
+      const offsetX = event.clientX - box.left - element.clientLeft;
+      if (scrollsY && offsetX >= element.clientWidth) return true;
+      if (scrollsX && offsetY >= element.clientHeight) return true;
+    }
+    element = element.parentElement;
+  }
+  return false;
+}
+
+/**
  * The overlay window. The page asks the Rust side for the current state on load
  * (`overlay_state`) and then follows `overlay-state` events, so nothing emitted
  * while the page was still loading is lost.
@@ -38,6 +65,7 @@ export function App(): React.ReactElement {
   const opacity = useOverlay((s) => s.opacity);
   const live = useOverlay((s) => liveMeeting(s));
   const signedIn = useOverlay((s) => Boolean(s.overlay.signedIn));
+  const connection = useOverlay((s) => s.overlay.connection);
   const booted = useOverlay((s) => s.booted);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -116,20 +144,64 @@ export function App(): React.ReactElement {
     return () => window.clearInterval(timer);
   }, [route, signedIn, booted]);
 
-  // Every drag handle moves the window (the status bar or the sidebar header).
+  // Drag the window from anywhere that is not an interactive control. The drag
+  // starts only once the pointer has moved, so a press that does not move stays
+  // a click (a native drag would otherwise swallow it). `[data-drag-handle]`
+  // keeps working because those areas are just non-interactive space too.
   useEffect(() => {
-    const handles = Array.from(document.querySelectorAll<HTMLElement>("[data-drag-handle]"));
-    if (!handles.length) return;
+    const INTERACTIVE = [
+      "button",
+      "a",
+      "input",
+      "select",
+      "textarea",
+      "label",
+      "[contenteditable]",
+      "[role='button']",
+      "[role='slider']",
+      "[role='switch']",
+      "[role='tab']",
+      "[role='menuitem']",
+      "[role='option']",
+      "[role='radio']",
+      "[role='checkbox']",
+      "[role='scrollbar']",
+      "[data-no-drag]",
+    ].join(",");
+    const DRAG_THRESHOLD = 3;
+    let start: { x: number; y: number } | null = null;
+    let dragging = false;
+
+    const onMove = (event: MouseEvent) => {
+      if (!start || dragging) return;
+      const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+      if (moved < DRAG_THRESHOLD) return;
+      dragging = true;
+      overlayDrag();
+    };
+    const end = () => {
+      start = null;
+      dragging = false;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", end);
+    };
     const onMouseDown = (event: MouseEvent) => {
       if (event.button !== 0) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest("button, a, input, select, textarea, [contenteditable]")) return;
-      overlayDrag();
+      if (!target || target.closest(INTERACTIVE)) return;
+      if (pressingScrollbar(target, event)) return;
+      start = { x: event.clientX, y: event.clientY };
+      dragging = false;
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", end);
     };
-    handles.forEach((handle) => handle.addEventListener("mousedown", onMouseDown));
-    return () =>
-      handles.forEach((handle) => handle.removeEventListener("mousedown", onMouseDown));
-  }, [route, signedIn, booted]);
+    document.addEventListener("mousedown", onMouseDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", end);
+    };
+  }, []);
 
   return (
     <div
@@ -148,7 +220,7 @@ export function App(): React.ReactElement {
         <div className="flex min-h-[160px] flex-1 items-center justify-center text-primary">
           <BrandMark className="h-8 w-10" />
         </div>
-      ) : !signedIn ? (
+      ) : !signedIn && connection !== "reconnecting" ? (
         <SignedOutScreen />
       ) : route === "meeting" ? (
         <>

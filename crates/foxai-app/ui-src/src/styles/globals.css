@@ -582,7 +582,6 @@
     color: var(--muted-foreground);
     font-family: var(--font-sans);
     font-size: var(--text-xs);
-    cursor: pointer;
     transition: color 150ms ease, border-color 150ms ease;
   }
   .markdown .copy-btn:hover {
@@ -697,7 +696,6 @@
   }
   .field-select {
     font-family: var(--font-sans);
-    cursor: pointer;
   }
   .field-input:focus-visible,
   .field-select:focus-visible {
@@ -705,7 +703,6 @@
   }
   .field-slider {
     accent-color: var(--primary);
-    cursor: pointer;
   }
   .notice-content {
     max-height: 160px;
@@ -796,4 +793,29 @@
   .route-home {
     max-height: calc(var(--max-height, 720px) - 96px);
   }
+}
+
+/* ── Cursor ──────────────────────────────────────────────────────────────── */
+/* The UI never changes the cursor on hover: buttons, links, labels and
+   `role="button"` controls all keep the default arrow, and hover background
+   effects stay. Only text entry shows the text caret. Unlayered so it wins over
+   any utility class. */
+*,
+*::before,
+*::after {
+  cursor: default;
+}
+input:where(
+  :not([type]),
+  [type="text"],
+  [type="search"],
+  [type="email"],
+  [type="url"],
+  [type="tel"],
+  [type="password"],
+  [type="number"]
+),
+textarea,
+[contenteditable] {
+  cursor: text;
 }

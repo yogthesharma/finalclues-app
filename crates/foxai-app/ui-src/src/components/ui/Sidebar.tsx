@@ -41,7 +41,7 @@ export function Sidebar({
             aria-current={selected ? "true" : undefined}
             onClick={() => onSelect(item.id)}
             className={cn(
-              "flex h-9 cursor-pointer items-center gap-2.5 rounded-full px-3 text-left text-sm font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
+              "flex h-9 items-center gap-2.5 rounded-full px-3 text-left text-sm font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
               selected
                 ? "bg-brand-lime text-brand-lime-ink hover:bg-brand-lime"
                 : "text-muted-foreground hover:bg-accent hover:text-foreground",

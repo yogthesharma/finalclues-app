@@ -26,8 +26,8 @@ export function Switch({
   return (
     <label
       className={cn(
-        "group relative inline-flex cursor-pointer items-center [--thumb-size:16px]",
-        disabled && "cursor-not-allowed opacity-64",
+        "group relative inline-flex items-center [--thumb-size:16px]",
+        disabled && "opacity-64",
         className,
       )}
     >
