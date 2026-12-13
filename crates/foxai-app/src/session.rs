@@ -3778,8 +3778,13 @@ mod tests {
         let home = dirs::home_dir().expect("home");
         let path = home.join("Code").join("x");
         let shortened = shorten_home(&path.to_string_lossy());
-        assert!(shortened.starts_with("~/"), "got {shortened}");
-        assert!(shortened.ends_with("Code/x"));
+        // The platform separator is kept: `~/Code/x` on macOS, `~\\Code\\x` on Windows.
+        let sep = std::path::MAIN_SEPARATOR;
+        assert!(shortened.starts_with(&format!("~{sep}")), "got {shortened}");
+        assert!(
+            shortened.ends_with(&format!("Code{sep}x")),
+            "got {shortened}"
+        );
         assert_eq!(shorten_home("/opt/other"), "/opt/other");
     }
 
