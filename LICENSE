@@ -1,0 +1,31 @@
+FinalClues Desktop Client — Proprietary Source-Available Licence
+
+Copyright (c) 2026 FinalClues. All rights reserved.
+
+This repository is published publicly only so that its builds can run on
+GitHub Actions. Making the source visible does NOT grant any licence to it.
+
+You MAY:
+  - view the source code in this repository on GitHub.
+
+You may NOT, without prior written permission from FinalClues:
+  - copy, modify, merge, adapt or create derivative works of this code;
+  - use this code, in whole or in part, in any other product or service;
+  - distribute, publish, sublicense, sell or host this code or any build of it;
+  - build, run or distribute your own versions of the FinalClues app, or any
+    client that connects to FinalClues services, from this code;
+  - use this code to train, fine-tune or evaluate machine-learning models;
+  - remove or alter this notice.
+
+Forking this repository on GitHub is permitted only as allowed by GitHub's
+Terms of Service for viewing; a fork grants no rights beyond viewing.
+
+The official FinalClues app is distributed only from https://finalclues.com.
+Use of the app and of FinalClues services is governed by the terms and the
+privacy notice published there.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. IN NO EVENT SHALL FINALCLUES BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE.
+
+For permission requests, contact FinalClues through https://finalclues.com.

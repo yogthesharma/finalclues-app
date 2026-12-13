@@ -1,5 +1,11 @@
 # FinalClues desktop client (Rust)
 
+> **Source-available, not open source.** This repository is public only so its
+> builds can run on GitHub Actions. All rights are reserved: you may view the
+> code, but you may not copy, modify, reuse, redistribute or build your own
+> versions of it. See [LICENSE](LICENSE). The official app is available only
+> from [finalclues.com](https://finalclues.com).
+
 The Rust side of the FinalClues desktop client. It ships as a small command line
 tool plus a `foxai-core` library that the Tauri application reuses for
 configuration, authentication and API access. The command is installed as both
