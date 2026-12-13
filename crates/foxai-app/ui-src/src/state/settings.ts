@@ -93,6 +93,7 @@ const FRIENDLY: Record<string, string> = {
   "meeting.folder_mode": "folder meeting mode",
   "meeting.quick_mode": "quick meeting mode",
   "voice.programming_language": "answer language",
+  "voice.answer_style": "answer style",
   "voice.capture_mic": "microphone capture",
   "voice.auto_screenshot": "automatic screenshots",
   "voice.stt_keyterms": "words to recognise",

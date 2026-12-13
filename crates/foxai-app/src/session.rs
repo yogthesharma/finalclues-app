@@ -2830,6 +2830,29 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_answer_style_is_pushed_as_a_new_config_update() {
+        let (recorder, backend) = fake_backend();
+        let outbound = Outbound::default();
+
+        let mut config = Config::default();
+        outbound.send_config_update(Some(&*backend), true, mapping::config_update_frame(&config));
+        assert_eq!(recorder.frames().len(), 1);
+        assert_eq!(recorder.frames()[0]["config"]["answer_style"], "bullets");
+
+        // Re-sending an unchanged config is a no-op (deduplicated).
+        outbound.send_config_update(Some(&*backend), true, mapping::config_update_frame(&config));
+        assert_eq!(recorder.frames().len(), 1);
+
+        // A mid-meeting change to the answer style is pushed with the rest.
+        config.voice.answer_style = "paragraph".to_owned();
+        outbound.send_config_update(Some(&*backend), true, mapping::config_update_frame(&config));
+        let frames = recorder.frames();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[1]["type"], "config.update");
+        assert_eq!(frames[1]["config"]["answer_style"], "paragraph");
+    }
+
+    #[test]
     fn a_later_set_supersedes_a_pending_clear() {
         let (recorder, backend) = fake_backend();
         let outbound = Outbound::default();

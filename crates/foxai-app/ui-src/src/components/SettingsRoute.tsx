@@ -1,6 +1,8 @@
 import {
+  AlignLeft,
   Eye,
   Keyboard,
+  List,
   Mic,
   Monitor,
   Moon,
@@ -63,6 +65,7 @@ export const SETTINGS_FIELDS: Record<string, { id: string; label: string }[]> = 
     { id: "meeting.folder_mode", label: "Series meeting mode" },
     { id: "meeting.quick_mode", label: "Quick meeting mode" },
     { id: "voice.programming_language", label: "Answer language" },
+    { id: "voice.answer_style", label: "Answer style" },
     { id: "voice.capture_mic", label: "Capture my microphone" },
     { id: "voice.auto_screenshot", label: "Automatic screenshots" },
     { id: "ui.detect_calls", label: "Detect calls and ask me" },
@@ -315,6 +318,47 @@ function SliderField({
       <span className="min-w-[42px] text-right text-sm text-muted-foreground tabular-nums">
         {Math.round(Number(value) * 100)}%
       </span>
+    </Field>
+  );
+}
+
+function ChoiceField({
+  state,
+  keyName,
+  label,
+  help,
+  options,
+}: {
+  state: SettingsState;
+  keyName: string;
+  label: string;
+  help: string;
+  options: { value: string; label: string; icon: ReactNode }[];
+}): React.ReactElement {
+  const current = configValue(state, keyName) || options[0]?.value;
+  return (
+    <Field label={label} help={help} anchor={keyName}>
+      <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
+        {options.map((option) => {
+          const active = current === option.value;
+          return (
+            <Button
+              key={option.value}
+              role="radio"
+              aria-checked={active}
+              variant={active ? "lime" : "secondary"}
+              size="sm"
+              className="gap-1.5"
+              onClick={() => {
+                if (!active) void saveKey(keyName, option.value).catch(() => {});
+              }}
+            >
+              {option.icon}
+              {option.label}
+            </Button>
+          );
+        })}
+      </div>
     </Field>
   );
 }
@@ -748,6 +792,16 @@ export function SettingsRoute(): React.ReactElement {
                 help="Language used for code samples and technical answers."
                 values={languages}
                 labels={languageLabel}
+              />
+              <ChoiceField
+                state={state}
+                keyName="voice.answer_style"
+                label="Answer style"
+                help="How the suggested answer is shown during a call."
+                options={[
+                  { value: "bullets", label: "Bullet points", icon: <List size={14} strokeWidth={1.75} aria-hidden="true" /> },
+                  { value: "paragraph", label: "Paragraph", icon: <AlignLeft size={14} strokeWidth={1.75} aria-hidden="true" /> },
+                ]}
               />
               <ToggleField
                 state={state}

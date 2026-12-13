@@ -34,6 +34,7 @@ pub const CONFIG_UPDATE_KEYS: &[&str] = &[
     "capture_mic",
     "programming_language",
     "auto_screenshot",
+    "answer_style",
     "stt_keyterms",
 ];
 
@@ -48,6 +49,7 @@ pub fn config_update_frame(config: &Config) -> Value {
             "capture_mic": config.voice.capture_mic,
             "programming_language": config.voice.programming_language,
             "auto_screenshot": config.voice.auto_screenshot,
+            "answer_style": config.voice.answer_style,
             "stt_keyterms": config.voice.stt_keyterms,
         },
     })
@@ -530,6 +532,7 @@ mod tests {
         config.voice.capture_mic = false;
         config.voice.programming_language = "rust".to_owned();
         config.voice.auto_screenshot = false;
+        config.voice.answer_style = "paragraph".to_owned();
         config.voice.stt_keyterms = vec!["Tauri".to_owned(), "Kubernetes".to_owned()];
 
         let frame = config_update_frame(&config);
@@ -539,6 +542,7 @@ mod tests {
         assert_eq!(frame["capture_mic"], false);
         assert_eq!(frame["programming_language"], "rust");
         assert_eq!(frame["auto_screenshot"], false);
+        assert_eq!(frame["answer_style"], "paragraph");
         assert_eq!(frame["stt_keyterms"][0], "Tauri");
 
         let mut keys: Vec<&str> = frame

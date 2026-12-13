@@ -316,7 +316,7 @@ export function MeetingRoute(): React.ReactElement {
                   nearBottom.current =
                     el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
                 }}
-                className="say-body"
+                className="markdown say-body"
               />
             </>
           )}

@@ -295,6 +295,11 @@ pub const KEYS: &[KeySpec] = &[
         description: "allow FinalClues to take screenshots when a question refers to the screen",
     },
     KeySpec {
+        path: "voice.answer_style",
+        kind: ValueKind::String,
+        description: "How the suggested answer is shown: bullets (short points) or paragraph",
+    },
+    KeySpec {
         path: "voice.stt_keyterms",
         kind: ValueKind::StringList,
         description: "words to bias speech recognition towards",
@@ -443,6 +448,9 @@ pub struct VoiceConfig {
     pub spoken_language: String,
     /// Allow FinalClues to take screenshots when the other side refers to the screen.
     pub auto_screenshot: bool,
+    /// How the suggested answer is shown: `"bullets"` (short points) or
+    /// `"paragraph"`.
+    pub answer_style: String,
     /// Terms passed to the speech-to-text provider to improve recognition.
     pub stt_keyterms: Vec<String>,
 }
@@ -454,6 +462,7 @@ impl Default for VoiceConfig {
             programming_language: "python".to_owned(),
             spoken_language: "en".to_owned(),
             auto_screenshot: true,
+            answer_style: "bullets".to_owned(),
             stt_keyterms: Vec::new(),
         }
     }
@@ -764,6 +773,19 @@ fn validate_value(key: &str, kind: ValueKind, raw: &str) -> Result<Value, Config
                 }
                 return Ok(Value::from(mode));
             }
+            // The answer style is an enum (`bullets` or `paragraph`); anything
+            // else would silently fall back to a shape the user did not choose.
+            if key == "voice.answer_style" {
+                let style = raw.trim().to_ascii_lowercase();
+                if style != "bullets" && style != "paragraph" {
+                    return Err(ConfigError::InvalidValue {
+                        key: key.to_owned(),
+                        expected: "`bullets` or `paragraph`",
+                        value: raw.to_owned(),
+                    });
+                }
+                return Ok(Value::from(style));
+            }
             // The theme is an enum too; anything else would silently fall back
             // to a default the user did not pick.
             if key == "ui.theme" {
@@ -908,6 +930,8 @@ programming_language = "python"
 spoken_language = "en"
 # Allow screenshots when the other side refers to the screen.
 auto_screenshot = true
+# How the suggested answer is shown: "bullets" (short points) or "paragraph".
+answer_style = "bullets"
 # Words to bias speech recognition towards. Example: ["Kubernetes", "Tauri"]
 stt_keyterms = []
 
@@ -1278,6 +1302,26 @@ mod tests {
         let default =
             ConfigFile::from_text("config.toml", DEFAULT_CONFIG).expect("template parses");
         assert_eq!(default.get("ui.theme").expect("get"), "light");
+    }
+
+    #[test]
+    fn answer_style_defaults_to_bullets_and_accepts_only_two_values() {
+        let file = ConfigFile::from_text("config.toml", DEFAULT_CONFIG).expect("template parses");
+        let config = file.config().expect("defaults");
+        assert_eq!(config.voice.answer_style, "bullets");
+        assert_eq!(file.get("voice.answer_style").expect("get"), "bullets");
+
+        let mut file = ConfigFile::from_text("config.toml", "").expect("parse");
+        file.set("voice.answer_style", "Paragraph")
+            .expect("case folds");
+        assert_eq!(file.get("voice.answer_style").expect("get"), "paragraph");
+        file.set("voice.answer_style", "bullets")
+            .expect("bullets is valid");
+        assert_eq!(file.get("voice.answer_style").expect("get"), "bullets");
+        let error = file
+            .set("voice.answer_style", "prose")
+            .expect_err("must fail");
+        assert!(error.to_string().contains("`bullets` or `paragraph`"));
     }
 
     #[test]

@@ -66,7 +66,11 @@ not refresh.
 - Still accepted: `reasoning`, `first_token_timeout_ms`, `capture_mic`,
   `programming_language`, `elevenlabs_vad_silence_secs`,
   `deepgram_eot_threshold`, `deepgram_eager_eot_threshold`,
-  `deepgram_eot_timeout_ms`, `stt_keyterms`, `auto_screenshot`.
+  `deepgram_eot_timeout_ms`, `stt_keyterms`, `auto_screenshot`, `answer_style`.
+- `answer_style`: how the spoken answer is shaped, `"bullets"` (short points,
+  the default) or `"paragraph"` (plain prose). The client re-sends
+  `config.update` when the setting changes mid-meeting, and renders either shape
+  as markdown, so a paragraph arrives without `-` bullets.
 - The local token, `FOXAI_READY` line and parent-pipe startup no longer apply.
 
 ## Audio (binary frames)
