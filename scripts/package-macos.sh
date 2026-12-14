@@ -57,9 +57,16 @@ esac
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
-if ! command -v cargo-tauri >/dev/null 2>&1; then
+# Either form of tauri-cli works: `cargo tauri` (cargo install) or `tauri`
+# (the prebuilt npm @tauri-apps/cli, which the release workflow uses).
+if command -v cargo-tauri >/dev/null 2>&1; then
+  tauri_cmd=(cargo tauri)
+elif command -v tauri >/dev/null 2>&1; then
+  tauri_cmd=(tauri)
+else
   echo "error: tauri-cli is not installed." >&2
   echo "Install it with: cargo install tauri-cli --locked" >&2
+  echo "  (or the prebuilt: npm install -g @tauri-apps/cli)" >&2
   exit 1
 fi
 
@@ -69,7 +76,7 @@ cargo build --release --target "$target" -p foxai-cli
 echo "==> Building the FinalClues.app bundle ($target)"
 # tauri-cli resolves the app from its working directory, so build from the app
 # crate; the workspace target directory stays at the repository root.
-( cd crates/foxai-app && cargo tauri build --bundles app --target "$target" )
+( cd crates/foxai-app && "${tauri_cmd[@]}" build --bundles app --target "$target" )
 
 bundle_dir=""
 for candidate in \
