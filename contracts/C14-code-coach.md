@@ -66,6 +66,12 @@ changes (debounced 2 s). Read with `git status --porcelain=v2` and
 `git diff HEAD` run by the app as read-only commands; a folder that is not a
 git repository sends no `workspace.git`.
 
+The server filters this payload with the same secret rule as `workspace.sync`
+before it stores anything: status entries and whole per-file diff sections
+(headers and hunks) for secret paths (`.env`, keys, credentials, secret
+folders) are dropped. A `git_diff` call naming a secret path is refused, so a
+credential file never reaches the model through git.
+
 ```json
 {"type": "workspace.active_file", "id": "…", "path": "src/app.py", "line": 42}
 ```
@@ -102,14 +108,61 @@ At most 6 tool calls per coach run, within a 12 s budget.
 
 Triggers (any):
 
-- **Edits settled:** synced files changed and then 6 s passed with no further
-  change.
+- **Edits settled:** synced files changed and then 4 s passed with no further
+  change. Continuous typing never postpones the review for more than 20 s: 20 s
+  after the first unreviewed change it runs anyway.
 - **Error on screen:** the screen change detector fires and the frame shows an
   error, failing test or stack trace (decided by the coach model on the frame).
 - **Asked:** the user says or types a request to the assistant (C3 voice turn
   labelled candidate and passing the instruction gate, or `chat.ask`).
 
-At most one proactive run every 20 s; asked runs are never throttled.
+At most one proactive run every 12 s; asked runs are never throttled.
+
+**Trailing run (no lost triggers).** A proactive trigger that arrives while a
+run is still in progress, or inside the 12 s window, is never dropped: the
+server remembers it and schedules exactly one trailing run at the moment the
+throttle ends (or the busy run finishes). Many edits coalesce into that single
+run, and when more than one kind waits the most important one is kept:
+`error` > `edits` (a deferred error review keeps the frame that showed it). A
+closed coach (session end, meeting-mode change) schedules nothing.
+
+**Review baseline.** The files the coach reviewed move forward only after a
+review that really happened: a run that timed out, returned no JSON review
+object or stopped on the 6-tool limit keeps the old baseline and replays its
+trigger as one trailing run (still inside the 12 s throttle), so edits made
+during that window stay "changed since your last review" instead of being
+marked as seen. `workspace.clear`, or a `workspace.sync` whose `root_name`
+differs from the current folder, resets the baseline and any deferred trigger:
+the first review of a newly connected project is not a diff against the
+previous one (which would report every file as added or deleted). A reset also
+bumps a review generation: a run that started before it is discarded, writing
+neither the baseline nor notes for the old project.
+
+**Notes mode.** Switching the meeting to notes (a `meeting.mode` or a
+`meeting.start` with `mode: "notes"`) stops the coach completely: the pending
+debounce, any trailing replay and in-flight runs are cancelled, and no new run
+starts while notes mode is on. Switching back to assist re-enables the same
+coach.
+
+**Out of credits.** When the session reaches its limit (C4 `status`
+`plan`/`limit`), the coach stops: no new run is created, whether proactive or
+asked, and queued or in-flight runs are stopped. Answering typed chat itself is
+unchanged (C4: not limited in v1); it just no longer also spawns a coach
+review.
+
+**Progress.** Every edits review starts from what changed since the last one:
+the changed paths with added/removed line counts and the `project_diff` text,
+plus the conversation so the coach knows the task the interviewer set. If the
+candidate did what an open `next` or `bug` note asked, the coach puts its id in
+`resolved` and, while the task is not finished, states the following concrete
+step as a new `next` note ("Next: add the repository query"). Exactly one
+`next` note is open at a time: when a new one is emitted the server resolves
+the previous open `next` (unless the model already did), so the candidate
+always sees the current step. A reply that names several `next` notes keeps
+only the newest one; the others are dropped before they are sent. Notes are
+sent before the resolves of the same review and the server only resolves ids
+the client has actually received. A bug is reported as soon as it appears in
+the change.
 
 Output: a coach note.
 
