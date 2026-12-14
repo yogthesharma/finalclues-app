@@ -123,7 +123,7 @@ needs Node.
 | Math rendering | `mathrender.js` | `lib/math.ts` |
 | Copy buttons on code blocks | overlay.js `addCopyButtons` | `lib/markdown.tsx` `addCopyButtons` |
 | Diagram node focus (`window.focus`) | `focus-targets.js` | `lib/focus.ts` + `state/overlay.ts` |
-| Streaming answers | overlay.js rAF renderers | `state/overlay.ts` + `MeetingRoute.tsx` |
+| Streaming answers (settled blocks, no re-flow) | overlay.js rAF renderers | `state/overlay.ts` + `components/StreamingMarkdown.tsx` + `lib/settled.ts` |
 | Transcript (heard, latest line) | overlay.js `upsertTurn`/`renderHeard` | `state/overlay.ts` + `MeetingRoute.tsx` |
 | Notes / Assist modes | overlay.js `applyMeetingMode` | `state/overlay.ts` + `StatusBar.tsx` mode dropdown + `ModeToast.tsx` |
 | Screenshot toast | overlay.js `toast` | `StatusBar.tsx` camera badge |

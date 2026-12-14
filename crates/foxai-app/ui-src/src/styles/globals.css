@@ -780,6 +780,55 @@
     color: var(--foreground);
   }
 
+  /* ── Streaming Markdown ────────────────────────────────────────────────── */
+  /* Each settled block keeps the outer `.markdown` styling but keeps the
+     first/last-child margin reset that the single container used to apply. */
+  .markdown .stream-block:first-child > :first-child {
+    margin-top: 0;
+  }
+  .markdown .stream-block:last-of-type > :last-child {
+    margin-bottom: 0;
+  }
+  /* Fixed height, so the typing cue never shifts the text above it. */
+  .stream-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25em;
+    height: 0.9em;
+    margin-top: 0.15em;
+    color: color-mix(in srgb, var(--foreground) 45%, transparent);
+  }
+  .stream-dots i {
+    width: 0.32em;
+    height: 0.32em;
+    border-radius: 999px;
+    background: currentColor;
+    opacity: 0.35;
+    animation: stream-dot 1.2s infinite ease-in-out;
+  }
+  .stream-dots i:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  .stream-dots i:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+  @keyframes stream-dot {
+    0%,
+    80%,
+    100% {
+      opacity: 0.25;
+    }
+    40% {
+      opacity: 0.75;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .stream-dots i {
+      animation: none;
+      opacity: 0.4;
+    }
+  }
+
   /* ── Detail panels and the home list ───────────────────────────────────── */
   .tab-panel {
     font-size: var(--detail-size, var(--text-base));

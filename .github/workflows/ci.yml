@@ -57,6 +57,10 @@ jobs:
         working-directory: crates/foxai-app/ui-src
         run: npm run check
 
+      - name: Unit tests
+        working-directory: crates/foxai-app/ui-src
+        run: npm test
+
       - name: Build and verify the committed output
         working-directory: crates/foxai-app/ui-src
         run: |

@@ -3,13 +3,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { invoke } from "../lib/bridge";
 import { cn } from "../lib/cn";
-import { Markdown } from "../lib/markdown";
 import { prettyKeys } from "../lib/pretty";
 import {
   applyPendingFocus,
   closeSaveFolder,
   isNotesMode,
   liveMeeting,
+  NEAR_BOTTOM_PX,
   overlayPage,
   releaseAskFocus,
   requestAskFocus,
@@ -28,6 +28,7 @@ import { Input } from "./ui/Input";
 import { SegmentedControl } from "./ui/SegmentedControl";
 import { Tabs } from "./ui/Tabs";
 import { AnswerSourceLine } from "./AnswerSourceLine";
+import { StreamingMarkdown } from "./StreamingMarkdown";
 import { VisuallyHidden } from "./VisuallyHidden";
 
 const TAB_HINTS: Record<TabName, string> = {
@@ -41,8 +42,6 @@ const TAB_ICONS: Record<TabName, typeof Network> = {
   code: Code,
   notes: NotebookText,
 };
-
-const NEAR_BOTTOM_PX = 48;
 
 /** Shrink the details' text until they fit, down to a size still readable. */
 function useFitDetails(deps: unknown[]): void {
@@ -235,6 +234,8 @@ export function MeetingRoute(): React.ReactElement {
   const notes = isNotesMode(state);
   const sayRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
+  const tabRef = useRef<HTMLDivElement>(null);
+  const tabNearBottom = useRef(true);
 
   const sayText = say.live ? say.buffer : say.final;
   const hasSayText = String(sayText ?? "").trim().length > 0;
@@ -245,6 +246,21 @@ export function MeetingRoute(): React.ReactElement {
     if (!el || !hasSayText) return;
     if (nearBottom.current) el.scrollTop = el.scrollHeight;
   }, [sayText, hasSayText]);
+
+  // The active detail panel streams too; follow it only while near the bottom.
+  const activeTabText = tabText(tabs[activeTab]);
+  useEffect(() => {
+    // A freshly shown panel starts at the top; only follow if it fits there.
+    const el = tabRef.current;
+    tabNearBottom.current = !el
+      ? true
+      : el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
+  }, [activeTab]);
+  useEffect(() => {
+    const el = tabRef.current;
+    if (!el || !activeTabText.trim()) return;
+    if (tabNearBottom.current) el.scrollTop = el.scrollHeight;
+  }, [activeTabText, activeTab]);
 
   const anyContent = TABS.some((name) => tabText(tabs[name]).trim().length > 0);
   const anyLoading = TABS.some((name) => tabs[name].loading && !notes);
@@ -303,8 +319,9 @@ export function MeetingRoute(): React.ReactElement {
                 lowConfidence={say.lowConfidence}
                 className="m-0 shrink-0"
               />
-              <Markdown
+              <StreamingMarkdown
                 text={sayText}
+                live={say.live}
                 withMermaid={!say.live}
                 containerRef={sayRef}
                 id="say"
@@ -403,6 +420,12 @@ export function MeetingRoute(): React.ReactElement {
                   aria-labelledby={`tab-button-${name}`}
                   data-scroll
                   tabIndex={0}
+                  ref={tabRef}
+                  onScroll={(event) => {
+                    const el = event.currentTarget;
+                    tabNearBottom.current =
+                      el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+                  }}
                   className="markdown tab-panel min-h-0 overflow-y-auto rounded-[12px] border border-border bg-muted/45 p-3 leading-[1.45]"
                 >
                   {String(text ?? "").trim() ? (
@@ -412,8 +435,9 @@ export function MeetingRoute(): React.ReactElement {
                         lowConfidence={tab.lowConfidence}
                         className="m-0 mb-2"
                       />
-                      <Markdown
+                      <StreamingMarkdown
                         text={text}
+                        live={Boolean(tab.streamed)}
                         withMermaid={!tab.streamed}
                         onMermaidRendered={applyPendingFocus}
                       />

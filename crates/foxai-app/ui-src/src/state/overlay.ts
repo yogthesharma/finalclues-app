@@ -1,6 +1,7 @@
 import { invoke, invokeLogged, listen } from "../lib/bridge";
 import { minutesLeftLabel, creditsRateLabel, rateLabel } from "../lib/format";
 import { mermaidNodeMatches } from "../lib/focus";
+import { normalizeWhitespace, stripUnsureMarker } from "../lib/settled";
 import type {
   Card,
   FocusPayload,
@@ -766,19 +767,8 @@ function sourceFromStored(answer: StoredAnswer | undefined): AnswerSource | null
   return { meetings, count: meetings.length };
 }
 
-/** Marker an older server prefixed to a low-confidence answer. */
-const UNSURE_MARKER = /^\s*\[unsure\]\s*(?:\r?\n)?/i;
-
-/**
- * Defence in depth for older servers: an answer that starts with the
- * `[unsure]` marker line is stripped and treated as low confidence. Returns the
- * cleaned text and whether the marker was there.
- */
-export function stripUnsureMarker(text: string): { text: string; low: boolean } {
-  const match = UNSURE_MARKER.exec(text);
-  if (!match) return { text, low: false };
-  return { text: text.slice(match[0].length), low: true };
-}
+/** Re-exported so callers keep importing it from the state layer. */
+export { stripUnsureMarker } from "../lib/settled";
 
 /**
  * Whether an answer is low confidence: the frame's `confidence` marker or the
@@ -883,11 +873,21 @@ export function applyPendingFocus(): void {
 
 // ── Scrolling ──────────────────────────────────────────────────────────────
 
+/** How close to the bottom still counts as "at the bottom" for auto-scroll. */
+export const NEAR_BOTTOM_PX = 48;
+
+function isNearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX;
+}
+
 function scrollCurrent(message: ScrollPayload | undefined): void {
   if (!message) return;
   if (message.toBottom) {
     document.querySelectorAll<HTMLElement>("[data-scroll]").forEach((el) => {
-      if (!el.hidden && el.offsetParent !== null) el.scrollTop = el.scrollHeight;
+      if (el.hidden || el.offsetParent === null) return;
+      // Do not yank a reader who has scrolled up back to the bottom.
+      if (!isNearBottom(el)) return;
+      el.scrollTop = el.scrollHeight;
     });
     return;
   }
@@ -1024,7 +1024,9 @@ export function runCommand(name: string | undefined): void {
       state.activeTab === "code"
         ? document.querySelector<HTMLElement>("#tab-code pre code")
         : null;
-    const text = code ? code.textContent : state.say.final || state.say.buffer;
+    const text = code
+      ? code.textContent
+      : stripUnsureMarker(state.say.final || state.say.buffer).text;
     if (text) copyText(text);
   }
 }
@@ -1113,18 +1115,26 @@ export function initOverlay(): () => void {
   add("transcription-llm-response", (payload: LlmResponsePayload) => {
     const turnId = String(payload?.messageId ?? "");
     const stripped = stripUnsureMarker(payload?.response ? String(payload.response) : "");
-    set((s) => ({
-      ...s,
-      say: {
-        final: stripped.text,
-        buffer: "",
-        live: false,
-        turnId: turnId || s.say.turnId,
-        source: turnId ? (s.memoryByTurn[turnId] ?? null) : s.say.source,
-        lowConfidence: isLowConfidence(payload?.confidence, stripped.low),
-      },
-      sayError: null,
-    }));
+    set((s) => {
+      // What the reader already sees (the buffer, minus any marker). If the
+      // final text matches it, keep that exact text so the blocks already shown
+      // are not re-rendered; only replace when the answer really differs.
+      const shown = stripUnsureMarker(s.say.buffer).text;
+      const same =
+        s.say.live && normalizeWhitespace(shown) === normalizeWhitespace(stripped.text);
+      return {
+        ...s,
+        say: {
+          final: same ? shown : stripped.text,
+          buffer: "",
+          live: false,
+          turnId: turnId || s.say.turnId,
+          source: turnId ? (s.memoryByTurn[turnId] ?? null) : s.say.source,
+          lowConfidence: isLowConfidence(payload?.confidence, stripped.low),
+        },
+        sayError: null,
+      };
+    });
   });
   add("script-error", (payload: { message?: string }) => {
     const message = payload?.message ? String(payload.message) : "The answer failed.";
