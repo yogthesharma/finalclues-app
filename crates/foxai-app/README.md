@@ -11,7 +11,9 @@ the app also ignores `SIGHUP` as a second line of defence. Control commands use
 `--action <show|hide|listen|pause|clear|screenshot|settings>`; a second launch
 forwards that argument to the running instance through the single-instance
 plugin. The interfaces with fox-api and fox-realtime are fixed by `contracts/`
-(C1–C8); server frames follow `contracts/C3-realtime.md` and
+(C1–C8 and C11–C15); server frames follow `contracts/C3-realtime.md`,
+`contracts/C13-design-board.md`, `contracts/C14-code-coach.md`,
+`contracts/C15-topic-judge-and-workspace.md` and
 `contracts/protocol-types.json`.
 
 ## Running
@@ -89,8 +91,11 @@ Top to bottom:
 
 1. **Status bar** — logo, connection state (`connecting`, `connected`,
    `reconnecting`, `offline`), a Notes/Assist mode button, a listening pill, a
-   balance warning when the credits/minutes are gone, and icon buttons:
-   listen/pause, clear, settings, hide.
+   balance warning when the credits/minutes are gone, the project chip, and icon
+   buttons: camera (takes the same screenshot as the shortcut: `mode: "new"`,
+   spinner while it captures, a short error toast when Screen Recording is
+   denied, tooltip names the shortcut), listen/pause, clear, settings, end
+   meeting, save-as-series and hide.
 2. **Heard** — the live transcription from `transcript.segment` and
    `transcript.partial`; partial text is muted and italic, final text normal, the
    last 8 turns are kept and the list scrolls to the newest line. Height is
@@ -111,6 +116,28 @@ Top to bottom:
    something to show. `cycle_tabs` (default `Ctrl+Alt+T`) selects the next tab,
    since the overlay may be click-through; `scroll_*` shortcuts and the project
    paging shortcuts keep working.
+
+   **Panel history (C15).** The topic judge can archive the panel and start a new
+   topic: `panel.clear` empties the detail tabs and coach notes and shows a calm
+   "New topic" empty state, while `panel.history` fills the **Earlier** menu in
+   the detail header (only when the archive has items). Picking an archived
+   topic sends `panel.restore` with the item the server sent, and the server
+   refills the panel with `board.active` + `board.snapshot` or
+   `window.start` + `window.done`. Boards stay in the board list; nothing is
+   deleted. The app announces the `panel_history` hello feature, so servers that
+   do not know it keep the old `window.close` behaviour.
+
+   **Project view (C15).** While a project is connected, the Code tab shows the
+   coach notes next to a **Project** view: the folder tree built from the same
+   file list `workspace.sync` sent (`project_tree` / `project-files`), the
+   editor's active file marked (`project-active-file`), and highlights for files
+   named in notes or the answer (full relative paths and unique basenames, with
+   the line and a short reason from the note title). Clicking a file filters the
+   notes to it; **Open** asks the detected editor (`vscode://`, `cursor://`,
+   `windsurf://`, `idea://`, `zed://`) to show the file. Nothing is ever written.
+   The **Commands** strip lists shell commands from fenced
+   `bash`/`sh`/`shell`/`zsh` blocks and `$ ` lines, newest first, each with a
+   copy button.
 
 ### Notes and Assist
 
@@ -152,11 +179,14 @@ was still loading is not lost, and then follows `overlay-state` events.
 
 ## Architecture
 
-- `src/frames.rs` — `ServerFrame`, parsed from C3 JSON with serde. Unknown or
-  malformed frames fall back to `ServerFrame::Other(serde_json::Value)`.
+- `src/frames.rs` — `ServerFrame`, parsed from C3 JSON with serde. It includes
+  C13's board frames and C15's `panel.clear` / `panel.history` (the archive
+  item is passed through as JSON, so the app needs no copy of its content).
+  Unknown or malformed frames fall back to `ServerFrame::Other(serde_json::Value)`.
 - `src/router.rs` — `FrameRouter` + the `WindowEmitter` trait. Turns frames
-  into the window events the renderers consume, maps each primary `view` to its
-  overlay tab (`tab_for_view`), and forwards `view`/`tab` with every
+  into the window events the renderers consume (`panel-clear`,
+  `panel-history`, board and coach events included), maps each primary `view` to
+  its overlay tab (`tab_for_view`), and forwards `view`/`tab` with every
   `window-delta` and `display-llm-response`. The emitter is abstracted so
   routing is unit tested without windows.
 - `src/overlay.rs` — the overlay state: `OverlayStore` + the pure mapping from
@@ -171,8 +201,11 @@ was still loading is not lost, and then follows `overlay-state` events.
   account URLs) with unit tests, and the single-flight capture gate.
 - `src/session.rs` — the live session: login supervision, the realtime
   connection and event loop, the sticky session setup, voice and dictation
-  capture, automatic screenshots, and the overlay state updates for the
-  connection, listening, sign-in and capture errors.
+  capture, automatic screenshots and the camera button (both via
+  `spawn_capture`), and the overlay state updates for the connection,
+  listening, sign-in and capture errors. It also serves the Code tab's project
+  tree (`workspace_tree`, `open_project_file`) from the scanner's last synced
+  file list, never a second scan.
 - `src/layout.rs` — pure placement maths: the centred top overlay bounds,
   settings centring (unit tested).
 - `src/shortcuts.rs` — the `[shortcuts]` global shortcuts. Each action maps to a

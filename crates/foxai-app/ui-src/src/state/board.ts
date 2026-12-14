@@ -178,14 +178,18 @@ export function applySnapshot(
         .filter((board): board is Board => board !== null)
     : [];
   const requested = text(payload?.active);
+  const explicitEmpty = requested === "" && payload !== undefined && payload !== null;
   const active = boards.some((board) => board.id === requested)
     ? requested
-    : (boards.at(-1)?.id ?? "");
+    : explicitEmpty
+      ? ""
+      : (boards.at(-1)?.id ?? "");
   return { boards, active };
 }
 
 /** Select a board locally (the server confirms with `board.active`). */
 export function applyActive(state: BoardState, active: string): BoardState {
+  if (active === "") return { ...state, active: "" };
   if (!state.boards.some((board) => board.id === active)) return state;
   return { ...state, active };
 }
@@ -362,7 +366,12 @@ export function applyOps(
 /** The board the Design tab shows: the active one, else the newest. */
 export function activeBoard(state: BoardState): Board | null {
   const active = state.boards.find((board) => board.id === state.active);
-  return active ?? state.boards.at(-1) ?? null;
+  if (active) return active;
+  // An explicit empty active id means the server archived the board and made
+  // no board active (C15 §1), so the tab stays empty instead of reviving the
+  // newest board.
+  if (state.active === "") return null;
+  return state.boards.at(-1) ?? null;
 }
 
 /** The block ids a group draws a frame around. */

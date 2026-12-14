@@ -60,8 +60,8 @@ const CARD_META: Record<CardKind, { icon: typeof Mic; tone: "info" | "warning" |
 };
 
 const TONE_STYLES: Record<string, string> = {
-  info: "border-info/32 bg-info/8",
-  warning: "border-warning/32 bg-warning/8",
+  info: "border-info/32 surface-info",
+  warning: "border-warning/32 surface-warning",
   idle: "border-transparent bg-transparent p-0",
 };
 
@@ -430,14 +430,14 @@ function EdgeCard({ card }: { card: CardData }): React.ReactElement {
       data-tone={meta.tone}
       data-kind={card.kind}
       className={cn(
-        "card flex items-start gap-2 rounded-[12px] border border-border bg-muted/65 p-4 text-sm",
+        "card flex items-start gap-2 rounded-[12px] border border-border p-4 text-sm",
         TONE_STYLES[meta.tone],
       )}
     >
       {card.kind !== "permissions" && (
         <div
           className={cn(
-            "inline-flex size-5 shrink-0 items-center justify-center rounded-sm bg-muted/65 text-muted-foreground",
+            "inner-surface-strong inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground",
             ICON_STYLES[meta.tone],
           )}
         >

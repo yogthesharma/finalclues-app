@@ -21,7 +21,7 @@ export function ModeToast(): React.ReactElement | null {
   if (!message) return null;
 
   return (
-    <div className="mode-toast flex shrink-0 items-center gap-2 rounded-[12px] border border-info/32 bg-info/8 px-3 py-2">
+    <div className="mode-toast flex shrink-0 items-center gap-2 rounded-[12px] border border-info/32 surface-info px-3 py-2">
       <span className="inline-flex shrink-0 text-info">
         <PencilLine size={14} strokeWidth={1.75} aria-hidden="true" />
       </span>

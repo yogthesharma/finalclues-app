@@ -48,9 +48,9 @@ export function ConnectPrompt(): React.ReactElement | null {
     <div
       role="region"
       aria-labelledby="connect-prompt-text"
-      className="card flex shrink-0 items-start gap-2 rounded-[12px] border border-info/32 bg-info/8 p-4 text-sm"
+      className="card surface-info flex shrink-0 items-start gap-2 rounded-[12px] border p-4 text-sm"
     >
-      <div className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm bg-muted/65 text-info">
+      <div className="inner-surface-strong inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-info">
         <FolderSearch size={14} strokeWidth={1.75} aria-hidden="true" />
       </div>
       <div className="min-w-0 flex-1">

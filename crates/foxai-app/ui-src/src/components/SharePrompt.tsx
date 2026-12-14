@@ -56,9 +56,9 @@ export function SharePrompt(): React.ReactElement | null {
       data-tone="info"
       role="region"
       aria-labelledby="share-prompt-text"
-      className="card flex shrink-0 items-start gap-2 rounded-[12px] border border-info/32 bg-info/8 p-4 text-sm"
+      className="card flex shrink-0 items-start gap-2 rounded-[12px] border border-info/32 surface-info p-4 text-sm"
     >
-      <div className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm bg-muted/65 text-info">
+      <div className="inline-flex size-5 shrink-0 items-center justify-center rounded-sm inner-surface-strong text-info">
         <Folder size={14} strokeWidth={1.75} aria-hidden="true" />
       </div>
       <div className="min-w-0 flex-1">

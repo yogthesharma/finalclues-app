@@ -134,8 +134,34 @@ struct CoachState {
     detected: Option<DetectedCandidate>,
     /// The file last sent as `workspace.active_file`.
     active_file: Option<(String, Option<u32>)>,
+    /// Owner name of the last frontmost editor (`Cursor`, `PyCharm`, …).
+    editor_app: String,
     /// Unix ms of the last code-view activity (C14 §6 "code tab is active").
     code_activity_ms: u64,
+}
+
+/// The project tree the Code tab renders (C15 §3).
+///
+/// It is built from the same file list `workspace.sync` sent, so rendering the
+/// tree never rescans the folder or reads another file. `root` is absolute and
+/// only ever reaches the local webview; it is never sent upstream or logged.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceTree {
+    /// True while a folder is shared.
+    pub active: bool,
+    /// Folder name (never the full path).
+    pub name: String,
+    /// Absolute folder path, for the editor's Open action.
+    pub root: String,
+    /// The synced file paths, relative and POSIX.
+    pub files: Vec<String>,
+    /// The file the editor shows, relative to the folder (empty when unknown).
+    pub active_file: String,
+    /// The caret line the editor title named, 0 when unknown.
+    pub active_line: u32,
+    /// Editor family for `Open` (`vscode`, `cursor`, `windsurf`, `zed`, `idea`).
+    pub editor: String,
 }
 
 /// The folder shared for the current call (when the manual config is empty).
@@ -1913,6 +1939,18 @@ impl Session {
                 state.root_name.clear();
                 state.file_count = 0;
                 self.overlay.set_shared(None);
+                self.emitter.emit(
+                    WindowTarget::Overlay,
+                    "project-files",
+                    serde_json::json!({
+                        "active": false,
+                        "name": "",
+                        "root": "",
+                        "files": [],
+                        "activeFile": "",
+                        "activeLine": 0,
+                    }),
+                );
                 self.publish_state();
             }
             return;
@@ -1943,10 +1981,31 @@ impl Session {
         match outcome {
             Ok((delta, count)) => {
                 let count = count as u32;
+                let changed = delta.full || !delta.upsert.is_empty() || !delta.delete.is_empty();
                 if let Some(frame) =
                     mapping::workspace_sync_frame(&dir, &state.root_name, state.source, &delta)
                 {
                     self.send_json(frame);
+                }
+                if changed {
+                    // C15 §3: the Code tab's tree is built from the same list
+                    // the sync just sent. Emit it only when the set changed so
+                    // an idle meeting does not push 400 paths every second.
+                    let files = state
+                        .scanner
+                        .as_ref()
+                        .map(WorkspaceScanner::paths)
+                        .unwrap_or_default();
+                    self.emitter.emit(
+                        WindowTarget::Overlay,
+                        "project-files",
+                        serde_json::json!({
+                            "active": true,
+                            "name": &state.root_name,
+                            "root": &dir,
+                            "files": files,
+                        }),
+                    );
                 }
                 if rebuild {
                     // C14 §3: the git state goes with the first sync of a
@@ -2155,6 +2214,9 @@ impl Session {
         {
             let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
             coach.code_activity_ms = now;
+            if !window.app.is_empty() {
+                coach.editor_app = window.app.clone();
+            }
         }
         self.send_active_file(&window);
         let Some(candidate) = project_detect::resolve_editor_project(&window) else {
@@ -2181,6 +2243,7 @@ impl Session {
         let entry = (path.clone(), window.line);
         {
             let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
+            coach.editor_app = window.app.clone();
             if coach.active_file.as_ref() == Some(&entry) {
                 return;
             }
@@ -2192,6 +2255,13 @@ impl Session {
             &path,
             window.line,
         ));
+        // C15 §3: the project tree marks the editor's active file without
+        // waiting for the next scan.
+        self.emitter.emit(
+            WindowTarget::Overlay,
+            "project-active-file",
+            serde_json::json!({ "path": path, "line": window.line.unwrap_or(0) }),
+        );
     }
 
     /// Offer to connect a detected folder once per folder per meeting.
@@ -2357,6 +2427,76 @@ impl Session {
             .expect("workspace mutex is not poisoned")
             .file_count as u32;
         Some((effective.path, effective.name, effective.source, files))
+    }
+
+    /// The project tree the Code tab renders (C15 §3).
+    ///
+    /// The file list comes from the scanner's last `workspace.sync` scan; this
+    /// never walks the folder again. The absolute root is returned so the page
+    /// can build the editor's `Open` URL.
+    pub fn workspace_tree(&self) -> WorkspaceTree {
+        let Some(effective) = self.effective_workspace() else {
+            return WorkspaceTree::default();
+        };
+        let state = self
+            .workspace
+            .lock()
+            .expect("workspace mutex is not poisoned");
+        let files = state
+            .scanner
+            .as_ref()
+            .map(WorkspaceScanner::paths)
+            .unwrap_or_default();
+        drop(state);
+        let coach = self.coach.lock().expect("coach mutex is not poisoned");
+        let (active_file, active_line) = coach
+            .active_file
+            .as_ref()
+            .map(|(path, line)| (path.clone(), line.unwrap_or(0)))
+            .unwrap_or_default();
+        WorkspaceTree {
+            active: true,
+            name: effective.name,
+            root: effective.path,
+            files,
+            active_file,
+            active_line,
+            editor: mapping::editor_kind(&coach.editor_app).to_owned(),
+        }
+    }
+
+    /// Open a project file in the detected editor at `line` (C15 §3).
+    ///
+    /// Only a file inside the shared folder can be opened, and only through the
+    /// editor's URL scheme: nothing is ever written or executed.
+    pub fn open_project_file(&self, path: &str, line: u32) -> Result<(), String> {
+        let Some(effective) = self.effective_workspace() else {
+            return Err("Connect a project first.".to_owned());
+        };
+        let relative = path.trim().replace('\\', "/");
+        if relative.is_empty() {
+            return Err("Choose a file first.".to_owned());
+        }
+        if relative.starts_with('/') || relative.split('/').any(|part| part == "..") {
+            return Err("That file is outside the project.".to_owned());
+        }
+        let root = std::fs::canonicalize(&effective.path).map_err(|error| error.to_string())?;
+        let absolute = std::fs::canonicalize(root.join(&relative)).map_err(|error| {
+            tracing::debug!(error = %error, "project file could not be resolved");
+            "That file is no longer there.".to_owned()
+        })?;
+        if !absolute.starts_with(&root) {
+            return Err("That file is outside the project.".to_owned());
+        }
+        let editor = {
+            let coach = self.coach.lock().expect("coach mutex is not poisoned");
+            mapping::editor_kind(&coach.editor_app).to_owned()
+        };
+        let url = mapping::editor_open_url(&editor, &absolute.to_string_lossy(), line);
+        open::that(&url).map_err(|error| {
+            tracing::warn!(error = %error, editor, "could not open the project file");
+            "Could not open the editor.".to_owned()
+        })
     }
 
     /// The active meeting's Series (folder id), when it is a named folder.
@@ -2920,6 +3060,15 @@ impl Session {
         self.send_json(mapping::board_focus_frame(&id, block));
     }
 
+    /// `panel.restore`: make an archived panel item current again (C15 §1).
+    pub fn restore_panel(&self, id: &str, _item: Value) {
+        let id = id.trim();
+        if id.is_empty() {
+            return;
+        }
+        self.send_json(mapping::panel_restore_frame(id));
+    }
+
     /// `window.project_view`.
     pub fn project_view(&self, command: &str) {
         self.send_json(mapping::project_view_frame(command));
@@ -2976,6 +3125,33 @@ impl Session {
         }
         let mode = if continue_thread { "continue" } else { "new" };
         self.spawn_capture(mode, None, None);
+    }
+
+    /// The camera button in the live meeting header (C15 §2).
+    ///
+    /// It takes the same capture as the `screenshot` shortcut: a new candidate
+    /// turn answered from the screen. The page shows a spinner from
+    /// `camera-state` and a short error when Screen Recording is denied.
+    pub fn camera_capture(self: &Arc<Self>) {
+        if self.is_notes_mode() {
+            self.notify_notes_mode();
+            self.emit_camera_state("failed", "Switch to Assist to capture the screen.");
+            return;
+        }
+        if self.capture_gate.in_flight() {
+            self.emit_camera_state("failed", "A screenshot is already being taken.");
+            return;
+        }
+        self.spawn_capture_with("new", None, None, true);
+    }
+
+    /// Tell the page about a camera capture (`started`, `done`, `failed`).
+    fn emit_camera_state(&self, state: &str, message: &str) {
+        self.emitter.emit(
+            WindowTarget::Overlay,
+            "camera-state",
+            serde_json::json!({ "state": state, "message": message }),
+        );
     }
 
     /// Capture an error screenshot and send `error.capture`.
@@ -3035,14 +3211,38 @@ impl Session {
         prompt: Option<String>,
         turn_id: Option<String>,
     ) {
+        self.spawn_capture_with(mode, prompt, turn_id, false);
+    }
+
+    /// Capture and send one screenshot; `camera` adds the page's spinner events.
+    fn spawn_capture_with(
+        self: &Arc<Self>,
+        mode: &'static str,
+        prompt: Option<String>,
+        turn_id: Option<String>,
+        camera: bool,
+    ) {
         if !self.capture_gate.try_begin() {
             tracing::info!("screenshot ignored: a capture is already in flight");
+            if camera {
+                self.emit_camera_state("failed", "A screenshot is already being taken.");
+            }
             return;
         }
         if self.current_backend().is_none() {
             self.capture_gate.finish();
             tracing::info!("screenshot ignored: not connected");
+            if camera {
+                self.emit_camera_state("failed", "Screenshot again once the connection is back.");
+            }
             return;
+        }
+        if camera {
+            crate::telemetry::track(
+                "manual_capture",
+                &[("source", serde_json::json!("camera_button"))],
+            );
+            self.emit_camera_state("started", "");
         }
         let session = Arc::clone(self);
         std::thread::spawn(move || {
@@ -3061,8 +3261,17 @@ impl Session {
                         "toast",
                         serde_json::json!({ "message": "Screenshot taken" }),
                     );
+                    if camera {
+                        session.emit_camera_state("done", "");
+                    }
                 }
-                Err(error) => session.report_capture_card(overlay::capture_error_card(&error)),
+                Err(error) => {
+                    let message = camera_capture_error(&error);
+                    session.report_capture_card(overlay::capture_error_card(&error));
+                    if camera {
+                        session.emit_camera_state("failed", message);
+                    }
+                }
             }
             session.capture_gate.finish();
         });
@@ -3258,6 +3467,16 @@ impl Session {
 /// How long after a code view was shown the screen detector still treats the
 /// meeting as a coding session (C14 §6 "the code tab is active").
 const CODE_ACTIVITY_MS: u64 = 5 * 60 * 1_000;
+
+/// The short toast text for a failed camera capture (C15 §2).
+fn camera_capture_error(error: &foxai_capture::CaptureError) -> &'static str {
+    match error {
+        foxai_capture::CaptureError::PermissionDenied { .. } => {
+            "Screen Recording is off — allow it in System Settings, then retry."
+        }
+        _ => "The screenshot could not be taken.",
+    }
+}
 
 /// The title a meeting started from a detected call gets: "Zoom call".
 fn call_title(app: &str) -> String {

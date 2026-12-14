@@ -21,9 +21,11 @@ import {
 } from "lucide-react";
 
 import { cn } from "../lib/cn";
+import { prettyKeys } from "../lib/pretty";
 import type { Connection } from "../lib/types";
 import {
   activityText,
+  cameraCapture,
   clearSession,
   closeWindow,
   currentRateHint,
@@ -88,6 +90,10 @@ export function StatusBar(): React.ReactElement {
   const readOnly = inMeeting && meetingReadOnly;
   const mode = meetingMode(state);
   const notes = mode === "notes";
+  const cameraBusy = state.cameraBusy;
+  const cameraTip = overlay.screenshotShortcut
+    ? `Screenshot — ${prettyKeys(overlay.screenshotShortcut)}`
+    : "Screenshot";
 
   const connection = (overlay.connection || "connecting") as Connection;
   const listening = inMeeting && Boolean(overlay.listening);
@@ -221,7 +227,7 @@ export function StatusBar(): React.ReactElement {
             triggerClassName={cn(
               "size-7",
               notes ? "text-primary" : "text-foreground",
-              notes && "bg-primary/12 ring-1 ring-primary/40",
+              notes && "surface-primary ring-1 ring-primary/40",
             )}
             trigger={
               notes ? (
@@ -357,7 +363,7 @@ export function StatusBar(): React.ReactElement {
             onClick={projectConnect}
             aria-label={`${overlay.detectedProject.name} found. Connect read-only.`}
             data-tooltip={`${overlay.detectedProject.name} found — click to connect read-only`}
-            className="inline-flex h-5.5 items-center gap-1 rounded-full border border-info/40 bg-info/10 px-2 text-info-foreground hover:bg-info/16"
+            className="inline-flex h-5.5 items-center gap-1 rounded-full border border-info/40 surface-info px-2 text-info-foreground hover:bg-info/16"
           >
             <FolderSearch size={13} strokeWidth={1.75} aria-hidden="true" />
             <span className="max-w-[9rem] truncate text-[11px] leading-none font-medium">
@@ -418,6 +424,26 @@ export function StatusBar(): React.ReactElement {
           >
             <Camera size={16} strokeWidth={1.75} aria-hidden="true" />
           </span>
+        )}
+        {inMeeting && !readOnly && (
+          <IconButton
+            label={cameraBusy ? "Taking a screenshot" : cameraTip}
+            tooltip={cameraTip}
+            onClick={cameraCapture}
+            disabled={cameraBusy}
+            className={cn("camera-button", cameraBusy && "text-primary")}
+          >
+            {cameraBusy ? (
+              <LoaderCircle
+                size={16}
+                strokeWidth={1.75}
+                aria-hidden="true"
+                className="animate-[spin_1s_linear_infinite]"
+              />
+            ) : (
+              <Camera size={16} strokeWidth={1.75} aria-hidden="true" />
+            )}
+          </IconButton>
         )}
         {inMeeting && !readOnly && (
           <IconButton

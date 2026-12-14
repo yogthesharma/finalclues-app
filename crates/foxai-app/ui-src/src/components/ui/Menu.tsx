@@ -22,6 +22,8 @@ export interface MenuProps {
   side?: "top" | "bottom";
   className?: string;
   triggerClassName?: string;
+  /** Extra classes for the popup surface (the Earlier menu fades it). */
+  popupClassName?: string;
   /** Tooltip text for the trigger. */
   tooltip?: string;
 }
@@ -38,6 +40,7 @@ export function Menu({
   side = "bottom",
   className,
   triggerClassName,
+  popupClassName,
   tooltip,
 }: MenuProps): React.ReactElement {
   const [open, setOpen] = useState(false);
@@ -82,7 +85,8 @@ export function Menu({
           id={id}
           role="menu"
           className={cn(
-            "absolute z-40 min-w-44 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg",
+            "absolute z-40 min-w-44 rounded-lg border border-border p-1 text-popover-foreground shadow-lg",
+            popupClassName ? popupClassName : "bg-popover",
             side === "bottom" ? "top-[calc(100%+6px)]" : "bottom-[calc(100%+6px)]",
             align === "start" ? "left-0" : "right-0",
           )}

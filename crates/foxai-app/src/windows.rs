@@ -129,7 +129,7 @@ pub fn create_overlay(app: &AppHandle, config: &Config) -> tauri::Result<Webview
     }
     let bounds = overlay_bounds(app);
     let opacity = config.ui.opacity.clamp(0.1, 1.0);
-    let window = WebviewWindowBuilder::new(app, OVERLAY, webview_url("overlay.html"))
+    let mut builder = WebviewWindowBuilder::new(app, OVERLAY, webview_url("overlay.html"))
         .title("FinalClues")
         .inner_size(bounds.width, bounds.height)
         .position(bounds.x, bounds.y)
@@ -154,8 +154,16 @@ pub fn create_overlay(app: &AppHandle, config: &Config) -> tauri::Result<Webview
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let _ = window.emit("panel-opacity", json!({ "alpha": opacity }));
             }
-        })
-        .build()?;
+        });
+    // C15 §4: the overlay is non-activating (no click takes focus away from the
+    // call app), so on macOS the first click must also reach the webview; macOS
+    // otherwise swallows it to activate the window. Windows has no equivalent
+    // and the wry API is macOS-only in effect, so it is gated here.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.accept_first_mouse(true);
+    }
+    let window = builder.build()?;
     // The pointer loop takes the mouse back over the controls.
     window.set_ignore_cursor_events(true)?;
     Ok(window)
@@ -342,6 +350,12 @@ pub fn apply_config(app: &AppHandle, config: &Config) {
             .map(String::as_str)
             .unwrap_or_default();
         store.set_cycle_tabs_shortcut(cycle_tabs_shortcut);
+        let screenshot_shortcut = config
+            .shortcuts
+            .get("screenshot")
+            .map(String::as_str)
+            .unwrap_or_default();
+        store.set_screenshot_shortcut(screenshot_shortcut);
     }
     crate::shortcuts::register(app, config);
     // The tray menu shows each item's configured accelerator, so rebuild it on

@@ -15,10 +15,10 @@ const VARIANTS: Record<BadgeVariant, string> = {
   default: "bg-primary text-primary-foreground",
   secondary: "bg-secondary text-secondary-foreground",
   outline: "border-input bg-transparent text-foreground",
-  info: "border-info/32 bg-info/8 text-info-foreground",
-  success: "border-success/32 bg-success/8 text-success-foreground",
-  warning: "border-warning/32 bg-warning/8 text-warning-foreground",
-  error: "border-destructive/32 bg-destructive/8 text-destructive-foreground",
+  info: "border-info/32 surface-info text-info-foreground",
+  success: "border-success/32 surface-success text-success-foreground",
+  warning: "border-warning/32 surface-warning text-warning-foreground",
+  error: "border-destructive/32 surface-destructive text-destructive-foreground",
 };
 
 export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {

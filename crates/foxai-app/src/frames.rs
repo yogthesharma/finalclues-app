@@ -300,6 +300,48 @@ pub struct BoardActive {
     pub extra: serde_json::Map<String, Value>,
 }
 
+/// `panel.clear`: the topic judge archived the panel and started a new topic
+/// (C15 §1). The archived item is the full archive entry, or `null`.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PanelClear {
+    /// Why the panel was cleared (`"switch"`).
+    pub reason: String,
+    /// The archived panel item, passed through untouched.
+    pub archived: Option<Value>,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// `panel.history`: the session's archived panel items, newest first (C15 §1).
+///
+/// The items are server-owned JSON (id, title, view, turn id and the content
+/// needed to restore them); the app only lists them and echoes one back in
+/// `panel.restore`.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PanelHistory {
+    /// The full archive list, newest first.
+    #[serde(default, deserialize_with = "deserialize_value_list")]
+    pub items: Vec<Value>,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Read a JSON array defensively; `null` or an unexpected value is empty.
+fn deserialize_value_list<'de, D>(deserializer: D) -> Result<Vec<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(Value::Array(items)) => items,
+        _ => Vec::new(),
+    })
+}
+
 /// `project.hint`: a project name (or path) the server saw on screen (C14 §3).
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -594,6 +636,10 @@ pub enum ServerFrame {
     BoardOps(BoardOps),
     /// `board.active`: the active board changed (C13).
     BoardActive(BoardActive),
+    /// `panel.clear`: the panel was archived for a new topic (C15).
+    PanelClear(PanelClear),
+    /// `panel.history`: the archived panel items (C15).
+    PanelHistory(PanelHistory),
     /// `project.hint`: a project the server saw on screen (C14).
     ProjectHint(ProjectHint),
     /// `coach.note`: a proactive code-coach note (C14).
@@ -666,6 +712,8 @@ impl ServerFrame {
             "board.snapshot" => BoardSnapshot(BoardSnapshot),
             "board.ops" => BoardOps(BoardOps),
             "board.active" => BoardActive(BoardActive),
+            "panel.clear" => PanelClear(PanelClear),
+            "panel.history" => PanelHistory(PanelHistory),
             "project.hint" => ProjectHint(ProjectHint),
             "coach.note" => CoachNote(CoachNote),
             "coach.resolved" => CoachResolved(CoachResolved),
@@ -706,6 +754,8 @@ impl ServerFrame {
             Self::BoardSnapshot(_) => "board.snapshot",
             Self::BoardOps(_) => "board.ops",
             Self::BoardActive(_) => "board.active",
+            Self::PanelClear(_) => "panel.clear",
+            Self::PanelHistory(_) => "panel.history",
             Self::ProjectHint(_) => "project.hint",
             Self::CoachNote(_) => "coach.note",
             Self::CoachResolved(_) => "coach.resolved",
@@ -1048,6 +1098,61 @@ mod tests {
     }
 
     #[test]
+    fn panel_history_frames_parse() {
+        let archived = json!({
+            "id": "a3",
+            "title": "URL shortener",
+            "view": "board",
+            "turn_id": "t9",
+            "board": "b1",
+        });
+        match parse(json!({
+            "type": "panel.clear",
+            "reason": "switch",
+            "archived": archived.clone(),
+        })) {
+            ServerFrame::PanelClear(frame) => {
+                assert_eq!(frame.reason, "switch");
+                assert_eq!(frame.archived, Some(archived));
+            }
+            other => panic!("expected panel.clear, got {other:?}"),
+        }
+
+        // `archived: null` and a missing body still parse.
+        match parse(json!({"type": "panel.clear", "reason": "switch", "archived": null})) {
+            ServerFrame::PanelClear(frame) => assert!(frame.archived.is_none()),
+            other => panic!("expected panel.clear, got {other:?}"),
+        }
+        assert!(matches!(
+            parse(json!({"type": "panel.clear"})),
+            ServerFrame::PanelClear(_)
+        ));
+
+        match parse(json!({
+            "type": "panel.history",
+            "items": [
+                {"id": "a3", "title": "URL shortener", "view": "board", "turn_id": "t9"},
+                {"id": "a2", "title": "Null checks", "view": "code", "turn_id": "t7"},
+            ],
+        })) {
+            ServerFrame::PanelHistory(frame) => {
+                assert_eq!(frame.items.len(), 2);
+                assert_eq!(frame.items[0]["title"], "URL shortener");
+                assert_eq!(frame.items[1]["view"], "code");
+            }
+            other => panic!("expected panel.history, got {other:?}"),
+        }
+        assert!(matches!(
+            parse(json!({"type": "panel.history"})),
+            ServerFrame::PanelHistory(_)
+        ));
+        match parse(json!({"type": "panel.history", "items": null})) {
+            ServerFrame::PanelHistory(frame) => assert!(frame.items.is_empty()),
+            other => panic!("expected panel.history, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn project_hint_and_coach_frames_parse() {
         match parse(json!({"type": "project.hint", "name": "api-server"})) {
             ServerFrame::ProjectHint(frame) => {
@@ -1117,6 +1222,8 @@ mod tests {
             json!({"type": "board.snapshot"}),
             json!({"type": "board.ops"}),
             json!({"type": "board.active"}),
+            json!({"type": "panel.clear"}),
+            json!({"type": "panel.history"}),
             json!({"type": "project.hint"}),
             json!({"type": "coach.note"}),
             json!({"type": "coach.resolved"}),

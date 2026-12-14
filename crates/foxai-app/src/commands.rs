@@ -1131,6 +1131,34 @@ pub fn board_focus(session: tauri::State<'_, Arc<Session>>, block: String) {
     session.inner().board_focus(&block);
 }
 
+/// Make an archived panel item current again (C15 `panel.restore`).
+#[tauri::command]
+pub fn panel_restore(session: tauri::State<'_, Arc<Session>>, id: String, item: serde_json::Value) {
+    session.inner().restore_panel(&id, item);
+}
+
+/// Take the same screenshot as the screenshot shortcut (C15 §2 camera button).
+#[tauri::command]
+pub fn camera_capture(session: tauri::State<'_, Arc<Session>>) {
+    session.inner().camera_capture();
+}
+
+/// The Code tab's project tree (C15 §3), built from the synced file list.
+#[tauri::command]
+pub fn project_tree(session: tauri::State<'_, Arc<Session>>) -> crate::session::WorkspaceTree {
+    session.inner().workspace_tree()
+}
+
+/// Open one project file in the detected editor at `line` (C15 §3).
+#[tauri::command]
+pub fn open_project_file(
+    session: tauri::State<'_, Arc<Session>>,
+    path: String,
+    line: Option<u32>,
+) -> Result<(), String> {
+    session.inner().open_project_file(&path, line.unwrap_or(0))
+}
+
 /// Show the native folder picker and return the chosen path.
 async fn choose_folder(app: &tauri::AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt as _;

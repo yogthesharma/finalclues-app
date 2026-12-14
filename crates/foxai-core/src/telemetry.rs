@@ -157,6 +157,8 @@ pub const DESKTOP_EVENTS: &[(&str, &[&str])] = &[
     ("project_connected", &["source"]),
     ("coach_note", &["severity", "has_location"]),
     ("coach_screen_capture", &["trigger"]),
+    ("manual_capture", &["source"]),
+    ("project_tree_opened", &[]),
     ("board_updated", &["ops", "blocks", "boards"]),
     ("update_installed", &["from_version", "to_version"]),
     ("setting_changed", &["setting"]),
@@ -455,6 +457,8 @@ mod tests {
             catalog_props("board_updated"),
             Some(&["ops", "blocks", "boards"][..])
         );
+        assert_eq!(catalog_props("manual_capture"), Some(&["source"][..]));
+        assert_eq!(catalog_props("project_tree_opened"), Some(&[][..]));
         assert!(catalog_props("not_an_event").is_none());
     }
 

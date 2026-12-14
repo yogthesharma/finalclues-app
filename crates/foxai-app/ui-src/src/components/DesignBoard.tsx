@@ -14,7 +14,7 @@ function DetailDiagram({ block }: { block: BoardBlock }): React.ReactElement | n
   const source = block.diagram.trim();
   if (!source) return null;
   return (
-    <div className="board-detail-diagram mt-1 overflow-hidden rounded-md bg-muted/45 p-1">
+    <div className="board-detail-diagram inner-surface mt-1 overflow-hidden rounded-md p-1">
       <Markdown text={`\`\`\`mermaid\n${source}\n\`\`\``} withMermaid className="markdown" />
     </div>
   );
@@ -50,7 +50,7 @@ function BoardCard({
       }}
       style={{ left: placed.x, top: placed.y, width: placed.width, height: placed.height }}
       className={cn(
-        "board-card absolute m-0 flex flex-col gap-1 overflow-hidden rounded-[10px] border border-border bg-background/92 p-2 text-left shadow-sm transition-[border-color,box-shadow] duration-150",
+        "board-card absolute m-0 flex flex-col gap-1 overflow-hidden rounded-[10px] border border-border p-2 text-left shadow-sm transition-[border-color,box-shadow] duration-150",
         "hover:border-primary/50",
         focused && "board-card-focused border-primary ring-2 ring-primary/45",
         placed.detail && "board-card-detail border-dashed",
@@ -156,8 +156,8 @@ export function DesignBoard(): React.ReactElement | null {
               aria-selected={entry.id === board.id}
               onClick={() => boardSelect(entry.id)}
               className={cn(
-                "max-w-[10rem] truncate rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground",
-                entry.id === board.id && "border-primary/50 bg-primary/10 font-semibold text-foreground",
+                "max-w-[10rem] min-h-7 truncate rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground",
+                entry.id === board.id && "surface-primary border-primary/50 font-semibold text-foreground",
               )}
             >
               {entry.title}
@@ -192,7 +192,7 @@ export function DesignBoard(): React.ReactElement | null {
                   height: frame.height,
                 }}
               >
-                <span className="absolute -top-2.5 left-2 rounded-full bg-background px-1.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                <span className="inner-surface-strong absolute -top-2.5 left-2 rounded-full px-1.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
                   {frame.title}
                 </span>
               </div>

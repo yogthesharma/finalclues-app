@@ -206,6 +206,10 @@ pub fn run() {
             commands::project_dismiss,
             commands::board_select,
             commands::board_focus,
+            commands::panel_restore,
+            commands::camera_capture,
+            commands::project_tree,
+            commands::open_project_file,
             commands::telemetry_config,
             commands::track,
         ])

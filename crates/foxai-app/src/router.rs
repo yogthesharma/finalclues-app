@@ -143,6 +143,25 @@ impl FrameRouter {
                     json!({ "board": frame.board }),
                 );
             }
+            ServerFrame::PanelClear(frame) => {
+                // C15: the topic judge archived the panel. The page clears the
+                // detail area but keeps the archive list for "Earlier".
+                emitter.emit(
+                    WindowTarget::Overlay,
+                    "panel-clear",
+                    json!({
+                        "reason": frame.reason,
+                        "archived": frame.archived,
+                    }),
+                );
+            }
+            ServerFrame::PanelHistory(frame) => {
+                emitter.emit(
+                    WindowTarget::Overlay,
+                    "panel-history",
+                    json!({ "items": frame.items }),
+                );
+            }
             ServerFrame::ProjectHint(_) => {
                 // A hint is a project-detection candidate for the session, not
                 // something the page renders.
@@ -1236,6 +1255,36 @@ mod tests {
             &mut router,
             &emitter,
         );
+        assert!(emitter.reveals().is_empty());
+    }
+
+    #[test]
+    fn panel_frames_reach_the_overlay() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+
+        route(
+            json!({"type": "panel.clear", "reason": "switch",
+                   "archived": {"id": "a3", "title": "URL shortener", "view": "board"}}),
+            &mut router,
+            &emitter,
+        );
+        let clear = &emitter.events_named("panel-clear")[0];
+        assert_eq!(clear.0, WindowTarget::Overlay);
+        assert_eq!(clear.2["reason"], "switch");
+        assert_eq!(clear.2["archived"]["id"], "a3");
+
+        route(
+            json!({"type": "panel.history", "items": [
+                {"id": "a3", "title": "URL shortener", "view": "board"},
+                {"id": "a2", "title": "Null checks", "view": "code"}
+            ]}),
+            &mut router,
+            &emitter,
+        );
+        let history = &emitter.events_named("panel-history")[0];
+        assert_eq!(history.0, WindowTarget::Overlay);
+        assert_eq!(history.2["items"].as_array().map(Vec::len), Some(2));
         assert!(emitter.reveals().is_empty());
     }
 

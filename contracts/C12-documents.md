@@ -1,4 +1,4 @@
-# C12 — Documents (v1)
+# C12 — Documents (v2)
 
 The user's own reference documents (resume, job description, notes) that the
 live assistant uses silently during meetings. Between fox-site (dashboard),
@@ -32,7 +32,10 @@ documents plus that Series' documents. Documents never cross accounts.
 | `scope` | `"global"` \| `"folder"` | |
 | `folder` | FK → Folder, nullable | required when `scope="folder"`, null otherwise; cascade (deleting a Series deletes its documents) |
 | `storage_key` | string | R2 object key, `documents/<user_id>/<document_id>`; never sent to clients |
-| `text` | text | extracted plain text, capped at 200,000 characters |
+| `status` | `"processing"` \| `"ready"` \| `"failed"` | v2: text is extracted in the background |
+| `error` | `"no_text"` \| `"unreadable"` \| null | why a document failed |
+| `ocr` | bool | text came from OCR of page images (a scanned PDF) |
+| `text` | text | extracted plain text, capped at 200,000 characters (empty until ready) |
 | `chars` | int | length of `text` |
 | `created`, `updated` | timestamps | |
 
@@ -50,8 +53,16 @@ and deleted with the document.
   plain text (`.txt`). Anything else is `415 unsupported_type`.
 - At most **10 MB** per file (`413 file_too_large`) and **50 documents** per
   account (`409 document_limit`).
-- Text is extracted on upload. A file with no extractable text (for example a
-  scanned PDF) is `422 no_text` and nothing is stored.
+- v2: the upload stores the file and answers `201` with `status:
+  "processing"` at once; text is extracted by a background job on the API's
+  worker (django-q2). A PDF whose text layer has fewer than 200 characters is
+  treated as scanned: its pages (at most 20, rendered at 200 dpi) are read
+  with Tesseract OCR on the worker; nothing is sent to another service. The
+  document then becomes `ready`, or `failed` with `error: "no_text"` (nothing
+  readable even with OCR) or `"unreadable"` (a broken file). A failed
+  document keeps its file until the user deletes it; a stuck `processing`
+  document is retried by the job's retry and marked failed after 10 minutes.
+  Only `ready` documents have chunks, so only they reach meetings.
 - The original file goes to a **private** Cloudflare R2 bucket through the S3
   API. It is never public and is only served back to its owner through the
   API. Settings (fly secrets): `DOCUMENTS_R2_ACCOUNT_ID`,
@@ -73,6 +84,7 @@ Document JSON:
 {"id": "…", "title": "Resume", "filename": "resume.pdf",
  "content_type": "application/pdf", "size_bytes": 182344,
  "scope": "global", "folder_id": null, "folder_name": null,
+ "status": "ready", "error": null, "ocr": false,
  "chars": 5120, "created": "…", "updated": "…"}
 ```
 
@@ -87,7 +99,8 @@ Document JSON:
 Errors: `400 bad_request` (missing file, bad scope, `folder` scope without
 `folder_id`), `404 not_found` (unknown or another user's document),
 `404 folder_not_found`, `409 document_limit`, `413 file_too_large`,
-`415 unsupported_type`, `422 no_text`, `503 documents_unavailable`.
+`415 unsupported_type`, `503 documents_unavailable`. (`422 no_text` is
+gone in v2: a document without text is `failed` instead.)
 Rate limit: 30 uploads per user per hour (`429 rate_limited`).
 
 ## Internal retrieval (fox-realtime → fox-api)

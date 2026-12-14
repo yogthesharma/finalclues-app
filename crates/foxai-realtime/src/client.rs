@@ -87,8 +87,8 @@ pub struct RealtimeConfig {
     /// Whether the server may send PostHog events for this session (C3/C11).
     /// `false` is sent to the server as `"analytics": false`.
     pub analytics: bool,
-    /// Client capabilities announced in `hello` (C13: `["board"]`). A server
-    /// that does not know a feature ignores it.
+    /// Client capabilities announced in `hello` (C13 `board`, C15
+    /// `panel_history`). A server that does not know a feature ignores it.
     pub features: Vec<String>,
 }
 
@@ -104,7 +104,7 @@ impl RealtimeConfig {
             handshake_timeout: Duration::from_secs(15),
             connect_timeout: Duration::from_secs(10),
             analytics: true,
-            features: vec!["board".to_owned()],
+            features: vec!["board".to_owned(), "panel_history".to_owned()],
         }
     }
 }
@@ -1122,8 +1122,11 @@ mod tests {
         let hello = hello_frame(&config, "tok", &Some("s1".to_owned()));
         assert_eq!(hello["analytics"], false);
         assert_eq!(hello["resume"], "s1");
-        // C13: the app announces board support.
-        assert_eq!(hello["features"], serde_json::json!(["board"]));
+        // C13/C15: the app announces board and panel-history support.
+        assert_eq!(
+            hello["features"],
+            serde_json::json!(["board", "panel_history"])
+        );
 
         // A caller can opt out of every feature.
         config.features.clear();

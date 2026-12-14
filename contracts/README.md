@@ -19,6 +19,7 @@ uses it in the same release.
 | [C12-documents.md](C12-documents.md) | documents: dashboard upload, R2 storage, retrieval in live meetings | fox-site, fox-api, fox-realtime |
 | [C13-design-board.md](C13-design-board.md) | design board: blocks, links and operations instead of a replaced diagram | fox-realtime, fox-app |
 | [C14-code-coach.md](C14-code-coach.md) | read-only code coach: project detection, git state, proactive notes, screen change detection | fox-app, fox-realtime |
+| [C15-topic-judge-and-workspace.md](C15-topic-judge-and-workspace.md) | topic judge and panel history, camera button, project tree, overlay polish | fox-realtime, fox-app |
 
 Brand: [brand/theme.css](brand/theme.css) (colour tokens, light `:root` and `.dark`)
 and [brand/logo.svg](brand/logo.svg) (`fill="currentColor"`; always drawn in

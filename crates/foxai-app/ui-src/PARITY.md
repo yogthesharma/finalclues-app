@@ -70,6 +70,10 @@ needs Node.
 | `project_dismiss` | **new** (C14 code coach) | `state/overlay.ts` `projectDismiss`; `ConnectPrompt.tsx` |
 | `board_select` | **new** (C13 design board) | `state/overlay.ts` `boardSelect`; `DesignBoard.tsx` board tabs |
 | `board_focus` | **new** (C13 design board) | `state/overlay.ts` `boardFocus`; `DesignBoard.tsx` block cards |
+| `panel_restore` | **new** (C15 panel history) | `state/overlay.ts` `restorePanel`; `PanelHistory.tsx` Earlier menu (`panel.restore`) |
+| `camera_capture` | **new** (C15 camera) | `state/overlay.ts` `cameraCapture`; `StatusBar.tsx` camera button (`screenshot.add`, mode `new`) |
+| `project_tree` | **new** (C15 project tree) | `state/project.ts` `loadProjectTree`; `ProjectPanel.tsx` (the scanner's synced file list, never a rescan) |
+| `open_project_file` | **new** (C15 project tree) | `state/project.ts` `openProjectFile`; `ProjectPanel.tsx` Open (editor URL, no writes) |
 | `telemetry_config` | **new** (C11 telemetry) | `lib/sentry.ts` `initWebSentry` (Sentry in the webview) |
 | `track` | **new** (C11 telemetry) | `lib/sentry.ts` `track` (goes through the Rust catalog check) |
 
@@ -87,6 +91,11 @@ needs Node.
 | `board-active` | **new** (C13 design board) | `state/overlay.ts` + `state/board.ts` `applyActive`; `DesignBoard.tsx` |
 | `coach-note` | **new** (C14 code coach) | `state/overlay.ts` + `state/coach.ts` `applyCoachNote`; `CoachNotes.tsx` |
 | `coach-resolved` | **new** (C14 code coach) | `state/overlay.ts` + `state/coach.ts` `applyCoachResolved`; `CoachNotes.tsx` |
+| `panel-history` | **new** (C15 panel history) | `state/overlay.ts` + `state/panel.ts` `applyPanelHistory`; `PanelHistory.tsx` Earlier menu |
+| `panel-clear` | **new** (C15 panel history) | `state/overlay.ts` (clears tabs/notes, shows the "New topic" empty state; keeps the archive) |
+| `camera-state` | **new** (C15 camera) | `state/overlay.ts` (spinner and short error toast); `StatusBar.tsx`, `CameraToast.tsx` |
+| `project-files` | **new** (C15 project tree) | `state/overlay.ts` → `state/project.ts` `applyProjectFiles`; `ProjectPanel.tsx` |
+| `project-active-file` | **new** (C15 project tree) | `state/overlay.ts` → `state/project.ts` `applyProjectActiveFile`; `ProjectPanel.tsx` |
 | `meeting-mode` | overlay.js | `state/overlay.ts` |
 | `mode-notes` | overlay.js `showModeToast` | `state/overlay.ts` `showModeToast` |
 | `panel-opacity` | overlay.js `applyOpacity` | `state/overlay.ts` + `App.tsx` |
@@ -165,6 +174,12 @@ needs Node.
 | Automatic-share notice + Stop sharing | **new** (project sharing) | `ShareNotice.tsx` (the `shareNotice` overlay state) |
 | Design board (tabs, group frames, block cards, arrows, detail diagrams, focus) | overlays `workflow` Mermaid document | `DesignBoard.tsx` + `lib/boardLayout.ts` (`@dagrejs/dagre`) + `state/board.ts`; replaces the diagram in the Design tab when boards arrive |
 | Coach notes stack (severity, path:line, resolved collapsed) | **new** (C14 code coach) | `CoachNotes.tsx` + `state/coach.ts`, shown at the top of the Code tab; the Say panel is untouched |
+| Project view (tree, active-file mark, mention highlights, Open, Commands strip) | **new** (C15 project tree) | `ProjectPanel.tsx` + `state/project.ts` + `lib/project.ts`; the tree comes from the scanner's `workspace.sync` list and nothing is written |
+| Panel history ("New topic" empty state, "Earlier" menu, restore) | **new** (C15 panel history) | `state/panel.ts` + `PanelHistory.tsx` + `state/overlay.ts`; the header row in `MeetingRoute.tsx` |
+| Camera button (spinner, error toast, shortcut tooltip) | **new** (C15 camera) | `StatusBar.tsx` + `state/overlay.ts` + `CameraToast.tsx`; runs the screenshot shortcut's `screenshot.add` path |
+| Transparency of inner surfaces (cards, diagrams, code, notes, tree, menus) | **new** (C15 overlay polish) | `styles/globals.css`: `.inner-surface`, `.inner-surface-strong`, `.surface-info`, `.surface-warning`, `--code-surface`, `--popover-surface` |
+| Click-through speed: 6 px padding, re-report on layout changes, 100 ms interval | **new** (C15 overlay polish) | `App.tsx` region reporter (subscribes to the overlay/project stores) + `windows.rs` `accept_first_mouse` |
+| 28 px hit areas for tabs, board tabs, Earlier and tree rows | **new** (C15 overlay polish) | `ui/Tabs.tsx`, `DesignBoard.tsx`, `PanelHistory.tsx`, `ProjectPanel.tsx` |
 | Project status chip + Connect prompt | **new** (C14 code coach) | `StatusBar.tsx` chip (connected / detected / none) and `ConnectPrompt.tsx` (`overlay.projectPrompt`) |
 
 ## Notes

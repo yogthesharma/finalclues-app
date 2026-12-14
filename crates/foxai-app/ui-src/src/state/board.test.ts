@@ -59,6 +59,15 @@ describe("board snapshot", () => {
     expect(activeBoard(state)?.id).toBe("b2");
   });
 
+  it("keeps no board active after an archive (explicit empty active id)", () => {
+    const state = applySnapshot(EMPTY_BOARD_STATE, { ...SNAPSHOT, active: "" });
+    expect(state.active).toBe("");
+    expect(state.boards).toHaveLength(2);
+    expect(activeBoard(state)).toBeNull();
+    // Selecting one still works from the board tabs.
+    expect(applyActive(state, "b1").active).toBe("b1");
+  });
+
   it("tolerates a malformed snapshot", () => {
     expect(applySnapshot(EMPTY_BOARD_STATE, undefined)).toEqual(EMPTY_BOARD_STATE);
     expect(applySnapshot(EMPTY_BOARD_STATE, { boards: "nope" })).toEqual(EMPTY_BOARD_STATE);

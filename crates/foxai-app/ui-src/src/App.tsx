@@ -6,6 +6,7 @@ import { loadThemeFromConfig } from "./lib/theme";
 import { AppShell } from "./components/AppShell";
 import { BrandMark } from "./components/BrandMark";
 import { CallPrompt } from "./components/CallPrompt";
+import { CameraToast } from "./components/CameraToast";
 import { Cards } from "./components/Cards";
 import { ConnectPrompt } from "./components/ConnectPrompt";
 import { MeetingRoute } from "./components/MeetingRoute";
@@ -20,8 +21,10 @@ import {
   overlayDrag,
   overlayFit,
   overlayRegions,
+  overlayStore,
   useOverlay,
 } from "./state/overlay";
+import { projectStore } from "./state/project";
 import { initSettings } from "./state/settings";
 
 /**
@@ -114,14 +117,21 @@ export function App(): React.ReactElement {
   }, []);
 
   // Only controls and the shell take the mouse; the rest clicks through.
+  //
+  // The regions are re-sent on a short interval and, crucially, immediately
+  // (next animation frame) after any store change that can move or resize a
+  // control: tab switches, board changes, panel clear/restore and notes. A
+  // click-through window that only updated on a timer would swallow the first
+  // click after such a change, so every region is padded by a few pixels too.
   useEffect(() => {
+    const PAD = 6;
     let sent = "";
     let queued = false;
     const report = () => {
       queued = false;
       const regions = Array.from(
         document.querySelectorAll(
-          ".statusbar, .shell-region, .board-scroll, [role='button'], [role='tab'], button, a[href], input, select, textarea",
+          ".statusbar, .shell-region, .board-scroll, .project-panel, [role='tree'], [role='button'], [role='tab'], [role='menuitem'], button, a[href], input, select, textarea",
         ),
       )
         .concat(
@@ -131,7 +141,12 @@ export function App(): React.ReactElement {
         )
         .map((el) => el.getBoundingClientRect())
         .filter((box) => box.width > 0 && box.height > 0)
-        .map((box) => [box.x, box.y, box.width, box.height]);
+        .map((box) => [
+          Math.max(0, box.x - PAD),
+          Math.max(0, box.y - PAD),
+          box.width + PAD * 2,
+          box.height + PAD * 2,
+        ]);
       const next = JSON.stringify(regions);
       if (next === sent) return;
       sent = next;
@@ -142,9 +157,15 @@ export function App(): React.ReactElement {
       queued = true;
       requestAnimationFrame(report);
     };
-    const timer = window.setInterval(report, 150);
+    const timer = window.setInterval(report, 100);
+    const unsubscribeOverlay = overlayStore.subscribe(soon);
+    const unsubscribeProject = projectStore.subscribe(soon);
     soon();
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      unsubscribeOverlay();
+      unsubscribeProject();
+    };
   }, [route, signedIn, booted]);
 
   // Drag the window from anywhere that is not an interactive control. The drag
@@ -230,6 +251,7 @@ export function App(): React.ReactElement {
           <StatusBar />
           <Cards />
           <ModeToast />
+          <CameraToast />
           <ShareNotice />
           <CallPrompt />
           <SharePrompt />

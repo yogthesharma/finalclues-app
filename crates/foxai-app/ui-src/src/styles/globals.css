@@ -369,7 +369,12 @@
       var(--card) var(--inner-strong-alpha),
       transparent
     );
-    --code-surface: color-mix(in srgb, var(--card) var(--code-alpha), transparent);
+    --code-surface: color-mix(in srgb, var(--code-background) var(--code-alpha), transparent);
+    --popover-surface: color-mix(
+      in srgb,
+      var(--popover) var(--panel-surface-alpha),
+      transparent
+    );
     background: color-mix(in srgb, var(--background) var(--panel-surface-alpha), transparent);
     transition: background-color 200ms;
     --muted-foreground: color-mix(in srgb, var(--foreground) 76%, transparent);
@@ -390,6 +395,54 @@
     --inner-strong-alpha: 100%;
     --code-alpha: 100%;
     transition: none;
+  }
+
+  /* ── Inner surfaces (C15 §4) ──────────────────────────────────────────────
+     Every surface inside the panel takes its colour from the panel alpha chain
+     above, so board cards, diagrams, code, notes, the project tree and the
+     Earlier menu all fade with the opacity setting and the rest state. A solid
+     route (home, settings, a saved meeting) resolves the same variables to
+     100%, i.e. the original opaque look. */
+  .inner-surface {
+    background: var(--inner-surface);
+  }
+  .inner-surface-strong {
+    background: var(--inner-surface-strong);
+  }
+  .surface-info {
+    background: color-mix(in srgb, var(--info) 8%, var(--inner-surface-strong));
+  }
+  .surface-warning {
+    background: color-mix(in srgb, var(--warning) 8%, var(--inner-surface-strong));
+  }
+  .surface-primary {
+    background: color-mix(in srgb, var(--primary) 12%, var(--inner-surface-strong));
+  }
+  .surface-destructive {
+    background: color-mix(in srgb, var(--destructive) 8%, var(--inner-surface-strong));
+  }
+  .surface-success {
+    background: color-mix(in srgb, var(--success) 8%, var(--inner-surface-strong));
+  }
+  .tab-panel {
+    background: var(--inner-surface);
+  }
+  .help-panel {
+    background: var(--inner-surface);
+  }
+  .save-folder-panel {
+    background: var(--inner-surface-strong);
+  }
+  .project-panel,
+  .coach-note,
+  .camera-toast {
+    background: var(--inner-surface-strong);
+  }
+  .project-file-highlight {
+    background: color-mix(in srgb, var(--primary) 10%, transparent);
+  }
+  .menu-surface {
+    background: var(--popover-surface, var(--popover));
   }
 
   /* Nothing to listen to or clear until there is an account. */
@@ -416,7 +469,7 @@
     padding: var(--space-1) var(--space-2);
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
-    background: color-mix(in srgb, var(--popover) 96%, transparent);
+    background: color-mix(in srgb, var(--popover) var(--panel-surface-alpha, 100%), transparent);
     color: var(--popover-foreground);
     font-family: var(--font-sans);
     font-size: var(--text-xs);
@@ -536,7 +589,7 @@
     padding: var(--space-2) var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
-    background: var(--code-background);
+    background: var(--code-surface);
     color: var(--code-foreground);
     line-height: 1.4;
     white-space: pre-wrap;
@@ -614,7 +667,7 @@
     padding: var(--space-2);
     border: 1px solid var(--border);
     border-radius: var(--radius-card);
-    background: var(--code-background);
+    background: var(--code-surface);
     text-align: center;
     overflow-x: auto;
   }
@@ -623,6 +676,7 @@
     margin: 0 auto;
     max-width: 100%;
     height: auto;
+    background: transparent;
   }
   .markdown .mermaid-block small,
   .markdown .mermaid-block foreignObject small {
@@ -732,6 +786,14 @@
   .panel.is-stealth :is(.toolbar, .tabs, .card-actions, .permission-actions) {
     opacity: 0.45;
     pointer-events: none;
+  }
+  /* C15 §2: the camera button stays clickable in click-through mode. The
+     pointer loop already takes the mouse over its reported region; re-enabling
+     pointer events here keeps the click usable while the rest of the toolbar
+     fades. */
+  .panel.is-stealth .toolbar .camera-button {
+    opacity: 1;
+    pointer-events: auto;
   }
 
   /* ── Empty states (coss Empty) ─────────────────────────────────────────── */
@@ -877,6 +939,10 @@ textarea,
 }
 .board-card {
   font-family: var(--font-sans, inherit);
+  background: var(--inner-surface-strong);
+}
+.board-frame {
+  background: var(--inner-surface);
 }
 .board-card-notes {
   font-size: 11.5px;
@@ -889,7 +955,7 @@ textarea,
   margin-bottom: 0;
 }
 .board-card-detail {
-  background: color-mix(in srgb, var(--background) 88%, var(--primary) 12%);
+  background: color-mix(in srgb, var(--primary) 12%, var(--inner-surface-strong));
 }
 .board-kind-service {
   background: color-mix(in srgb, var(--primary) 16%, transparent);

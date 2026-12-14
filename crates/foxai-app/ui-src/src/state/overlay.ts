@@ -37,6 +37,15 @@ import {
   type CoachNote,
   type CoachNotePayload,
 } from "./coach";
+import {
+  applyPanelHistory,
+  type PanelHistoryItem,
+} from "./panel";
+import {
+  applyProjectActiveFile,
+  applyProjectFiles,
+  resetProject,
+} from "./project";
 import { createStore, useStore } from "./store";
 
 export type TabName = "design" | "code" | "notes";
@@ -123,6 +132,16 @@ export interface OverlayStoreState {
   board: BoardState;
   /** Coach notes for the Code tab (C14), newest first. */
   coachNotes: CoachNote[];
+  /** Archived panel topics, newest first (C15 §1). */
+  panelHistory: PanelHistoryItem[];
+  /** True after `panel.clear`, until the next answer fills the panel. */
+  panelCleared: boolean;
+  /** The project file the notes are filtered to (empty for all). */
+  selectedFile: string;
+  /** True while the camera button's screenshot is in flight (C15 §2). */
+  cameraBusy: boolean;
+  /** A short camera error, shown as a toast and auto-dismissed. */
+  cameraError: string | null;
   memoryUsed: MemoryUsed | null;
   /** Sources from `memory-used` frames, keyed by backend turn id. */
   memoryByTurn: Record<string, AnswerSource>;
@@ -168,6 +187,7 @@ const INITIAL_OVERLAY: OverlayState = {
   listenShortcut: "",
   modeShortcut: "",
   cycleTabsShortcut: "",
+  screenshotShortcut: "",
 };
 
 export const overlayStore = createStore<OverlayStoreState>({
@@ -192,6 +212,11 @@ export const overlayStore = createStore<OverlayStoreState>({
   pendingFocus: "",
   board: EMPTY_BOARD_STATE,
   coachNotes: [],
+  panelHistory: [],
+  panelCleared: false,
+  selectedFile: "",
+  cameraBusy: false,
+  cameraError: null,
   memoryUsed: null,
   memoryByTurn: {},
   modeToast: null,
@@ -236,8 +261,9 @@ export function tabText(tab: TabState): string {
 
 /** True when a tab has something to show, including the board and coach notes. */
 export function tabHasContent(state: OverlayStoreState, name: TabName): boolean {
-  if (name === "design" && state.board.boards.length > 0) return true;
-  if (name === "code" && state.coachNotes.length > 0) return true;
+  if (state.panelCleared) return false;
+  if (name === "design") return activeBoard(state.board) !== null;
+  if (name === "code") return state.coachNotes.length > 0 || Boolean(state.overlay.shared);
   return tabText(state.tabs[name]).trim().length > 0;
 }
 
@@ -438,6 +464,43 @@ export function boardFocus(block: string): void {
   void invoke("board_focus", { block }).catch((error) =>
     console.warn("[overlay] board.focus failed", error),
   );
+}
+
+/** Restore an archived panel topic (C15 `panel.restore`). */
+export function restorePanel(item: PanelHistoryItem): void {
+  if (!item.id) return;
+  void invoke("panel_restore", { id: item.id, item: item.raw }).catch((error) =>
+    console.warn("[overlay] panel.restore failed", error),
+  );
+}
+
+/** Filter the Code tab's notes to one project file; the same file clears it. */
+export function selectFile(path: string): void {
+  const next = path === overlayStore.peek().selectedFile ? "" : path;
+  set((state) => ({ ...state, selectedFile: next }));
+}
+
+/** Clear the camera error toast (also its auto-dismiss timer). */
+export function hideCameraError(): void {
+  set((state) => (state.cameraError ? { ...state, cameraError: null } : state));
+}
+
+/** Show every note again. */
+export function clearSelectedFile(): void {
+  set((state) => (state.selectedFile ? { ...state, selectedFile: "" } : state));
+}
+
+/** Take the screenshot-shortcut capture from the header's camera button. */
+export function cameraCapture(): void {
+  set((state) => ({ ...state, cameraBusy: true, cameraError: null }));
+  void invoke("camera_capture").catch((error) => {
+    console.warn("[overlay] camera capture failed", error);
+    set((state) => ({
+      ...state,
+      cameraBusy: false,
+      cameraError: "The screenshot could not be taken.",
+    }));
+  });
 }
 
 export function cycleTab(): void {
@@ -813,11 +876,17 @@ export function resetSession(): void {
     pendingFocus: "",
     board: EMPTY_BOARD_STATE,
     coachNotes: [],
+    panelHistory: [],
+    panelCleared: false,
+    selectedFile: "",
+    cameraBusy: false,
+    cameraError: null,
     memoryUsed: null,
     memoryByTurn: {},
     modeToast: null,
     askFocused: false,
   }));
+  resetProject();
   clearFocusClasses();
 }
 
@@ -1116,13 +1185,29 @@ export function initOverlay(): () => void {
   add("overlay-command", (payload: { name?: string }) => runCommand(payload?.name));
   add("memory-used", (payload: MemoryUsedPayload) => applyMemoryUsed(payload));
   add("board-snapshot", (payload: BoardSnapshotPayload) => {
-    set((state) => ({ ...state, board: applySnapshot(state.board, payload) }));
+    set((state) => ({
+      ...state,
+      board: applySnapshot(state.board, payload),
+      panelCleared:
+        String(payload?.active ?? "").trim().length > 0 ? false : state.panelCleared,
+    }));
   });
   add("board-ops", (payload: BoardOpsPayload) => {
-    set((state) => ({ ...state, board: applyOps(state.board, payload) }));
+    const ops = Array.isArray(payload?.ops) ? payload.ops : [];
+    const newBoard = ops.some((op) => (op as { op?: unknown })?.op === "new_board");
+    set((state) => ({
+      ...state,
+      board: applyOps(state.board, payload),
+      panelCleared: newBoard ? false : state.panelCleared,
+    }));
   });
   add("board-active", (payload: { board?: string }) => {
-    set((state) => ({ ...state, board: applyActive(state.board, String(payload?.board ?? "")) }));
+    const board = String(payload?.board ?? "");
+    set((state) => ({
+      ...state,
+      board: applyActive(state.board, board),
+      panelCleared: board.trim() ? false : state.panelCleared,
+    }));
   });
   add("coach-note", (payload: CoachNotePayload) => {
     set((state) => ({ ...state, coachNotes: applyCoachNote(state.coachNotes, payload) }));
@@ -1132,6 +1217,43 @@ export function initOverlay(): () => void {
       ...state,
       coachNotes: applyCoachResolved(state.coachNotes, String(payload?.id ?? "")),
     }));
+  });
+  add("panel-history", (payload: { items?: unknown }) => {
+    set((state) => ({
+      ...state,
+      panelHistory: applyPanelHistory(state.panelHistory, payload),
+    }));
+  });
+  add("panel-clear", () => {
+    // C15 §1: the topic judge archived the panel and started a new topic. The
+    // left panel (tabs, coach notes, project filter) is cleared; the boards
+    // stay known and the archive stays available under "Earlier".
+    set((state) => ({
+      ...state,
+      tabs: emptyTabs(),
+      coachNotes: [],
+      selectedFile: "",
+      panelCleared: true,
+      pendingFocus: "",
+      // C15 §1: archiving a board makes no board active, but the boards stay
+      // in the list (the Earlier menu restores one).
+      board: { ...state.board, active: "" },
+    }));
+    clearFocusClasses();
+  });
+  add("project-files", (payload: unknown) => applyProjectFiles(payload));
+  add("project-active-file", (payload: unknown) => applyProjectActiveFile(payload));
+  add("camera-state", (payload: { state?: string; message?: string }) => {
+    const phase = String(payload?.state ?? "");
+    const message = String(payload?.message ?? "");
+    set((state) => {
+      if (phase === "started") return { ...state, cameraBusy: true, cameraError: null };
+      if (phase === "done") return { ...state, cameraBusy: false };
+      if (phase === "failed") {
+        return { ...state, cameraBusy: false, cameraError: message || "The screenshot failed." };
+      }
+      return state;
+    });
   });
   add("meeting-mode", (payload: { mode?: string }) => {
     const state = overlayStore.peek();
@@ -1233,6 +1355,7 @@ export function initOverlay(): () => void {
     set((s) => ({
       ...s,
       topicText: title || s.topicText,
+      panelCleared: false,
       tabs: {
         ...s.tabs,
         [name]: {
@@ -1257,6 +1380,7 @@ export function initOverlay(): () => void {
       const tab = s.tabs[name];
       return {
         ...s,
+        panelCleared: false,
         tabs: {
           ...s.tabs,
           [name]: {
@@ -1294,6 +1418,7 @@ export function initOverlay(): () => void {
       }
       return {
         ...s,
+        panelCleared: false,
         tabs: {
           ...s.tabs,
           [name]: {

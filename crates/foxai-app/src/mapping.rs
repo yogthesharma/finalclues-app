@@ -198,6 +198,130 @@ pub fn board_focus_frame(id: &str, block: &str) -> Value {
     json!({ "type": "board.focus", "id": id, "block": block })
 }
 
+/// `panel.restore`: make an archived panel item the current panel again (C15).
+///
+/// `item` is the archive item id from `panel.history`; `id` is this
+/// request's own id, which the server echoes in its `ack`.
+pub fn panel_restore_frame(item: &str) -> Value {
+    json!({ "type": "panel.restore", "id": format!("restore-{item}"), "item": item })
+}
+
+/// The editor family the open-file URL should use, from an app owner name.
+///
+/// Unknown editors fall back to VS Code, which every supported editor family
+/// except JetBrains accepts; JetBrains IDEs open through their `idea://` URL.
+pub fn editor_kind(app: &str) -> &'static str {
+    let app = app.trim().to_ascii_lowercase();
+    if app.is_empty() {
+        return "vscode";
+    }
+    if app.contains("cursor") {
+        return "cursor";
+    }
+    if app.contains("windsurf") {
+        return "windsurf";
+    }
+    if app.contains("zed") {
+        return "zed";
+    }
+    if app.contains("xcode") {
+        return "xcode";
+    }
+    if [
+        "intellij",
+        "pycharm",
+        "webstorm",
+        "goland",
+        "clion",
+        "rubymine",
+        "phpstorm",
+        "rider",
+        "appcode",
+        "android studio",
+        "jetbrains",
+    ]
+    .iter()
+    .any(|ide| app.contains(ide))
+    {
+        return "idea";
+    }
+    "vscode"
+}
+
+/// Percent-encode a path for an editor URL, keeping `/` and Windows `:`.
+fn encode_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        let keep =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/' | b':');
+        if keep {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The editor URL for opening `path` at `line` (0 for no line).
+///
+/// `editor` is [`editor_kind`]'s value (`vscode`, `cursor`, `windsurf`, `zed`,
+/// `xcode` or `idea`). Nothing is written: the URL only asks the editor to show
+/// the file.
+pub fn editor_open_url(editor: &str, path: &str, line: u32) -> String {
+    // `std::fs::canonicalize` prefixes Windows paths with `\\?\`; strip it and
+    // use forward slashes so the URL is the same shape on every platform.
+    let path = path
+        .strip_prefix(r"\\?\")
+        .unwrap_or(path)
+        .replace('\\', "/");
+    let encoded = encode_path(&path);
+    // `vscode://file/<path>` treats the segment after the scheme as the host,
+    // so an absolute Unix path must lose its leading slash there; JetBrains
+    // keeps it because it is a `file=` query value.
+    let file = encoded.trim_start_matches('/');
+    let line = line.to_string();
+    match editor {
+        "cursor" => {
+            if line == "0" {
+                format!("cursor://file/{file}")
+            } else {
+                format!("cursor://file/{file}:{line}")
+            }
+        }
+        "windsurf" => {
+            if line == "0" {
+                format!("windsurf://file/{file}")
+            } else {
+                format!("windsurf://file/{file}:{line}")
+            }
+        }
+        "zed" => {
+            if line == "0" {
+                format!("zed://file/{file}")
+            } else {
+                format!("zed://file/{file}:{line}")
+            }
+        }
+        "idea" => {
+            if line == "0" {
+                format!("idea://open?file={encoded}")
+            } else {
+                format!("idea://open?file={encoded}&line={line}")
+            }
+        }
+        // Xcode has no line-addressed URL scheme that is worth guessing, so it
+        // opens through the default (`vscode://`) handler like an unknown app.
+        _ => {
+            if line == "0" {
+                format!("vscode://file/{file}")
+            } else {
+                format!("vscode://file/{file}:{line}")
+            }
+        }
+    }
+}
+
 /// `workspace.active_file`: the file the editor shows (C14 §3).
 ///
 /// `line` is only included when the window title named one.
@@ -1022,6 +1146,56 @@ mod tests {
         assert_eq!(profile["type"], "profile.clear");
         assert_eq!(profile["id"], "resume-abc");
         assert_eq!(profile["kind"], "resume");
+    }
+
+    #[test]
+    fn panel_restore_names_the_archive_item() {
+        let frame = panel_restore_frame("a3");
+        assert_eq!(frame["type"], "panel.restore");
+        assert_eq!(frame["id"], "restore-a3");
+        assert_eq!(frame["item"], "a3");
+    }
+
+    #[test]
+    fn editor_urls_match_the_detected_editor() {
+        assert_eq!(editor_kind("Code"), "vscode");
+        assert_eq!(editor_kind("Visual Studio Code"), "vscode");
+        assert_eq!(editor_kind("Cursor"), "cursor");
+        assert_eq!(editor_kind("Windsurf"), "windsurf");
+        assert_eq!(editor_kind("Zed"), "zed");
+        assert_eq!(editor_kind("PyCharm"), "idea");
+        assert_eq!(editor_kind("IntelliJ IDEA"), "idea");
+        assert_eq!(editor_kind("Notepad"), "vscode");
+
+        assert_eq!(
+            editor_open_url("vscode", "/Users/me/My App/src/a.py", 58),
+            "vscode://file/Users/me/My%20App/src/a.py:58"
+        );
+        assert_eq!(
+            editor_open_url("cursor", "/Users/me/src/a.py", 0),
+            "cursor://file/Users/me/src/a.py"
+        );
+        assert_eq!(
+            editor_open_url("windsurf", "/Users/me/src/a.py", 3),
+            "windsurf://file/Users/me/src/a.py:3"
+        );
+        assert_eq!(
+            editor_open_url("idea", "/Users/me/src/a.py", 12),
+            "idea://open?file=/Users/me/src/a.py&line=12"
+        );
+        assert_eq!(
+            editor_open_url("idea", "/Users/me/src/a.py", 0),
+            "idea://open?file=/Users/me/src/a.py"
+        );
+        assert_eq!(
+            editor_open_url("vscode", r"\\?\C:\Users\me\My App\a.py", 4),
+            "vscode://file/C:/Users/me/My%20App/a.py:4"
+        );
+        // Unknown editors keep the default scheme.
+        assert_eq!(
+            editor_open_url("xcode", "/Users/me/a.swift", 2),
+            "vscode://file/Users/me/a.swift:2"
+        );
     }
 
     #[test]

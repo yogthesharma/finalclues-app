@@ -123,6 +123,8 @@ latency `"<1s" "1-2s" "2-4s" "4-8s" "8s+"`; counts `"0" "1" "2-5" "6-20" "21-100
 | `project_connected` | `source` (`editor` \| `series` \| `screen` \| `manual`) |
 | `coach_note` | `severity`, `has_location` |
 | `coach_screen_capture` | `trigger` |
+| `manual_capture` | `source` (`camera_button`) |
+| `project_tree_opened` | — |
 | `update_installed` | `from_version`, `to_version` |
 | `setting_changed` | `setting` (key only, never the value) |
 | `telemetry_opted_out` | `kind` (`analytics` — sent once, just before stopping) |

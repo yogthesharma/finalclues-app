@@ -146,6 +146,8 @@ export interface OverlayState {
   listenShortcut: string;
   modeShortcut: string;
   cycleTabsShortcut: string;
+  /** Accelerator of `screenshot`, shown on the camera button (C15 §2). */
+  screenshotShortcut: string;
   signIn?: SignInInfo;
   card?: Card;
 }

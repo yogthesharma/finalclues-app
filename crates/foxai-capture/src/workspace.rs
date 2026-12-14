@@ -127,6 +127,14 @@ impl WorkspaceScanner {
         self.seen.len()
     }
 
+    /// The relative paths of the files the last scan kept, sorted.
+    ///
+    /// The project tree renders these; it is the same list `workspace.sync`
+    /// sent, so the tree never rescans the folder on its own.
+    pub fn paths(&self) -> Vec<String> {
+        self.seen.keys().cloned().collect()
+    }
+
     /// Scan the folder and return the change set since the previous scan.
     pub fn scan(&mut self) -> Result<WorkspaceDelta, ScanError> {
         let metadata = fs::metadata(&self.root).map_err(|source| ScanError::Root {
@@ -530,6 +538,17 @@ mod tests {
         assert_eq!(scanner.file_count(), 0);
         scanner.scan().expect("scan");
         assert_eq!(scanner.file_count(), 2);
+    }
+
+    #[test]
+    fn the_file_list_is_the_last_scan() {
+        let temp = TempDir::new().expect("tempdir");
+        write(temp.path(), "b.py", b"2");
+        write(temp.path(), "src/a.py", b"1");
+        let mut scanner = WorkspaceScanner::new(temp.path());
+        assert!(scanner.paths().is_empty());
+        scanner.scan().expect("scan");
+        assert_eq!(scanner.paths(), vec!["b.py", "src/a.py"]);
     }
 
     #[test]

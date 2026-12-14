@@ -1,8 +1,9 @@
 import { ChevronRight, CircleCheck, CircleDot, Lightbulb, TriangleAlert } from "lucide-react";
 
 import { cn } from "../lib/cn";
+import { projectBasename, sameProjectFile } from "../lib/project";
 import { noteLocation, type CoachNote, type CoachSeverity } from "../state/coach";
-import { useOverlay } from "../state/overlay";
+import { clearSelectedFile, useOverlay } from "../state/overlay";
 import { StreamingMarkdown } from "./StreamingMarkdown";
 import { Badge } from "./ui/Badge";
 
@@ -13,7 +14,7 @@ const SEVERITY: Record<
   bug: { label: "Bug", icon: TriangleAlert, className: "text-destructive bg-destructive/10" },
   error: { label: "Error", icon: TriangleAlert, className: "text-warning bg-warning/10" },
   next: { label: "Next", icon: CircleDot, className: "text-info bg-info/10" },
-  tip: { label: "Tip", icon: Lightbulb, className: "text-muted-foreground bg-muted/70" },
+  tip: { label: "Tip", icon: Lightbulb, className: "text-muted-foreground inner-surface-strong" },
 };
 
 function NoteBody({ note, collapsed }: { note: CoachNote; collapsed: boolean }): React.ReactElement {
@@ -24,7 +25,7 @@ function NoteBody({ note, collapsed }: { note: CoachNote; collapsed: boolean }):
     <article
       aria-label={`${severity.label}: ${note.title}`}
       className={cn(
-        "coach-note flex flex-col gap-1 rounded-[10px] border border-border bg-background/60 px-2.5 py-2",
+        "coach-note flex flex-col gap-1 rounded-[10px] border border-border px-2.5 py-2",
         note.resolved && "opacity-60",
       )}
     >
@@ -64,16 +65,41 @@ function NoteBody({ note, collapsed }: { note: CoachNote; collapsed: boolean }):
 /**
  * The coach notes stack of the Code tab (C14 §5): newest first, severity
  * coloured, with resolved notes collapsed so a long meeting stays readable.
+ *
+ * C15 §3: clicking a highlighted project file filters this stack to that file;
+ * the "Show all" chip clears the filter. With no filter every note is shown.
  */
-export function CoachNotes(): React.ReactElement | null {
+export function CoachNotes({ filterPath = "" }: { filterPath?: string }): React.ReactElement | null {
   const notes = useOverlay((s) => s.coachNotes);
-  if (!notes.length) return null;
+  const filtered = filterPath
+    ? notes.filter((note) => sameProjectFile(note.path, filterPath))
+    : notes;
+  if (!notes.length && !filterPath) return null;
   return (
     <section aria-label="Coach notes" className="mb-2 flex flex-col gap-1.5">
-      {notes.map((note) =>
+      {filterPath && (
+        <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <span className="min-w-0 truncate">
+            Notes for <span className="font-mono text-foreground">{projectBasename(filterPath)}</span>
+          </span>
+          <button
+            type="button"
+            onClick={clearSelectedFile}
+            className="ml-auto inline-flex min-h-7 shrink-0 items-center rounded-full border border-border px-2 hover:bg-foreground/6 hover:text-foreground"
+          >
+            Show all
+          </button>
+        </div>
+      )}
+      {!filtered.length && (
+        <p className="m-0 text-xs text-muted-foreground">
+          No notes for this file yet.
+        </p>
+      )}
+      {filtered.map((note) =>
         note.resolved ? (
           <details key={note.id} className="group">
-            <summary className="flex cursor-pointer items-center gap-1 text-[11px] text-muted-foreground">
+            <summary className="flex min-h-7 cursor-pointer items-center gap-1 text-[11px] text-muted-foreground">
               <ChevronRight
                 size={11}
                 strokeWidth={1.75}

@@ -31,6 +31,8 @@ import { Tabs } from "./ui/Tabs";
 import { AnswerSourceLine } from "./AnswerSourceLine";
 import { CoachNotes } from "./CoachNotes";
 import { DesignBoard } from "./DesignBoard";
+import { EarlierMenu } from "./PanelHistory";
+import { ProjectPanel } from "./ProjectPanel";
 import { StreamingMarkdown } from "./StreamingMarkdown";
 import { VisuallyHidden } from "./VisuallyHidden";
 
@@ -98,7 +100,7 @@ function SaveFolderPanel(): React.ReactElement | null {
   return (
     <section
       aria-labelledby="save-folder-title"
-      className="flex shrink-0 flex-col gap-3 rounded-[16px] border border-border bg-muted/65 p-4 shadow-lg"
+      className="save-folder-panel flex shrink-0 flex-col gap-3 rounded-[16px] border border-border p-4 shadow-lg"
     >
       <h2 id="save-folder-title" className="font-heading text-xl leading-tight font-medium">
         Save as series
@@ -162,7 +164,7 @@ function HelpPanel(): React.ReactElement | null {
   return (
     <section
       aria-label="Keyboard shortcuts"
-      className="flex max-h-[60vh] shrink-0 flex-col overflow-y-auto rounded-[12px] border border-border bg-muted/45 p-4"
+      className="help-panel flex max-h-[60vh] shrink-0 flex-col overflow-y-auto rounded-[12px] border border-border p-4"
     >
       <p className="text-base font-medium text-foreground">Keyboard shortcuts</p>
       <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
@@ -265,15 +267,33 @@ export function MeetingRoute(): React.ReactElement {
     if (tabNearBottom.current) el.scrollTop = el.scrollHeight;
   }, [activeTabText, activeTab]);
 
-  const boardVisible = state.board.boards.length > 0;
+  const boardVisible = tabHasContent(state, "design");
   const anyContent = TABS.some((name) => tabHasContent(state, name));
   const anyLoading = TABS.some((name) => tabs[name].loading && !notes);
-  const detailVisible = anyContent || anyLoading;
+  const panelCleared = state.panelCleared;
+  const detailVisible =
+    anyContent || anyLoading || panelCleared || state.panelHistory.length > 0;
+  const showEmptyTopic =
+    !anyContent &&
+    !anyLoading &&
+    (panelCleared || state.panelHistory.length > 0);
 
   const shownTabs = TABS.filter(
     (name) => tabHasContent(state, name) || (tabs[name].loading && !notes),
   );
   const tabsVisible = shownTabs.length >= 2;
+  const projectConnected = Boolean(state.overlay.shared);
+  const codeFilter = projectConnected ? state.selectedFile : "";
+
+  // A newly connected project gives the Code tab content even before the first
+  // note or answer, so select it when the current tab is suddenly empty.
+  useEffect(() => {
+    if (panelCleared) return;
+    if (TABS.some((name) => tabHasContent(state, name)) && !tabHasContent(state, activeTab)) {
+      const first = TABS.find((name) => tabHasContent(state, name));
+      if (first) setActiveTab(first);
+    }
+  }, [state, activeTab, panelCleared]);
 
   const activeTabState = tabs[activeTab];
   const sections = activeTabState.sections ?? [];
@@ -347,7 +367,7 @@ export function MeetingRoute(): React.ReactElement {
           {sayError && (
             <div
               role="alert"
-              className="mt-2 flex shrink-0 items-start gap-2 rounded-[12px] border border-destructive/32 bg-destructive/8 px-3 py-2"
+              className="mt-2 flex shrink-0 items-start gap-2 rounded-[12px] border border-destructive/32 surface-destructive px-3 py-2"
             >
               <span className="shrink-0 text-destructive">
                 <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -370,24 +390,30 @@ export function MeetingRoute(): React.ReactElement {
           aria-label="Answer details"
           className="flex min-h-[200px] shrink flex-col gap-2 border-t border-border pt-2"
         >
-          {tabsVisible && (
-            <Tabs
-              ariaLabel="Answer details"
-              value={activeTab}
-              onChange={(value) => setActiveTab(value as TabName)}
-              shortcut={state.overlay.cycleTabsShortcut}
-              items={TABS.map((name) => {
-                const Icon = TAB_ICONS[name];
-                return {
-                  value: name,
-                  label: name.charAt(0).toUpperCase() + name.slice(1),
-                  icon: <Icon size={13} strokeWidth={1.75} aria-hidden="true" />,
-                  hidden: !tabHasContent(state, name) && !(tabs[name].loading && !notes),
-                  hasContent: tabHasContent(state, name) && name !== activeTab,
-                };
-              })}
-            />
-          )}
+          <div className="flex min-h-7 items-center gap-1">
+            {tabsVisible && (
+              <Tabs
+                ariaLabel="Answer details"
+                value={activeTab}
+                onChange={(value) => setActiveTab(value as TabName)}
+                shortcut={state.overlay.cycleTabsShortcut}
+                className="min-w-0 flex-1"
+                items={TABS.map((name) => {
+                  const Icon = TAB_ICONS[name];
+                  return {
+                    value: name,
+                    label: name.charAt(0).toUpperCase() + name.slice(1),
+                    icon: <Icon size={13} strokeWidth={1.75} aria-hidden="true" />,
+                    hidden: !tabHasContent(state, name) && !(tabs[name].loading && !notes),
+                    hasContent: tabHasContent(state, name) && name !== activeTab,
+                  };
+                })}
+              />
+            )}
+            <div className="ml-auto shrink-0">
+              <EarlierMenu />
+            </div>
+          </div>
           {sectionVisible && (
             <SegmentedControl
               ariaLabel="Sections of this answer"
@@ -403,60 +429,104 @@ export function MeetingRoute(): React.ReactElement {
             />
           )}
           <div className="relative flex min-h-0 flex-col">
-            {TABS.map((name) => {
-              const text = tabText(tabs[name]);
-              const tab = tabs[name];
-              const visible = name === activeTab;
-              if (!visible) return null;
-              const hint = tab.loading
-                ? notes
-                  ? "Notes mode — transcribing."
-                  : "Preparing the answer…"
-                : TAB_HINTS[name];
-              return (
-                <div
-                  key={name}
-                  id={`tab-${name}`}
-                  role="tabpanel"
-                  aria-labelledby={`tab-button-${name}`}
-                  data-scroll
-                  tabIndex={0}
-                  ref={tabRef}
-                  onScroll={(event) => {
-                    const el = event.currentTarget;
-                    tabNearBottom.current =
-                      el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
-                  }}
-                  className={cn(
-                    "markdown tab-panel min-h-0 overflow-y-auto rounded-[12px] border border-border bg-muted/45 p-3 leading-[1.45]",
-                    name === "design" && boardVisible && "flex flex-col overflow-hidden",
-                  )}
-                >
-                  {name === "design" && boardVisible ? (
-                    <DesignBoard />
-                  ) : String(text ?? "").trim() ? (
-                    <>
-                      {name === "code" && <CoachNotes />}
-                      <AnswerSourceLine
-                        source={tab.source}
-                        lowConfidence={tab.lowConfidence}
-                        className="m-0 mb-2"
-                      />
-                      <StreamingMarkdown
-                        text={text}
-                        live={Boolean(tab.streamed)}
-                        withMermaid={!tab.streamed}
-                        onMermaidRendered={applyPendingFocus}
-                      />
-                    </>
-                  ) : name === "code" && state.coachNotes.length > 0 ? (
-                    <CoachNotes />
-                  ) : (
-                    <p className="m-0 text-sm text-muted-foreground italic">{hint}</p>
-                  )}
-                </div>
-              );
-            })}
+            {showEmptyTopic ? (
+              <div className="flex min-h-[120px] flex-col items-center justify-center gap-1 rounded-[12px] border border-dashed border-border p-4 text-center">
+                <p className="m-0 font-heading text-lg text-foreground">New topic</p>
+                <p className="m-0 text-sm text-muted-foreground">
+                  The last topic was archived. It stays under Earlier.
+                </p>
+              </div>
+            ) : (
+              TABS.map((name) => {
+                const text = tabText(tabs[name]);
+                const tab = tabs[name];
+                const visible = name === activeTab;
+                if (!visible) return null;
+                const hint = tab.loading
+                  ? notes
+                    ? "Notes mode — transcribing."
+                    : "Preparing the answer…"
+                  : TAB_HINTS[name];
+                const hasText = String(text ?? "").trim().length > 0;
+                return (
+                  <div
+                    key={name}
+                    id={`tab-${name}`}
+                    role="tabpanel"
+                    aria-labelledby={`tab-button-${name}`}
+                    data-scroll
+                    tabIndex={0}
+                    ref={tabRef}
+                    onScroll={(event) => {
+                      const el = event.currentTarget;
+                      tabNearBottom.current =
+                        el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+                    }}
+                    className={cn(
+                      "markdown tab-panel min-h-0 overflow-y-auto rounded-[12px] border border-border p-3 leading-[1.45]",
+                      name === "design" && boardVisible && "flex flex-col overflow-hidden",
+                    )}
+                  >
+                    {name === "design" && boardVisible ? (
+                      <DesignBoard />
+                    ) : name === "code" ? (
+                      <div className="flex min-w-0 flex-col gap-2">
+                        <div
+                          className={cn(
+                            "grid min-w-0 gap-2",
+                            projectConnected && "md:grid-cols-2",
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <CoachNotes filterPath={codeFilter} />
+                          </div>
+                          {projectConnected && (
+                            <div className="min-w-0">
+                              <ProjectPanel />
+                            </div>
+                          )}
+                        </div>
+                        {hasText ? (
+                          <>
+                            <AnswerSourceLine
+                              source={tab.source}
+                              lowConfidence={tab.lowConfidence}
+                              className="m-0 mb-2"
+                            />
+                            <StreamingMarkdown
+                              text={text}
+                              live={Boolean(tab.streamed)}
+                              withMermaid={!tab.streamed}
+                              onMermaidRendered={applyPendingFocus}
+                            />
+                          </>
+                        ) : !tab.loading &&
+                          !state.coachNotes.length &&
+                          !projectConnected ? (
+                          <p className="m-0 text-sm text-muted-foreground italic">{hint}</p>
+                        ) : null}
+                      </div>
+                    ) : hasText ? (
+                      <>
+                        <AnswerSourceLine
+                          source={tab.source}
+                          lowConfidence={tab.lowConfidence}
+                          className="m-0 mb-2"
+                        />
+                        <StreamingMarkdown
+                          text={text}
+                          live={Boolean(tab.streamed)}
+                          withMermaid={!tab.streamed}
+                          onMermaidRendered={applyPendingFocus}
+                        />
+                      </>
+                    ) : (
+                      <p className="m-0 text-sm text-muted-foreground italic">{hint}</p>
+                    )}
+                  </div>
+                );
+              })
+            )}
           </div>
         </section>
       )}
