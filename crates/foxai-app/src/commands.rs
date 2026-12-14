@@ -190,13 +190,65 @@ pub fn config_list() -> Result<Vec<ConfigEntry>, String> {
 }
 
 /// Set one config key, validating it against the schema. Returns the new value.
+///
+/// A settings change is reported to analytics (`setting_changed`, key only).
+/// The two telemetry switches also take effect immediately: crash reports
+/// bind/close the Sentry client, usage analytics sends `telemetry_opted_out`
+/// and drops its queue when turned off (C11 §3).
 #[tauri::command]
-pub fn config_set(key: String, value: String) -> Result<String, String> {
+pub fn config_set(app: tauri::AppHandle, key: String, value: String) -> Result<String, String> {
     let path = config_path()?;
     let mut file = ConfigFile::load(&path).map_err(|error| error.to_string())?;
     file.set(&key, &value).map_err(|error| error.to_string())?;
     file.save().map_err(|error| error.to_string())?;
-    file.get(&key).map_err(|error| error.to_string())
+    let saved = file.get(&key).map_err(|error| error.to_string())?;
+    apply_telemetry_setting(&key, &saved);
+    // The webview's Sentry client follows the crash-reports switch at once.
+    if key.starts_with("telemetry.")
+        && let Ok(config) = serde_json::to_value(crate::telemetry::telemetry_config())
+    {
+        emit_settings(&app, "telemetry-config", config);
+    }
+    Ok(saved)
+}
+
+/// Apply a settings change to the running telemetry clients.
+fn apply_telemetry_setting(key: &str, value: &str) {
+    let on = value == "true";
+    match key {
+        "telemetry.crash_reports" => {
+            crate::telemetry::set_crash_reports(on);
+            crate::telemetry::track("setting_changed", &[("setting", json_str(key))]);
+        }
+        "telemetry.usage_analytics" => {
+            if let Some(telemetry) = crate::telemetry::get() {
+                // Turning it off sends `telemetry_opted_out` once and drops the
+                // queue, so the event is sent before the switch flips.
+                telemetry.set_usage_analytics(on);
+            }
+            if on {
+                crate::telemetry::track("setting_changed", &[("setting", json_str(key))]);
+            }
+        }
+        _ => crate::telemetry::track("setting_changed", &[("setting", json_str(key))]),
+    }
+}
+
+fn json_str(value: &str) -> serde_json::Value {
+    serde_json::Value::String(value.to_owned())
+}
+
+/// The webview's Sentry configuration and the current telemetry switches.
+#[tauri::command]
+pub fn telemetry_config() -> crate::telemetry::TelemetryConfig {
+    crate::telemetry::telemetry_config()
+}
+
+/// Record a catalog event from the webview (C11 §4). Unknown events and
+/// properties are dropped; the UI never talks to PostHog directly.
+#[tauri::command]
+pub fn track(event: String, props: Option<serde_json::Value>) {
+    crate::telemetry::track_value(&event, props);
 }
 
 /// A signed-out account status, keeping the cached email only as information
@@ -426,6 +478,9 @@ pub async fn account_sign_in(
                 if let Err(error) = store_account(&response) {
                     tracing::warn!(error = %error, "could not store the signed-in account");
                 }
+                // Bind the account id to Sentry and PostHog, then report once.
+                crate::telemetry::sync_identity(Some(&response.access_token));
+                crate::telemetry::track("signed_in", &[]);
                 // Keep the live session's in-memory configuration in step so it
                 // connects without waiting for a restart.
                 if let Some(session) = result_app.try_state::<Arc<Session>>() {
@@ -512,6 +567,8 @@ pub async fn account_sign_out(
     auth.logout(Some(config.account.device_id.as_str()))
         .await
         .map_err(|error| error.to_string())?;
+    // Back to the anonymous id; a later sign-in re-identifies.
+    crate::telemetry::sync_identity(None);
     file.set_string("account.device_id", "")
         .map_err(|error| error.to_string())?;
     file.set_string("account.email", "")

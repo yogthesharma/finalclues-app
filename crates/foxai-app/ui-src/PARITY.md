@@ -66,6 +66,8 @@ needs Node.
 | `share_dismiss` | **new** (project sharing) | `state/overlay.ts` `shareDismiss`; `SharePrompt.tsx` |
 | `workspace_change` | **new** (project sharing) | `state/overlay.ts` `workspaceChange`; `SettingsRoute.tsx` `ProjectFolderField` (native picker) |
 | `workspace_stop` | **new** (project sharing) | `state/overlay.ts` `shareStop`; `SettingsRoute.tsx` `ProjectFolderField`; `ShareNotice.tsx` |
+| `telemetry_config` | **new** (C11 telemetry) | `lib/sentry.ts` `initWebSentry` (Sentry in the webview) |
+| `track` | **new** (C11 telemetry) | `lib/sentry.ts` `track` (goes through the Rust catalog check) |
 
 ## Tauri `listen` events
 

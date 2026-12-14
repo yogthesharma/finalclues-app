@@ -28,6 +28,8 @@ foxai-realtime = { path = "../foxai-realtime" }
 muda.workspace = true
 notify.workspace = true
 open.workspace = true
+reqwest.workspace = true
+sentry.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true

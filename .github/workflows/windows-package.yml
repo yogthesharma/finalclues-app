@@ -54,6 +54,11 @@ jobs:
           key: windows-x64-manual
 
       - name: Package
+        env:
+          # Same build-time telemetry keys as the release workflow; empty = off.
+          FOXAI_SENTRY_DSN: ${{ secrets.FOXAI_SENTRY_DSN }}
+          FOXAI_POSTHOG_API_KEY: ${{ secrets.FOXAI_POSTHOG_API_KEY }}
+          FOXAI_POSTHOG_HOST: ${{ secrets.FOXAI_POSTHOG_HOST }}
         run: scripts/package-windows.ps1 $env:VERSION
 
       - name: Upload artifacts

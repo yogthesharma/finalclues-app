@@ -172,6 +172,58 @@ comments, because writes go through `toml_edit`.
 | `FOXAI_DISABLE_KEYCHAIN` | `1` uses an in-memory token store. For tests only. |
 | `RUST_LOG` | Log filter for the rotating CLI log in `<data dir>/logs/cli.log`. |
 
+## Telemetry
+
+FinalClues sends **error reports to Sentry** and **usage events to PostHog**
+(C11). Both are off when their build-time key is empty, and nothing is sent from
+a debug build unless `FOXAI_TELEMETRY_DEV=1`.
+
+Build-time keys (`option_env!`; empty or missing = off):
+
+| Variable | Purpose |
+|---|---|
+| `FOXAI_SENTRY_DSN` | Sentry DSN for crash reports. |
+| `FOXAI_POSTHOG_API_KEY` | PostHog project key for usage analytics. |
+| `FOXAI_POSTHOG_HOST` | PostHog host; defaults to `https://us.i.posthog.com`. |
+
+Runtime environment switches:
+
+| Variable | Purpose |
+|---|---|
+| `DO_NOT_TRACK=1` | Turns crash reports and analytics off. |
+| `FOXAI_NO_TELEMETRY=1` | Turns crash reports and analytics off. |
+| `FOXAI_TELEMETRY_DEV=1` | Lets a debug build send. |
+
+Local switches (in `config.toml` via `finalclues config set`, and in
+**Settings → Privacy**); a change takes effect at once, no restart:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `telemetry.crash_reports` | `true` | Send crash reports — no meeting content is ever included. |
+| `telemetry.usage_analytics` | `true` | Send usage analytics — counts and timings only. |
+
+Analytics are sent only when the local switch is on **and** the current access
+token's `ua` claim is not `false` (C11 §3). Turning the local switch off sends
+one `telemetry_opted_out` and drops the queue.
+
+Release builds take the keys from the GitHub secrets `FOXAI_SENTRY_DSN`,
+`FOXAI_POSTHOG_API_KEY` and `FOXAI_POSTHOG_HOST`. The secrets `SENTRY_AUTH_TOKEN`,
+`SENTRY_ORG` and `SENTRY_PROJECT` upload debug symbols (dSYM/PDB) and UI source
+maps and create the `foxai-app@<version>` release; that step is skipped cleanly
+when `SENTRY_AUTH_TOKEN` is absent.
+
+**Never sent:** transcripts, audio, prompts, AI answers, agent questions or
+answers, screenshots, screen or OCR text, résumé or profile text, project or
+workspace files or file names, meeting titles, folder names, notes, emails,
+names, IP addresses, or full file paths. Events carry counts, durations, enums,
+booleans, versions and ids only; the event catalog is
+`contracts/C11-telemetry.md` §4 and anything outside it is dropped. Error
+reports replace the home folder with `~`, drop breadcrumbs from the meeting,
+overlay, screenshot, project, workspace and capture modules, and never attach
+local variables or request bodies.
+
+Native crash/minidump capture is not enabled; see `docs/telemetry.md`.
+
 ## Self-update
 
 `finalclues update` fetches `<account.download_url>/releases/latest.json` (see

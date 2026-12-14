@@ -23,6 +23,34 @@ pub fn platform() -> &'static str {
     }
 }
 
+/// The operating system for telemetry properties: `macos`, `windows`, `linux`
+/// or `unknown`.
+pub fn os() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else {
+        "unknown"
+    }
+}
+
+/// The CPU architecture for telemetry properties: `arm64`, `x64`, `x86` or
+/// `unknown`.
+pub fn arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else if cfg!(target_arch = "x86_64") {
+        "x64"
+    } else if cfg!(target_arch = "x86") {
+        "x86"
+    } else {
+        "unknown"
+    }
+}
+
 /// The client version from the crate metadata.
 pub fn version() -> semver::Version {
     semver::Version::parse(env!("CARGO_PKG_VERSION"))

@@ -35,6 +35,7 @@ pub mod router;
 pub mod session;
 pub mod shortcuts;
 pub mod silence;
+pub mod telemetry;
 pub mod watcher;
 pub mod windows;
 
@@ -115,9 +116,15 @@ pub fn run() {
     ignore_sighup();
 
     let args = Args::parse();
+    // Telemetry (C11) starts as early as possible. Crash reports own the
+    // `tracing` layer (so `logging::init` can feed it), analytics the flush
+    // loop below. Both are off when the build-time keys are empty.
+    let startup_config = load_config();
+    let _sentry_guard = telemetry::init_sentry(&startup_config);
     let _log_guard = logging::init();
+    let telemetry = telemetry::init(&startup_config);
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             // The CLI connects without arguments to see if we are listening.
             if argv.iter().all(String::is_empty) {
@@ -193,6 +200,8 @@ pub fn run() {
             commands::share_pick_another,
             commands::workspace_change,
             commands::workspace_stop,
+            commands::telemetry_config,
+            commands::track,
         ])
         .on_window_event(|window, event| {
             // Retry the login/account check whenever the window is focused (the
@@ -210,7 +219,11 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            let config = load_config();
+            // Telemetry: the launch events and the 30-second flush loop.
+            telemetry::emit_launch_events(&telemetry);
+            telemetry::start_flush_loop(Arc::clone(&telemetry));
+
+            let config = startup_config;
             // The overlay state must exist before the window is built: the
             // window's click-through mode depends on the card it shows.
             let auth = Arc::new(build_auth(&config));
@@ -282,6 +295,17 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running foxai-app");
+        .build(tauri::generate_context!())
+        .expect("error while building foxai-app");
+
+    app.run(|_app, event| {
+        // Flush telemetry on the way out; both calls are best effort and
+        // bounded so quitting never hangs.
+        if let tauri::RunEvent::Exit = event {
+            if let Some(telemetry) = telemetry::get() {
+                telemetry.flush_blocking();
+            }
+            telemetry::flush_sentry();
+        }
+    });
 }

@@ -14,6 +14,7 @@ pub mod config;
 pub mod device_flow;
 pub mod paths;
 pub mod platform;
+pub mod telemetry;
 pub mod token_store;
 pub mod update;
 

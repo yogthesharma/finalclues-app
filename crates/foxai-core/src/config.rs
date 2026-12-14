@@ -354,6 +354,16 @@ pub const KEYS: &[KeySpec] = &[
         kind: ValueKind::Bool,
         description: "the user accepted that series meetings are stored in their account",
     },
+    KeySpec {
+        path: "telemetry.crash_reports",
+        kind: ValueKind::Bool,
+        description: "send anonymous crash reports (never meeting content)",
+    },
+    KeySpec {
+        path: "telemetry.usage_analytics",
+        kind: ValueKind::Bool,
+        description: "send anonymous usage analytics (counts and timings only)",
+    },
 ];
 
 /// Keys for every shortcut action: `shortcuts.<action>`.
@@ -537,6 +547,27 @@ pub struct MemoryConfig {
     pub acknowledged: bool,
 }
 
+/// `[telemetry]` settings (C11). Both switches default to on; the environment
+/// (`DO_NOT_TRACK`, `FOXAI_NO_TELEMETRY`) or a missing build-time key can still
+/// turn telemetry off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelemetryConfig {
+    /// Send anonymous crash reports to Sentry. Never includes meeting content.
+    pub crash_reports: bool,
+    /// Send anonymous usage analytics to PostHog (counts and timings only).
+    pub usage_analytics: bool,
+}
+
+impl Default for TelemetryConfig {
+    fn default() -> Self {
+        Self {
+            crash_reports: true,
+            usage_analytics: true,
+        }
+    }
+}
+
 /// The complete typed configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -559,6 +590,8 @@ pub struct Config {
     pub notice: NoticeConfig,
     /// `[memory]`
     pub memory: MemoryConfig,
+    /// `[telemetry]`
+    pub telemetry: TelemetryConfig,
 }
 
 impl Default for Config {
@@ -573,6 +606,7 @@ impl Default for Config {
             ui: UiConfig::default(),
             notice: NoticeConfig::default(),
             memory: MemoryConfig::default(),
+            telemetry: TelemetryConfig::default(),
         }
     }
 }
@@ -997,6 +1031,12 @@ accepted_version = 0
 [memory]
 # Set once the user accepted the first-run cloud-memory notice.
 acknowledged = false
+
+[telemetry]
+# Send anonymous crash reports to Sentry (never meeting content).
+crash_reports = true
+# Send anonymous usage analytics to PostHog (counts and timings only).
+usage_analytics = true
 "#;
 
 /// A configuration file backed by a format-preserving TOML document.

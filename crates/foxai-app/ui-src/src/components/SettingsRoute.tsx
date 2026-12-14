@@ -62,6 +62,7 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   { id: "overlay", label: "Overlay", icon: <Eye size={18} strokeWidth={1.75} /> },
   { id: "shortcuts", label: "Shortcuts", icon: <Keyboard size={18} strokeWidth={1.75} /> },
   { id: "permissions", label: "Permissions", icon: <ShieldCheck size={18} strokeWidth={1.75} /> },
+  { id: "privacy", label: "Privacy", icon: <ShieldCheck size={18} strokeWidth={1.75} /> },
   { id: "account", label: "Account", icon: <User size={18} strokeWidth={1.75} /> },
 ];
 
@@ -98,6 +99,10 @@ export const SETTINGS_FIELDS: Record<string, { id: string; label: string }[]> = 
     { id: "permissions.systemAudio", label: "System audio" },
     { id: "permissions.screen", label: "Screen recording" },
   ],
+  privacy: [
+    { id: "telemetry.crash_reports", label: "Send crash reports" },
+    { id: "telemetry.usage_analytics", label: "Send usage analytics" },
+  ],
   account: [
     { id: "account.summary", label: "Email & credits" },
     { id: "account.notice", label: "Privacy & usage notice" },
@@ -118,6 +123,10 @@ const SECTION_META: Record<string, { title: string; hint: string }> = {
   permissions: {
     title: "Permissions",
     hint: "macOS asks the app you started FinalClues from. You can change each later in System Settings.",
+  },
+  privacy: {
+    title: "Privacy",
+    hint: "What FinalClues sends to help fix crashes and improve the product. No meeting content is ever included.",
   },
   account: { title: "Account", hint: "" },
 };
@@ -988,6 +997,32 @@ export function SettingsRoute(): React.ReactElement {
           {state.activeSection === "permissions" && (
             <SectionCard id="permissions">
               <PermissionsSection state={state} />
+            </SectionCard>
+          )}
+
+          {state.activeSection === "privacy" && (
+            <SectionCard id="privacy">
+              <ToggleField
+                state={state}
+                keyName="telemetry.crash_reports"
+                label="Send crash reports"
+                help="Send crash reports — no meeting content is ever included"
+              />
+              <ToggleField
+                state={state}
+                keyName="telemetry.usage_analytics"
+                label="Send usage analytics"
+                help="Send usage analytics — counts and timings only"
+              />
+              <div className="py-3">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => openUrl("https://finalclues.com/privacy")}
+                >
+                  Read the privacy policy
+                </Button>
+              </div>
             </SectionCard>
           )}
 

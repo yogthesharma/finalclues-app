@@ -478,6 +478,11 @@ pub struct Session {
     retry: tokio::sync::Notify,
     /// Counter for client-frame request ids (`workspace.clear`, …).
     request_seq: AtomicU64,
+    /// Screenshots sent during the active meeting, for `meeting_ended`.
+    screenshots: AtomicU64,
+    /// A share not yet reported to analytics: `Some(confirmed)` until the first
+    /// workspace scan has the file count (C11 `project_shared`).
+    pending_project_share: Mutex<Option<bool>>,
 }
 
 impl Session {
@@ -532,6 +537,8 @@ impl Session {
             pull_requested: AtomicBool::new(false),
             retry: tokio::sync::Notify::new(),
             request_seq: AtomicU64::new(0),
+            screenshots: AtomicU64::new(0),
+            pending_project_share: Mutex::new(None),
         }
     }
 
@@ -620,6 +627,22 @@ impl Session {
         }
         self.publish_state();
         state
+    }
+
+    /// Keep the telemetry identity in step with the current access token
+    /// (C11 §2): `sub` → PostHog distinct id and Sentry user; `ua` → the
+    /// analytics gate. A token that is merely not cached yet is ignored, so a
+    /// refresh in flight never re-enables analytics for an opted-out account.
+    pub fn sync_telemetry_identity(&self) {
+        match self.auth.login_state() {
+            LoginState::SignedIn => {
+                if let Some(token) = self.auth.cached_access_token() {
+                    crate::telemetry::sync_identity(Some(&token));
+                }
+            }
+            LoginState::SignedOut => crate::telemetry::sync_identity(None),
+            LoginState::Unknown => {}
+        }
     }
 
     /// The path of `config.toml`.
@@ -837,6 +860,18 @@ impl Session {
         // A new call: forget the previous call's share and offer a folder.
         self.reset_share_for_call();
         self.maybe_offer_share();
+        self.screenshots.store(0, Ordering::Release);
+        let meeting_type = match stored_folder.as_ref() {
+            Some(folder) if !folder.auto => "folder",
+            _ => "quick",
+        };
+        crate::telemetry::track(
+            "meeting_started",
+            &[
+                ("meeting_type", serde_json::json!(meeting_type)),
+                ("mode", serde_json::json!(plan.mode.as_str())),
+            ],
+        );
         Ok(meeting)
     }
 
@@ -867,6 +902,32 @@ impl Session {
             }
             // After `voice.stop`, so the server flushes the last turn first.
             self.send_json(mapping::meeting_end_frame());
+            // Buckets only, never titles or text (C11 §4).
+            let duration = meeting
+                .ended
+                .unwrap_or_else(crate::meetings::now_millis)
+                .saturating_sub(meeting.created);
+            crate::telemetry::track(
+                "meeting_ended",
+                &[
+                    (
+                        "duration_bucket",
+                        serde_json::json!(foxai_core::telemetry::duration_bucket(duration)),
+                    ),
+                    (
+                        "answers_bucket",
+                        serde_json::json!(foxai_core::telemetry::count_bucket(
+                            meeting.answers.len() as u64
+                        )),
+                    ),
+                    (
+                        "screenshots_bucket",
+                        serde_json::json!(foxai_core::telemetry::count_bucket(
+                            self.screenshots.load(Ordering::Acquire)
+                        )),
+                    ),
+                ],
+            );
         }
         self.overlay.set_meeting(None);
         // A silence prompt belongs to the meeting that just ended.
@@ -1256,6 +1317,20 @@ impl Session {
             self.apply_mode_echo(MeetingMode::parse(&echo.mode));
             return;
         }
+        // The turn whose final answer a `window.done` closes, for the
+        // `answer_shown` latency (C11 §4).
+        let answered_turn = match frame {
+            ServerFrame::WindowDone(done) if done.window == "primary" => Some(done.turn_id.clone()),
+            _ => None,
+        };
+        let before_answers = self
+            .meetings
+            .lock()
+            .expect("meetings mutex is not poisoned")
+            .active
+            .as_ref()
+            .map(|meeting| meeting.answers.len())
+            .unwrap_or(0);
         let meeting = {
             let mut state = self
                 .meetings
@@ -1278,11 +1353,36 @@ impl Session {
                 None => None,
             }
         };
-        if let Some(meeting) = meeting
+        if let Some(meeting) = meeting.as_ref()
             && let Ok(store) = self.store()
-            && let Err(error) = store.save(&meeting)
+            && let Err(error) = store.save(meeting)
         {
             tracing::warn!(error = %error, "could not save the meeting");
+        }
+        if let Some(meeting) = meeting.as_ref()
+            && let Some(turn_id) = answered_turn.as_deref()
+            && meeting.answers.len() > before_answers
+            && let Some(answer) = meeting.answers.last()
+        {
+            // Latency is the time from the turn's last partial to the answer.
+            let turn_at = meeting
+                .transcript
+                .iter()
+                .find(|turn| turn.turn_id == turn_id)
+                .map(|turn| turn.at)
+                .unwrap_or(answer.at);
+            let latency = answer.at.saturating_sub(turn_at);
+            let style = self.config().voice.answer_style;
+            crate::telemetry::track(
+                "answer_shown",
+                &[
+                    (
+                        "latency_bucket",
+                        serde_json::json!(foxai_core::telemetry::latency_bucket(latency)),
+                    ),
+                    ("answer_style", serde_json::json!(style)),
+                ],
+            );
         }
     }
 
@@ -1774,6 +1874,26 @@ impl Session {
                     }));
                     self.publish_state();
                 }
+                // Report a fresh share once, now that the file count is known.
+                if let Some(confirmed) = self
+                    .pending_project_share
+                    .lock()
+                    .expect("share mutex is not poisoned")
+                    .take()
+                {
+                    crate::telemetry::track(
+                        "project_shared",
+                        &[
+                            ("confirmed", serde_json::json!(confirmed)),
+                            (
+                                "files_bucket",
+                                serde_json::json!(foxai_core::telemetry::count_bucket(u64::from(
+                                    count
+                                ))),
+                            ),
+                        ],
+                    );
+                }
             }
             Err(error) => tracing::warn!(error = %error, dir, "workspace scan failed"),
         }
@@ -1831,7 +1951,13 @@ impl Session {
     /// A folder chosen in a Series is remembered for that Series, so the next
     /// call there shares it automatically. The manual config is never written
     /// here (see [`Self::set_manual_workspace`]).
-    pub fn share_folder(&self, path: &str, source: WorkspaceSource, series: Option<String>) {
+    pub fn share_folder(
+        &self,
+        path: &str,
+        source: WorkspaceSource,
+        series: Option<String>,
+        confirmed: bool,
+    ) {
         let path = path.trim().to_owned();
         if path.is_empty() || !Path::new(&path).is_dir() {
             tracing::warn!(
@@ -1867,6 +1993,12 @@ impl Session {
             source,
         }));
         self.publish_state();
+        // Report the share once the scan knows the file count (C11
+        // `project_shared`); `confirmed` is whether the user picked it.
+        *self
+            .pending_project_share
+            .lock()
+            .expect("share mutex is not poisoned") = Some(confirmed);
         tracing::info!(
             source = source.as_str(),
             "sharing a project folder for this call"
@@ -1962,7 +2094,12 @@ impl Session {
             && Path::new(&path).is_dir()
         {
             let name = folder_name(&path);
-            self.share_folder(&path, WorkspaceSource::Series, Some(series_id.to_owned()));
+            self.share_folder(
+                &path,
+                WorkspaceSource::Series,
+                Some(series_id.to_owned()),
+                false,
+            );
             self.share_asked.store(true, Ordering::Release);
             self.overlay.set_share_notice(Some(ShareNotice {
                 name,
@@ -2030,7 +2167,7 @@ impl Session {
             return;
         };
         let path = pending.path.to_string_lossy().into_owned();
-        self.share_folder(&path, WorkspaceSource::Detected, pending.series);
+        self.share_folder(&path, WorkspaceSource::Detected, pending.series, true);
     }
 
     /// Dismiss the offered folder for this call (the Not now button).
@@ -2046,7 +2183,7 @@ impl Session {
     /// Share a folder the user picked from the native picker.
     pub fn share_picked(&self, path: &str) {
         let series = self.active_series();
-        self.share_folder(path, WorkspaceSource::Detected, series);
+        self.share_folder(path, WorkspaceSource::Detected, series, true);
     }
 
     /// Offer project sharing when the meeting turns to code or design.
@@ -2447,6 +2584,7 @@ impl Session {
                         turn_id.as_deref(),
                     );
                     session.send_json(frame);
+                    session.screenshots.fetch_add(1, Ordering::Relaxed);
                     session.emitter.emit(
                         WindowTarget::Overlay,
                         "toast",
@@ -2480,7 +2618,10 @@ impl Session {
         // before the latest sign-in is stale and must not sign the user out.
         let attempt_generation = self.overlay.sign_in_generation();
         let config = self.config();
-        let realtime_config = RealtimeConfig::new(config.account.realtime_url.clone());
+        let mut realtime_config = RealtimeConfig::new(config.account.realtime_url.clone());
+        // Tell fox-realtime whether it may send PostHog events for this session
+        // (C3/C11): `false` when local analytics is off.
+        realtime_config.analytics = crate::telemetry::analytics_enabled();
         let handle = RealtimeClient::connect(realtime_config, Arc::clone(&self.auth));
         let backend: Arc<dyn Backend> = Arc::new(handle.clone());
         *self.backend.lock().expect("backend mutex is not poisoned") = Some(Arc::clone(&backend));
@@ -2958,6 +3099,9 @@ pub async fn supervise(session: Arc<Session>) {
     // spell; reset whenever the user is signed in.
     let mut signed_out_shown = false;
     loop {
+        // The account may have changed (sign-in in a terminal, `ua` claim,
+        // sign-out): keep Sentry/PostHog identity in step.
+        session.sync_telemetry_identity();
         match account_action(session.refresh_account()) {
             AccountAction::Connect => {
                 signed_out_shown = false;

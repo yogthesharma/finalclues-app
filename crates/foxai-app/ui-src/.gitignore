@@ -1,3 +1,5 @@
 node_modules/
 *.log
 .DS_Store
+# Throwaway source-map build used by the release workflow's Sentry upload.
+dist-maps/

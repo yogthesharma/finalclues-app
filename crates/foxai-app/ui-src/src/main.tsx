@@ -10,7 +10,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import { initWebSentry } from "./lib/sentry";
 import "./styles/globals.css";
+
+// Crash reports (C11): only starts when the Rust side says they are on.
+initWebSentry();
 
 const container = document.getElementById("root");
 if (!container) {

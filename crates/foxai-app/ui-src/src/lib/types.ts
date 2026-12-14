@@ -217,6 +217,16 @@ export interface NoticeView {
   markdown: string;
 }
 
+/** `telemetry_config` (C11): the switches and Sentry config for the webview. */
+export interface TelemetryConfig {
+  sentryEnabled: boolean;
+  sentryDsn: string | null;
+  release: string;
+  environment: string;
+  analyticsEnabled: boolean;
+  home: string | null;
+}
+
 export type PermissionState = "granted" | "denied" | "silent" | "unknown";
 
 export interface PermissionList {

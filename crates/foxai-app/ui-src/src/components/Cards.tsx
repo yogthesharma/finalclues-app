@@ -447,6 +447,11 @@ function EdgeCard({ card }: { card: CardData }): React.ReactElement {
       <div className="min-w-0 flex-1">
         <p className="text-base font-medium text-foreground">{card.message}</p>
         {card.hint && <Hint className="mt-1" text={card.hint} />}
+        {card.kind === "notice" && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            Crash reports and usage analytics are on — change in Settings.
+          </p>
+        )}
         {card.kind === "permissions" ? (
           <PermissionsChecklist onError={setError} />
         ) : (

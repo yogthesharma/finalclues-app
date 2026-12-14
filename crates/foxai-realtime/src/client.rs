@@ -84,6 +84,9 @@ pub struct RealtimeConfig {
     pub handshake_timeout: Duration,
     /// How long to wait for the TCP/TLS/WebSocket connect.
     pub connect_timeout: Duration,
+    /// Whether the server may send PostHog events for this session (C3/C11).
+    /// `false` is sent to the server as `"analytics": false`.
+    pub analytics: bool,
 }
 
 impl RealtimeConfig {
@@ -97,8 +100,22 @@ impl RealtimeConfig {
             idle_timeout: IDLE_TIMEOUT,
             handshake_timeout: Duration::from_secs(15),
             connect_timeout: Duration::from_secs(10),
+            analytics: true,
         }
     }
+}
+
+/// The C3 `hello` frame. `"analytics": false` tells fox-realtime not to send
+/// PostHog events for the session (C11 §3); absent/true is the default.
+fn hello_frame(config: &RealtimeConfig, token: &str, resume: &Option<String>) -> Value {
+    json!({
+        "type": "hello",
+        "token": token,
+        "client": config.client,
+        "platform": config.platform,
+        "resume": resume,
+        "analytics": config.analytics,
+    })
 }
 
 /// The exact close reason fox-realtime uses when a device was revoked
@@ -518,13 +535,7 @@ impl Connection {
             Ok(token) => token,
             Err(_) => return Handshake::Failed(Outcome::Fatal(FatalReason::NeedsLogin)),
         };
-        let hello = json!({
-            "type": "hello",
-            "token": token,
-            "client": self.config.client,
-            "platform": self.config.platform,
-            "resume": self.resume,
-        });
+        let hello = hello_frame(&self.config, &token, &self.resume);
         if let Err(reason) = send_text_ws(&mut ws, &hello).await {
             return Handshake::Failed(Outcome::Reconnect {
                 code: None,
@@ -1090,6 +1101,21 @@ mod tests {
             refresh_delay_at(now + 10 * 24 * 60 * 60, now),
             MAX_REFRESH_DELAY
         );
+    }
+
+    #[test]
+    fn hello_carries_the_analytics_flag() {
+        let mut config = RealtimeConfig::new("wss://rt.example/ws");
+        // Default: analytics on.
+        let hello = hello_frame(&config, "tok", &None);
+        assert_eq!(hello["type"], "hello");
+        assert_eq!(hello["analytics"], true);
+
+        // Local analytics off: the server must not send PostHog events.
+        config.analytics = false;
+        let hello = hello_frame(&config, "tok", &Some("s1".to_owned()));
+        assert_eq!(hello["analytics"], false);
+        assert_eq!(hello["resume"], "s1");
     }
 
     #[test]

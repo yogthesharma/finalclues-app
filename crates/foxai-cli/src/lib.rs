@@ -10,6 +10,7 @@ pub mod cli;
 pub mod commands;
 pub mod gui;
 pub mod logging;
+pub mod telemetry;
 
 use std::process::ExitCode;
 
@@ -47,9 +48,20 @@ pub fn name_from_argv0(argv0: &str) -> &'static str {
     }
 }
 
+/// Load the configuration, falling back to defaults when it cannot be read.
+fn load_config() -> foxai_core::config::Config {
+    foxai_core::paths::config_file()
+        .ok()
+        .and_then(|path| foxai_core::config::ConfigFile::load(&path).ok())
+        .and_then(|file| file.config().ok())
+        .unwrap_or_default()
+}
+
 /// Parse the arguments and run the requested command.
 pub async fn run() -> ExitCode {
     let cli = parse();
+    // Crash reports first (so they own the tracing layer), then logging.
+    let _sentry_guard = telemetry::init_sentry(&load_config());
     let _log_guard = logging::init();
 
     // No subcommand is the common case: start the app.

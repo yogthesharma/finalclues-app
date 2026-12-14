@@ -347,7 +347,7 @@ fn reconcile(app: &AppHandle, plan: &[(String, String, Action)], visible: bool) 
     }
 
     for (name, accelerator, action) in registrations(plan, visible) {
-        if let Err(error) = register_one(app, &accelerator, action) {
+        if let Err(error) = register_one(app, &accelerator, action, &name) {
             tracing::warn!(
                 accelerator,
                 action = name,
@@ -360,19 +360,27 @@ fn reconcile(app: &AppHandle, plan: &[(String, String, Action)], visible: bool) 
     }
 }
 
-fn register_one(app: &AppHandle, accelerator: &str, action: Action) -> Result<(), String> {
+fn register_one(
+    app: &AppHandle,
+    accelerator: &str,
+    action: Action,
+    name: &str,
+) -> Result<(), String> {
     let chord = accelerator.to_owned();
+    let name = name.to_owned();
     app.global_shortcut()
         .on_shortcut(accelerator, move |app, _shortcut, event| {
             if event.state != ShortcutState::Pressed {
                 return;
             }
-            run(app, action, &chord);
+            run(app, action, &chord, &name);
         })
         .map_err(|error| error.to_string())
 }
 
-fn run(app: &AppHandle, action: Action, chord: &str) {
+fn run(app: &AppHandle, action: Action, chord: &str, name: &str) {
+    // The shortcut's action name only, never what it did (C11 §4).
+    crate::telemetry::track("shortcut_used", &[("shortcut", serde_json::json!(name))]);
     // A tray item and its global shortcut share a chord; macOS buffers the
     // shortcut while the menu is open, so the duplicate half is dropped here.
     // Scroll and the other repeatable commands are never guarded.

@@ -35,6 +35,36 @@ jobs:
       - name: Tests
         run: cargo test
 
+  ui:
+    name: UI
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: crates/foxai-app/ui-src/package-lock.json
+
+      - name: Install
+        working-directory: crates/foxai-app/ui-src
+        run: npm ci
+
+      - name: Type-check and lint
+        working-directory: crates/foxai-app/ui-src
+        run: npm run check
+
+      - name: Build and verify the committed output
+        working-directory: crates/foxai-app/ui-src
+        run: |
+          npm run build
+          # crates/foxai-app/ui is the committed Tauri frontendDist; a rebuild
+          # must reproduce it exactly so the shipped UI matches ui-src.
+          git diff --exit-code -- ../ui
+
   scripts:
     name: Release scripts
     runs-on: ubuntu-latest

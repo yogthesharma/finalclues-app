@@ -24,6 +24,7 @@ The first frame from the client must be `hello`, within 10 s of connecting:
 ```
 
 `resume`: `null`, or the `session_id` from an earlier `hello.ok` (see Resume).
+Optional `analytics` (bool, default true): see C11.
 
 Server checks, in order:
 

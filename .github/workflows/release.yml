@@ -31,6 +31,8 @@ jobs:
             target: x86_64-apple-darwin
     env:
       HAS_SIGNING_CERT: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
+      # All three are needed by sentry-cli; missing any one skips the upload.
+      HAS_SENTRY: ${{ secrets.SENTRY_AUTH_TOKEN != '' && secrets.SENTRY_ORG != '' && secrets.SENTRY_PROJECT != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -94,7 +96,36 @@ jobs:
       - name: Package
         env:
           MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          # Telemetry keys are compiled in (`option_env!`); empty = off.
+          FOXAI_SENTRY_DSN: ${{ secrets.FOXAI_SENTRY_DSN }}
+          FOXAI_POSTHOG_API_KEY: ${{ secrets.FOXAI_POSTHOG_API_KEY }}
+          FOXAI_POSTHOG_HOST: ${{ secrets.FOXAI_POSTHOG_HOST }}
         run: scripts/package-macos.sh "$VERSION" "${{ matrix.arch }}"
+
+      - name: Upload debug symbols and source maps to Sentry
+        # Telemetry must never block a release: a Sentry failure is non-fatal.
+        if: env.HAS_SENTRY == 'true'
+        continue-on-error: true
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+        run: |
+          set -euo pipefail
+          # Pinned install instead of piping a remote script.
+          npm install -g @sentry/cli@4.8.0
+          sentry-cli releases new "foxai-app@$VERSION"
+          # dSYMs sit next to the binaries (release profile keeps line tables);
+          # they are never added to the shipped tarball.
+          sentry-cli debug-files upload --include-sources \
+            "target/${{ matrix.target }}/release"
+          # UI source maps, rebuilt into a throwaway directory only.
+          ( cd crates/foxai-app/ui-src \
+            && npm ci \
+            && npx vite build --outDir dist-maps --sourcemap )
+          sentry-cli sourcemaps upload --release "foxai-app@$VERSION" \
+            crates/foxai-app/ui-src/dist-maps
+          sentry-cli releases finalize "foxai-app@$VERSION"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -116,6 +147,9 @@ jobs:
     concurrency:
       group: release-build-windows-${{ github.ref }}
       cancel-in-progress: false
+    env:
+      # All three are needed by sentry-cli; missing any one skips the upload.
+      HAS_SENTRY: ${{ secrets.SENTRY_AUTH_TOKEN != '' && secrets.SENTRY_ORG != '' && secrets.SENTRY_PROJECT != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -136,7 +170,36 @@ jobs:
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
       - name: Package
+        env:
+          # Telemetry keys are compiled in (`option_env!`); empty = off.
+          FOXAI_SENTRY_DSN: ${{ secrets.FOXAI_SENTRY_DSN }}
+          FOXAI_POSTHOG_API_KEY: ${{ secrets.FOXAI_POSTHOG_API_KEY }}
+          FOXAI_POSTHOG_HOST: ${{ secrets.FOXAI_POSTHOG_HOST }}
         run: scripts/package-windows.ps1 $env:VERSION
+
+      - name: Upload debug symbols and source maps to Sentry
+        # Telemetry must never block a release: a Sentry failure is non-fatal.
+        if: env.HAS_SENTRY == 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+        run: |
+          set -euo pipefail
+          # Pinned install instead of piping a remote script.
+          npm install -g @sentry/cli@4.8.0
+          sentry-cli releases new "foxai-app@$VERSION"
+          # PDBs sit next to the binaries; the zip only ships the executables.
+          sentry-cli debug-files upload --include-sources \
+            "target/x86_64-pc-windows-msvc/release"
+          ( cd crates/foxai-app/ui-src \
+            && npm ci \
+            && npx vite build --outDir dist-maps --sourcemap )
+          sentry-cli sourcemaps upload --release "foxai-app@$VERSION" \
+            crates/foxai-app/ui-src/dist-maps
+          sentry-cli releases finalize "foxai-app@$VERSION"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
