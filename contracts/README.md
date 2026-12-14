@@ -16,6 +16,7 @@ uses it in the same release.
 | [C8-auth.md](C8-auth.md) | sign-in screens on fox-site, device approval, revocation to fox-realtime, account deletion | all |
 | [C7-credits.md](C7-credits.md) | pricing: prepaid USD balance, top-ups from $5, per-minute usage | all |
 | [C11-telemetry.md](C11-telemetry.md) | Sentry error reports and PostHog usage analytics, consent, event catalog | all |
+| [C12-documents.md](C12-documents.md) | documents: dashboard upload, R2 storage, retrieval in live meetings | fox-site, fox-api, fox-realtime |
 
 Brand: [brand/theme.css](brand/theme.css) (colour tokens, light `:root` and `.dark`)
 and [brand/logo.svg](brand/logo.svg) (`fill="currentColor"`; always drawn in
