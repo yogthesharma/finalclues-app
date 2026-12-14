@@ -1676,7 +1676,7 @@ dependencies = [
 
 [[package]]
 name = "foxai-app"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1709,7 +1709,7 @@ dependencies = [
 
 [[package]]
 name = "foxai-capture"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "dirs",
  "foxai-core",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "foxai-cli"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -1752,7 +1752,7 @@ dependencies = [
 
 [[package]]
 name = "foxai-core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "foxai-realtime"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "foxai-capture",
  "foxai-core",
