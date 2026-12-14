@@ -308,6 +308,8 @@ export interface LlmResponsePayload {
 
 export interface WindowPayload {
   tab?: string;
+  /** The primary `view` the router mapped (`workflow`, `code`, `project`, …). */
+  view?: string;
   title?: string;
   delta?: string;
   first?: boolean;

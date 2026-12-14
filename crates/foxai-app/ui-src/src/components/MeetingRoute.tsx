@@ -284,16 +284,33 @@ export function MeetingRoute(): React.ReactElement {
   const tabsVisible = shownTabs.length >= 2;
   const projectConnected = Boolean(state.overlay.shared);
   const codeFilter = projectConnected ? state.selectedFile : "";
+  const focusTab = state.focusTab;
+  const panelClearedRef = useRef(panelCleared);
+  panelClearedRef.current = panelCleared;
+
+  // Content that just started (a new board, a restored board, a new answer)
+  // asks for its tab, even when another tab already has content. The request is
+  // keyed, so one ask selects one tab and a repeated ask for the same tab does
+  // nothing; a cleared panel has nothing to show yet.
+  useEffect(() => {
+    if (!focusTab) return;
+    if (panelClearedRef.current) return;
+    setActiveTab(focusTab.name);
+  }, [focusTab]);
 
   // A newly connected project gives the Code tab content even before the first
-  // note or answer, so select it when the current tab is suddenly empty.
+  // note or answer, so select it when the current tab is suddenly empty. A
+  // pending request for another tab always wins, and a loading tab is not
+  // empty yet.
   useEffect(() => {
     if (panelCleared) return;
+    if (focusTab && focusTab.name !== activeTab) return;
+    if (tabs[activeTab].loading) return;
     if (TABS.some((name) => tabHasContent(state, name)) && !tabHasContent(state, activeTab)) {
       const first = TABS.find((name) => tabHasContent(state, name));
       if (first) setActiveTab(first);
     }
-  }, [state, activeTab, panelCleared]);
+  }, [state, activeTab, panelCleared, focusTab, tabs]);
 
   const activeTabState = tabs[activeTab];
   const sections = activeTabState.sections ?? [];

@@ -38,9 +38,12 @@ import {
   type CoachNotePayload,
 } from "./coach";
 import {
-  applyPanelHistory,
-  type PanelHistoryItem,
-} from "./panel";
+  focusRequest,
+  shouldFocusDesign,
+  windowFocusTab,
+  type FocusRequest,
+} from "./focus";
+import { applyPanelHistory, type PanelHistoryItem } from "./panel";
 import {
   applyProjectActiveFile,
   applyProjectFiles,
@@ -136,6 +139,8 @@ export interface OverlayStoreState {
   panelHistory: PanelHistoryItem[];
   /** True after `panel.clear`, until the next answer fills the panel. */
   panelCleared: boolean;
+  /** The tab content that just started asked to be shown (C13/C15). */
+  focusTab: FocusRequest | null;
   /** The project file the notes are filtered to (empty for all). */
   selectedFile: string;
   /** True while the camera button's screenshot is in flight (C15 §2). */
@@ -207,13 +212,21 @@ export const overlayStore = createStore<OverlayStoreState>({
   heard: [],
   topicText: "",
   meetingTopic: "",
-  say: { final: "", buffer: "", live: false, turnId: "", source: null, lowConfidence: false },
+  say: {
+    final: "",
+    buffer: "",
+    live: false,
+    turnId: "",
+    source: null,
+    lowConfidence: false,
+  },
   sayError: null,
   pendingFocus: "",
   board: EMPTY_BOARD_STATE,
   coachNotes: [],
   panelHistory: [],
   panelCleared: false,
+  focusTab: null,
   selectedFile: "",
   cameraBusy: false,
   cameraError: null,
@@ -260,10 +273,14 @@ export function tabText(tab: TabState): string {
 }
 
 /** True when a tab has something to show, including the board and coach notes. */
-export function tabHasContent(state: OverlayStoreState, name: TabName): boolean {
+export function tabHasContent(
+  state: OverlayStoreState,
+  name: TabName,
+): boolean {
   if (state.panelCleared) return false;
   if (name === "design") return activeBoard(state.board) !== null;
-  if (name === "code") return state.coachNotes.length > 0 || Boolean(state.overlay.shared);
+  if (name === "code")
+    return state.coachNotes.length > 0 || Boolean(state.overlay.shared);
   return tabText(state.tabs[name]).trim().length > 0;
 }
 
@@ -324,13 +341,18 @@ function isPlaceholderTitle(title: string): boolean {
 
 const ROUTES: Route[] = ["home", "meeting", "settings"];
 
+/** True between an Earlier restore and the board snapshot that answers it. */
+let pendingBoardRestore = false;
+
 function applyRoute(
   route: string,
   section: string | null,
   options: { push?: boolean } = {},
 ): void {
   const opts = options;
-  const next: Route = ROUTES.includes(route as Route) ? (route as Route) : "home";
+  const next: Route = ROUTES.includes(route as Route)
+    ? (route as Route)
+    : "home";
   const current = overlayStore.peek();
   if (next === current.route && next !== "settings") {
     set((state) => ({ ...state, currentSection: section ?? null }));
@@ -341,7 +363,9 @@ function applyRoute(
     set((state) => ({
       ...state,
       currentSection: target,
-      reveal: target ? { section: target, nonce: (state.reveal?.nonce ?? 0) + 1 } : state.reveal,
+      reveal: target
+        ? { section: target, nonce: (state.reveal?.nonce ?? 0) + 1 }
+        : state.reveal,
     }));
     return;
   }
@@ -364,8 +388,15 @@ export function goBack(): void {
   const state = overlayStore.peek();
   const stack = state.routeStack.slice();
   const target = stack.pop() ?? "home";
-  set((s) => ({ ...s, route: target, routeStack: stack, currentSection: null }));
-  void invoke("overlay_navigate", { route: target, section: null }).catch(() => {});
+  set((s) => ({
+    ...s,
+    route: target,
+    routeStack: stack,
+    currentSection: null,
+  }));
+  void invoke("overlay_navigate", { route: target, section: null }).catch(
+    () => {},
+  );
 }
 
 // ── Actions ────────────────────────────────────────────────────────────────
@@ -447,6 +478,19 @@ export function setActiveTab(name: TabName): void {
   set((state) => ({ ...state, activeTab: name }));
 }
 
+/**
+ * Ask the meeting view to select `name` because content just started there.
+ *
+ * Unlike a plain tab click this is keyed (`focusTab.seq`), so content that
+ * arrives for a tab the user is not reading brings that tab up exactly once.
+ */
+function requestTabFocus(
+  state: OverlayStoreState,
+  name: TabName,
+): OverlayStoreState {
+  return { ...state, focusTab: focusRequest(state.focusTab, name) };
+}
+
 /** The user picked a design-board tab (C13 `board.select`). */
 export function boardSelect(id: string): void {
   set((state) => ({ ...state, board: applyActive(state.board, id) }));
@@ -460,7 +504,10 @@ export function boardFocus(block: string): void {
   const state = overlayStore.peek();
   const board = activeBoard(state.board);
   if (!board) return;
-  set((current) => ({ ...current, board: applyFocusLocal(current.board, board.id, block) }));
+  set((current) => ({
+    ...current,
+    board: applyFocusLocal(current.board, board.id, block),
+  }));
   void invoke("board_focus", { block }).catch((error) =>
     console.warn("[overlay] board.focus failed", error),
   );
@@ -469,6 +516,8 @@ export function boardFocus(block: string): void {
 /** Restore an archived panel topic (C15 `panel.restore`). */
 export function restorePanel(item: PanelHistoryItem): void {
   if (!item.id) return;
+  // A restored board arrives as board.snapshot; the next one asks for Design.
+  pendingBoardRestore = item.view === "board";
   void invoke("panel_restore", { id: item.id, item: item.raw }).catch((error) =>
     console.warn("[overlay] panel.restore failed", error),
   );
@@ -531,7 +580,9 @@ export function releaseAskFocus(): void {
   const state = overlayStore.peek();
   if (!state.askFocused) return;
   set((s) => ({ ...s, askFocused: false }));
-  void invoke("overlay_focus", { focusable: !liveMeeting(state) }).catch(() => {});
+  void invoke("overlay_focus", { focusable: !liveMeeting(state) }).catch(
+    () => {},
+  );
 }
 
 export function showModeToast(message?: string): void {
@@ -577,13 +628,20 @@ export function loadMeetings(): Promise<void> {
     .then((view) => {
       set((state) => ({
         ...state,
-        meetings: view && typeof view === "object" ? view : { folders: [], meetings: [] },
+        meetings:
+          view && typeof view === "object"
+            ? view
+            : { folders: [], meetings: [] },
         meetingsLoaded: true,
         homeError: null,
       }));
     })
     .catch((error) => {
-      set((state) => ({ ...state, homeError: String(error), meetingsLoaded: true }));
+      set((state) => ({
+        ...state,
+        homeError: String(error),
+        meetingsLoaded: true,
+      }));
     });
 }
 
@@ -604,7 +662,12 @@ export async function startMeeting(
       folder: folderId || null,
       sourceApp: sourceApp || null,
     });
-    set((state) => ({ ...state, route: "meeting", meetingReadOnly: false, currentSection: null }));
+    set((state) => ({
+      ...state,
+      route: "meeting",
+      meetingReadOnly: false,
+      currentSection: null,
+    }));
   } catch (error) {
     if (!String(error).includes("memory-notice")) {
       setHomeError(`Could not start the meeting: ${error}`);
@@ -651,12 +714,16 @@ export function dismissCallPrompt(): void {
 
 /** Accept the offered project folder for this call. */
 export function shareAccept(): void {
-  void invoke("share_accept").catch((error) => console.warn("[overlay] share failed", error));
+  void invoke("share_accept").catch((error) =>
+    console.warn("[overlay] share failed", error),
+  );
 }
 
 /** Pick another folder for this call (native picker). */
 export function sharePickAnother(): void {
-  void invoke("share_pick_another").catch((error) => console.warn("[overlay] picker failed", error));
+  void invoke("share_pick_another").catch((error) =>
+    console.warn("[overlay] picker failed", error),
+  );
 }
 
 /** Dismiss the offered folder for this call. */
@@ -695,19 +762,29 @@ export function workspaceChange(): Promise<void> {
 }
 
 /** The project folder currently shared, for the Settings row. */
-export const projectStatusStore = createStore<{ status: ProjectStatus | null; loaded: boolean }>({
+export const projectStatusStore = createStore<{
+  status: ProjectStatus | null;
+  loaded: boolean;
+}>({
   status: null,
   loaded: false,
 });
 
-export function useProjectStatus(): { status: ProjectStatus | null; loaded: boolean } {
+export function useProjectStatus(): {
+  status: ProjectStatus | null;
+  loaded: boolean;
+} {
   return useStore(projectStatusStore, (state) => state);
 }
 
 export function loadProjectStatus(): void {
   void invoke<ProjectStatus>("project_status")
-    .then((status) => projectStatusStore.set(() => ({ status: status ?? null, loaded: true })))
-    .catch(() => projectStatusStore.set(() => ({ status: null, loaded: true })));
+    .then((status) =>
+      projectStatusStore.set(() => ({ status: status ?? null, loaded: true })),
+    )
+    .catch(() =>
+      projectStatusStore.set(() => ({ status: null, loaded: true })),
+    );
 }
 
 export function newCallMeeting(): void {
@@ -723,13 +800,17 @@ export function continueCall(folderId: string): void {
 export function pickCallFolder(): void {
   const state = overlayStore.peek();
   if (state.route !== "home") {
-    void invoke("overlay_navigate", { route: "home", section: null }).catch(() => {});
+    void invoke("overlay_navigate", { route: "home", section: null }).catch(
+      () => {},
+    );
   }
   openFolderPicker();
 }
 
 // Folder picker visibility lives in a tiny separate store to keep it local.
-export const folderPickerStore = createStore<{ open: boolean }>({ open: false });
+export const folderPickerStore = createStore<{ open: boolean }>({
+  open: false,
+});
 export function openFolderPicker(): void {
   folderPickerStore.set(() => ({ open: true }));
   const state = overlayStore.peek();
@@ -815,9 +896,11 @@ export function moveMeeting(id: string, folder: string | null): void {
 }
 
 export function saveMeetingAsFolder(id: string, name: string): Promise<void> {
-  return invoke<MeetingsView>("meeting_save_as_folder", { id, name }).then((view) => {
-    set((state) => ({ ...state, meetings: view }));
-  });
+  return invoke<MeetingsView>("meeting_save_as_folder", { id, name }).then(
+    (view) => {
+      set((state) => ({ ...state, meetings: view }));
+    },
+  );
 }
 
 export function memoryNoticeAccept(): Promise<void> {
@@ -862,13 +945,21 @@ function upsertTurn(turnId: string, text: string, partial: boolean): void {
 }
 
 export function resetSession(): void {
+  pendingBoardRestore = false;
   set((state) => ({
     ...state,
     heard: [],
     topicText: "",
     meetingTopic: "",
     meetingReadOnly: false,
-    say: { final: "", buffer: "", live: false, turnId: "", source: null, lowConfidence: false },
+    say: {
+      final: "",
+      buffer: "",
+      live: false,
+      turnId: "",
+      source: null,
+      lowConfidence: false,
+    },
     sayError: null,
     modeRates: null,
     modeRatesLoaded: false,
@@ -878,6 +969,7 @@ export function resetSession(): void {
     coachNotes: [],
     panelHistory: [],
     panelCleared: false,
+    focusTab: null,
     selectedFile: "",
     cameraBusy: false,
     cameraError: null,
@@ -891,9 +983,14 @@ export function resetSession(): void {
 }
 
 /** The persisted source of a saved answer, or `null` for a general answer. */
-function sourceFromStored(answer: StoredAnswer | undefined): AnswerSource | null {
+function sourceFromStored(
+  answer: StoredAnswer | undefined,
+): AnswerSource | null {
   const meetings = (Array.isArray(answer?.sources) ? answer!.sources : [])
-    .map((entry) => ({ title: String(entry?.title ?? ""), date: String(entry?.date ?? "") }))
+    .map((entry) => ({
+      title: String(entry?.title ?? ""),
+      date: String(entry?.date ?? ""),
+    }))
     .filter((meeting) => meeting.title || meeting.date);
   if (!meetings.length) return null;
   return { meetings, count: meetings.length };
@@ -950,28 +1047,29 @@ function renderStoredMeeting(meeting: StoredMeeting): void {
     heard,
     meetingTopic,
     topicText: meetingTopic,
-    say: { final: sayFinal, buffer: "", live: false, turnId: "", source: saySource, lowConfidence: sayLow },
+    say: {
+      final: sayFinal,
+      buffer: "",
+      live: false,
+      turnId: "",
+      source: saySource,
+      lowConfidence: sayLow,
+    },
     tabs,
     activeTab: first ?? "notes",
   }));
 }
 
 function tabFromView(view: unknown): TabName {
-  const name = String(view ?? "").toLowerCase();
-  if (name === "workflow") return "design";
-  if (name === "code" || name === "project") return "code";
-  return "notes";
-}
-
-function tabName(payload: WindowPayload | undefined): TabName {
-  const name = payload?.tab ? String(payload.tab) : "";
-  return TABS.includes(name as TabName) ? (name as TabName) : "notes";
+  return windowFocusTab(view, "");
 }
 
 // ── Diagram focus ──────────────────────────────────────────────────────────
 
 function clearFocusClasses(): void {
-  document.querySelectorAll(".fox-focus").forEach((el) => el.classList.remove("fox-focus"));
+  document
+    .querySelectorAll(".fox-focus")
+    .forEach((el) => el.classList.remove("fox-focus"));
 }
 
 function focusNodeMatches(node: string, group: Element): boolean {
@@ -1073,7 +1171,9 @@ function applyMemoryUsed(payload: MemoryUsedPayload | undefined): void {
   let titles = toList(payload.titles);
   let dates = toList(payload.dates);
   if (!titles.length && Array.isArray(payload.meetings)) {
-    titles = payload.meetings.map((m) => (m?.title ? String(m.title) : "")).filter(Boolean);
+    titles = payload.meetings
+      .map((m) => (m?.title ? String(m.title) : ""))
+      .filter(Boolean);
     dates = payload.meetings.map((m) => (m?.date ? String(m.date) : ""));
   }
   const count = Number(payload.count) || titles.length || 0;
@@ -1081,15 +1181,22 @@ function applyMemoryUsed(payload: MemoryUsedPayload | undefined): void {
   const source: AnswerSource | null =
     count > 0
       ? {
-          meetings: titles.map((title, index) => ({ title, date: dates[index] ?? "" })),
+          meetings: titles.map((title, index) => ({
+            title,
+            date: dates[index] ?? "",
+          })),
           count: Math.max(count, titles.length),
         }
       : null;
   set((state) => {
     const memoryByTurn =
-      turnId && source ? { ...state.memoryByTurn, [turnId]: source } : state.memoryByTurn;
+      turnId && source
+        ? { ...state.memoryByTurn, [turnId]: source }
+        : state.memoryByTurn;
     const say =
-      turnId && source && state.say.turnId === turnId ? { ...state.say, source } : state.say;
+      turnId && source && state.say.turnId === turnId
+        ? { ...state.say, source }
+        : state.say;
     let tabs = state.tabs;
     if (turnId && source) {
       for (const name of TABS) {
@@ -1133,7 +1240,10 @@ export function runCommand(name: string | undefined): void {
   const state = overlayStore.peek();
   if (name === "help") {
     if (state.route !== "meeting") {
-      void invoke("overlay_navigate", { route: "settings", section: "shortcuts" }).catch(() => {});
+      void invoke("overlay_navigate", {
+        route: "settings",
+        section: "shortcuts",
+      }).catch(() => {});
       return;
     }
     set((s) => ({ ...s, helpOpen: !s.helpOpen }));
@@ -1149,7 +1259,9 @@ export function runCommand(name: string | undefined): void {
     }
     const close = Array.from(
       document.querySelectorAll<HTMLButtonElement>("#cards .button"),
-    ).find((el) => /^(Done|Dismiss|Cancel|Hide)$/.test(el.textContent?.trim() ?? ""));
+    ).find((el) =>
+      /^(Done|Dismiss|Cancel|Hide)$/.test(el.textContent?.trim() ?? ""),
+    );
     close?.click();
   } else if (name === "copy") {
     const code =
@@ -1163,6 +1275,177 @@ export function runCommand(name: string | undefined): void {
   }
 }
 
+// ── Board and window frames ────────────────────────────────────────────────
+
+/** A `coach-note`: a new note in the Code tab; it never steals focus. */
+export function applyCoachNoteFrame(payload: CoachNotePayload): void {
+  set((state) => ({
+    ...state,
+    coachNotes: applyCoachNote(state.coachNotes, payload),
+  }));
+}
+
+/** A `board.snapshot`: the server's full board list (a restore refills it). */
+export function applyBoardSnapshot(
+  payload: BoardSnapshotPayload | undefined,
+): void {
+  set((state) => {
+    const board = applySnapshot(state.board, payload);
+    const restored = pendingBoardRestore;
+    pendingBoardRestore = false;
+    // A restore is a deliberate jump back to a topic; a snapshot of the board
+    // already shown is not. Neither steals focus from another tab otherwise.
+    const focus = restored
+      ? activeBoard(board) !== null
+      : shouldFocusDesign(state.board, board);
+    const next = {
+      ...state,
+      board,
+      panelCleared:
+        String(payload?.active ?? "").trim().length > 0
+          ? false
+          : state.panelCleared,
+    };
+    return focus ? requestTabFocus(next, "design") : next;
+  });
+}
+
+/** A `board.ops` batch: incremental edits to one board. */
+export function applyBoardOps(payload: BoardOpsPayload | undefined): void {
+  const ops = Array.isArray(payload?.ops) ? payload.ops : [];
+  const newBoard = ops.some(
+    (op) => (op as { op?: unknown })?.op === "new_board",
+  );
+  set((state) => {
+    const board = applyOps(state.board, payload);
+    const next = {
+      ...state,
+      board,
+      panelCleared: newBoard ? false : state.panelCleared,
+    };
+    return shouldFocusDesign(state.board, board, newBoard)
+      ? requestTabFocus(next, "design")
+      : next;
+  });
+}
+
+/** A `board.active`: the server made a board current (new topic or restore). */
+export function applyBoardActive(
+  payload: { board?: string } | undefined,
+): void {
+  const boardId = String(payload?.board ?? "");
+  // A restore that answers with an activation needs no later snapshot hint.
+  pendingBoardRestore = false;
+  set((state) => {
+    const board = applyActive(state.board, boardId);
+    const next = {
+      ...state,
+      board,
+      panelCleared: boardId.trim() ? false : state.panelCleared,
+    };
+    return shouldFocusDesign(state.board, board)
+      ? requestTabFocus(next, "design")
+      : next;
+  });
+}
+
+/** A `window.start`: a new primary answer begins, so show its tab. */
+export function applyWindowStart(payload: WindowPayload | undefined): void {
+  const title = String(payload?.title ?? "").trim();
+  const name = windowFocusTab(payload?.view, payload?.tab);
+  const turnId = String(payload?.turnId ?? "");
+  // A restore that answers with an answer (not a board) sets no board hint.
+  pendingBoardRestore = false;
+  set((s) => {
+    const next = {
+      ...s,
+      topicText: title || s.topicText,
+      panelCleared: false,
+      tabs: {
+        ...s.tabs,
+        [name]: {
+          ...s.tabs[name],
+          streamed: "",
+          loading: true,
+          turnId,
+          source: turnId ? (s.memoryByTurn[turnId] ?? null) : null,
+          lowConfidence: false,
+        },
+      },
+    };
+    return requestTabFocus(next, name);
+  });
+}
+
+/** A `window.delta`: streaming text for the tab its view names. */
+export function applyWindowDelta(payload: WindowPayload | undefined): void {
+  if (!payload) return;
+  const name = windowFocusTab(payload.view, payload.tab);
+  const delta = payload.delta ? String(payload.delta) : "";
+  if (!delta) return;
+  const turnId = String(payload?.metadata?.turnId ?? "");
+  set((s) => {
+    const tab = s.tabs[name];
+    return {
+      ...s,
+      panelCleared: false,
+      tabs: {
+        ...s.tabs,
+        [name]: {
+          ...tab,
+          streamed: (payload.first ? "" : tab.streamed) + delta,
+          loading: true,
+          turnId: turnId || tab.turnId,
+          source: turnId ? (s.memoryByTurn[turnId] ?? null) : tab.source,
+        },
+      },
+    };
+  });
+}
+
+/** A `display-llm-response` (`window.done`): the answer's final markdown. */
+export function applyWindowResponse(payload: WindowPayload | undefined): void {
+  if (!payload) return;
+  const name = windowFocusTab(payload.view, payload.tab);
+  const turnId = String(payload?.metadata?.turnId ?? "");
+  set((s) => {
+    const tab = s.tabs[name];
+    const stripped = stripUnsureMarker(
+      payload.content ? String(payload.content) : tab.streamed,
+    );
+    let content = stripped.text;
+    const lowConfidence = isLowConfidence(payload.confidence, stripped.low);
+    const paged = content.match(
+      /^((?:[^\n]*›[^\n]*\n\n)?)([^\n]+?)\s+\((\d+)\/(\d+)\)\s*\n/,
+    );
+    const titles = paged ? paged[2].split(" · ") : [];
+    let sections: string[] = [];
+    let section = 0;
+    if (paged && titles.length === Number(paged[4])) {
+      sections = titles.map((title) => title.replace(/\*\*/g, ""));
+      section = Number(paged[3]) - 1;
+      content = paged[1] + content.slice(paged[0].length).replace(/^\n+/, "");
+    }
+    return {
+      ...s,
+      panelCleared: false,
+      tabs: {
+        ...s.tabs,
+        [name]: {
+          content,
+          streamed: "",
+          loading: false,
+          sections,
+          section,
+          turnId: turnId || tab.turnId,
+          source: turnId ? (s.memoryByTurn[turnId] ?? null) : tab.source,
+          lowConfidence,
+        },
+      },
+    };
+  });
+}
+
 // ── Event wiring ───────────────────────────────────────────────────────────
 
 let wired = false;
@@ -1172,50 +1455,42 @@ export function initOverlay(): () => void {
   if (wired) return () => {};
   wired = true;
   const unsubscribers: (() => void)[] = [];
-  const add = <T,>(name: string, handler: (payload: T) => void) => {
+  const add = <T>(name: string, handler: (payload: T) => void) => {
     void listen<T>(name, handler).then((off) => unsubscribers.push(off));
   };
 
   add("overlay-state", (payload: OverlayState) => applyState(payload));
-  add("route-changed", (payload: { route?: string; section?: string | null }) => {
-    if (!payload?.route) return;
-    applyRoute(String(payload.route), payload.section ?? null, { push: true });
-  });
+  add(
+    "route-changed",
+    (payload: { route?: string; section?: string | null }) => {
+      if (!payload?.route) return;
+      applyRoute(String(payload.route), payload.section ?? null, {
+        push: true,
+      });
+    },
+  );
   add("overlay-cycle-tab", () => cycleTab());
-  add("overlay-command", (payload: { name?: string }) => runCommand(payload?.name));
+  add("overlay-command", (payload: { name?: string }) =>
+    runCommand(payload?.name),
+  );
   add("memory-used", (payload: MemoryUsedPayload) => applyMemoryUsed(payload));
-  add("board-snapshot", (payload: BoardSnapshotPayload) => {
-    set((state) => ({
-      ...state,
-      board: applySnapshot(state.board, payload),
-      panelCleared:
-        String(payload?.active ?? "").trim().length > 0 ? false : state.panelCleared,
-    }));
-  });
-  add("board-ops", (payload: BoardOpsPayload) => {
-    const ops = Array.isArray(payload?.ops) ? payload.ops : [];
-    const newBoard = ops.some((op) => (op as { op?: unknown })?.op === "new_board");
-    set((state) => ({
-      ...state,
-      board: applyOps(state.board, payload),
-      panelCleared: newBoard ? false : state.panelCleared,
-    }));
-  });
-  add("board-active", (payload: { board?: string }) => {
-    const board = String(payload?.board ?? "");
-    set((state) => ({
-      ...state,
-      board: applyActive(state.board, board),
-      panelCleared: board.trim() ? false : state.panelCleared,
-    }));
-  });
-  add("coach-note", (payload: CoachNotePayload) => {
-    set((state) => ({ ...state, coachNotes: applyCoachNote(state.coachNotes, payload) }));
-  });
+  add("board-snapshot", (payload: BoardSnapshotPayload) =>
+    applyBoardSnapshot(payload),
+  );
+  add("board-ops", (payload: BoardOpsPayload) => applyBoardOps(payload));
+  add("board-active", (payload: { board?: string }) =>
+    applyBoardActive(payload),
+  );
+  add("coach-note", (payload: CoachNotePayload) =>
+    applyCoachNoteFrame(payload),
+  );
   add("coach-resolved", (payload: { id?: string }) => {
     set((state) => ({
       ...state,
-      coachNotes: applyCoachResolved(state.coachNotes, String(payload?.id ?? "")),
+      coachNotes: applyCoachResolved(
+        state.coachNotes,
+        String(payload?.id ?? ""),
+      ),
     }));
   });
   add("panel-history", (payload: { items?: unknown }) => {
@@ -1228,12 +1503,14 @@ export function initOverlay(): () => void {
     // C15 §1: the topic judge archived the panel and started a new topic. The
     // left panel (tabs, coach notes, project filter) is cleared; the boards
     // stay known and the archive stays available under "Earlier".
+    pendingBoardRestore = false;
     set((state) => ({
       ...state,
       tabs: emptyTabs(),
       coachNotes: [],
       selectedFile: "",
       panelCleared: true,
+      focusTab: null,
       pendingFocus: "",
       // C15 §1: archiving a board makes no board active, but the boards stay
       // in the list (the Earlier menu restores one).
@@ -1242,15 +1519,22 @@ export function initOverlay(): () => void {
     clearFocusClasses();
   });
   add("project-files", (payload: unknown) => applyProjectFiles(payload));
-  add("project-active-file", (payload: unknown) => applyProjectActiveFile(payload));
+  add("project-active-file", (payload: unknown) =>
+    applyProjectActiveFile(payload),
+  );
   add("camera-state", (payload: { state?: string; message?: string }) => {
     const phase = String(payload?.state ?? "");
     const message = String(payload?.message ?? "");
     set((state) => {
-      if (phase === "started") return { ...state, cameraBusy: true, cameraError: null };
+      if (phase === "started")
+        return { ...state, cameraBusy: true, cameraError: null };
       if (phase === "done") return { ...state, cameraBusy: false };
       if (phase === "failed") {
-        return { ...state, cameraBusy: false, cameraError: message || "The screenshot failed." };
+        return {
+          ...state,
+          cameraBusy: false,
+          cameraError: message || "The screenshot failed.",
+        };
       }
       return state;
     });
@@ -1262,19 +1546,26 @@ export function initOverlay(): () => void {
       ...s,
       overlay: {
         ...s.overlay,
-        meeting: { ...s.overlay.meeting!, mode: payload.mode as "notes" | "assist" },
+        meeting: {
+          ...s.overlay.meeting!,
+          mode: payload.mode as "notes" | "assist",
+        },
       },
     }));
     applyMeetingMode();
   });
-  add("mode-notes", (payload: { message?: string }) => showModeToast(payload?.message));
+  add("mode-notes", (payload: { message?: string }) =>
+    showModeToast(payload?.message),
+  );
   add("panel-opacity", (payload: { alpha?: number }) => {
     const value = Number(payload?.alpha);
     if (!Number.isFinite(value)) return;
     set((s) => ({ ...s, opacity: value }));
   });
   add("llm-scroll", (payload: ScrollPayload) => scrollCurrent(payload));
-  add("llm-focus", (payload: FocusPayload) => focusLLMNode(payload?.node ?? ""));
+  add("llm-focus", (payload: FocusPayload) =>
+    focusLLMNode(payload?.node ?? ""),
+  );
   add("transcription-received", (payload: TranscriptPayload) => {
     if (!payload) return;
     upsertTurn(payload.turn_id ?? "", payload.text ?? "", false);
@@ -1317,14 +1608,17 @@ export function initOverlay(): () => void {
   });
   add("transcription-llm-response", (payload: LlmResponsePayload) => {
     const turnId = String(payload?.messageId ?? "");
-    const stripped = stripUnsureMarker(payload?.response ? String(payload.response) : "");
+    const stripped = stripUnsureMarker(
+      payload?.response ? String(payload.response) : "",
+    );
     set((s) => {
       // What the reader already sees (the buffer, minus any marker). If the
       // final text matches it, keep that exact text so the blocks already shown
       // are not re-rendered; only replace when the answer really differs.
       const shown = stripUnsureMarker(s.say.buffer).text;
       const same =
-        s.say.live && normalizeWhitespace(shown) === normalizeWhitespace(stripped.text);
+        s.say.live &&
+        normalizeWhitespace(shown) === normalizeWhitespace(stripped.text);
       return {
         ...s,
         say: {
@@ -1340,7 +1634,9 @@ export function initOverlay(): () => void {
     });
   });
   add("script-error", (payload: { message?: string }) => {
-    const message = payload?.message ? String(payload.message) : "The answer failed.";
+    const message = payload?.message
+      ? String(payload.message)
+      : "The answer failed.";
     set((s) => ({ ...s, sayError: message }));
   });
   add("topic", (payload: { title?: string }) => {
@@ -1348,94 +1644,11 @@ export function initOverlay(): () => void {
     if (!title) return;
     set((s) => ({ ...s, meetingTopic: title, topicText: title }));
   });
-  add("window-start", (payload: WindowPayload) => {
-    const title = String(payload?.title ?? "").trim();
-    const name = tabName(payload);
-    const turnId = String(payload?.turnId ?? "");
-    set((s) => ({
-      ...s,
-      topicText: title || s.topicText,
-      panelCleared: false,
-      tabs: {
-        ...s.tabs,
-        [name]: {
-          ...s.tabs[name],
-          streamed: "",
-          loading: true,
-          turnId,
-          source: turnId ? (s.memoryByTurn[turnId] ?? null) : null,
-          lowConfidence: false,
-        },
-      },
-      activeTab: name,
-    }));
-  });
-  add("window-delta", (payload: WindowPayload) => {
-    if (!payload) return;
-    const name = tabName(payload);
-    const delta = payload.delta ? String(payload.delta) : "";
-    if (!delta) return;
-    const turnId = String(payload?.metadata?.turnId ?? "");
-    set((s) => {
-      const tab = s.tabs[name];
-      return {
-        ...s,
-        panelCleared: false,
-        tabs: {
-          ...s.tabs,
-          [name]: {
-            ...tab,
-            streamed: (payload.first ? "" : tab.streamed) + delta,
-            loading: true,
-            turnId: turnId || tab.turnId,
-            source: turnId ? (s.memoryByTurn[turnId] ?? null) : tab.source,
-          },
-        },
-      };
-    });
-  });
-  add("display-llm-response", (payload: WindowPayload) => {
-    if (!payload) return;
-    const name = tabName(payload);
-    const turnId = String(payload?.metadata?.turnId ?? "");
-    set((s) => {
-      const tab = s.tabs[name];
-      const stripped = stripUnsureMarker(
-        payload.content ? String(payload.content) : tab.streamed,
-      );
-      let content = stripped.text;
-      const lowConfidence = isLowConfidence(payload.confidence, stripped.low);
-      const paged = content.match(
-        /^((?:[^\n]*›[^\n]*\n\n)?)([^\n]+?)\s+\((\d+)\/(\d+)\)\s*\n/,
-      );
-      const titles = paged ? paged[2].split(" · ") : [];
-      let sections: string[] = [];
-      let section = 0;
-      if (paged && titles.length === Number(paged[4])) {
-        sections = titles.map((title) => title.replace(/\*\*/g, ""));
-        section = Number(paged[3]) - 1;
-        content = paged[1] + content.slice(paged[0].length).replace(/^\n+/, "");
-      }
-      return {
-        ...s,
-        panelCleared: false,
-        tabs: {
-          ...s.tabs,
-          [name]: {
-            content,
-            streamed: "",
-            loading: false,
-            sections,
-            section,
-            turnId: turnId || tab.turnId,
-            source: turnId ? (s.memoryByTurn[turnId] ?? null) : tab.source,
-            lowConfidence,
-          },
-        },
-        activeTab: name,
-      };
-    });
-  });
+  add("window-start", (payload: WindowPayload) => applyWindowStart(payload));
+  add("window-delta", (payload: WindowPayload) => applyWindowDelta(payload));
+  add("display-llm-response", (payload: WindowPayload) =>
+    applyWindowResponse(payload),
+  );
   add("session-cleared", () => resetSession());
   add("toast", (payload: { message?: string }) => {
     const message = payload?.message ?? "";
@@ -1455,7 +1668,10 @@ export function initOverlay(): () => void {
       set((s) => ({
         ...s,
         currentSection: payload.section!,
-        reveal: { section: payload.section!, nonce: (s.reveal?.nonce ?? 0) + 1 },
+        reveal: {
+          section: payload.section!,
+          nonce: (s.reveal?.nonce ?? 0) + 1,
+        },
       }));
     }
   });
@@ -1474,7 +1690,9 @@ export function bootOverlay(): void {
   initOverlay();
   void invokeLogged<OverlayState>("overlay_state")
     .then(applyState)
-    .catch((error) => console.warn("[overlay] could not load the state", error));
+    .catch((error) =>
+      console.warn("[overlay] could not load the state", error),
+    );
 }
 
 export { applyRoute };

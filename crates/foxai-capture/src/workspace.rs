@@ -104,6 +104,9 @@ struct Stamp {
 pub struct WorkspaceScanner {
     root: PathBuf,
     seen: BTreeMap<String, Stamp>,
+    /// The text last read for each shared file, so the Code tab's read-only
+    /// preview can show a file without touching the disk again.
+    texts: BTreeMap<String, String>,
     first: bool,
 }
 
@@ -113,6 +116,7 @@ impl WorkspaceScanner {
         Self {
             root: root.into(),
             seen: BTreeMap::new(),
+            texts: BTreeMap::new(),
             first: true,
         }
     }
@@ -135,6 +139,17 @@ impl WorkspaceScanner {
         self.seen.keys().cloned().collect()
     }
 
+    /// The text kept for `relative` by the last scan, if it is shared.
+    ///
+    /// Only files the scan accepted are kept: a secret file, an ignored file
+    /// or a file over the size limit is never returned here. The text is the
+    /// same one `workspace.sync` sent; nothing is read from disk.
+    pub fn file_text(&self, relative: &str) -> Option<&str> {
+        let normalized = relative.trim().replace('\\', "/");
+        let key = normalized.strip_prefix("./").unwrap_or(&normalized);
+        self.texts.get(key).map(String::as_str)
+    }
+
     /// Scan the folder and return the change set since the previous scan.
     pub fn scan(&mut self) -> Result<WorkspaceDelta, ScanError> {
         let metadata = fs::metadata(&self.root).map_err(|source| ScanError::Root {
@@ -153,25 +168,39 @@ impl WorkspaceScanner {
 
         let selected = self.collect();
 
+        let present: std::collections::BTreeSet<&str> =
+            selected.iter().map(|(path, _, _)| path.as_str()).collect();
+
         let mut upsert = Vec::new();
+        let mut texts = std::mem::take(&mut self.texts);
         for (path, absolute, stamp) in &selected {
             let changed = self.seen.get(path) != Some(stamp);
-            if (self.first || changed)
-                && let Some(text) = read_utf8(absolute)
-            {
-                upsert.push(WorkspaceFile {
-                    path: path.clone(),
-                    text,
-                    mtime: stamp.mtime,
-                });
+            if !self.first && !changed {
+                continue;
+            }
+            match read_utf8(absolute) {
+                Some(text) => {
+                    texts.insert(path.clone(), text.clone());
+                    upsert.push(WorkspaceFile {
+                        path: path.clone(),
+                        text,
+                        mtime: stamp.mtime,
+                    });
+                }
+                None => {
+                    // A file that just changed into something unreadable must
+                    // not keep its previous text around.
+                    texts.remove(path);
+                }
             }
         }
+        // Never keep text for a file the last scan no longer shares.
+        texts.retain(|path, _| present.contains(path.as_str()));
 
-        let present: std::collections::BTreeSet<&String> = selected.iter().map(|s| &s.0).collect();
         let delete: Vec<String> = self
             .seen
             .keys()
-            .filter(|key| !present.contains(key))
+            .filter(|key| !present.contains(key.as_str()))
             .cloned()
             .collect();
 
@@ -180,6 +209,7 @@ impl WorkspaceScanner {
             .into_iter()
             .map(|(path, _, stamp)| (path, stamp))
             .collect();
+        self.texts = texts;
         self.first = false;
 
         Ok(WorkspaceDelta {
@@ -549,6 +579,44 @@ mod tests {
         assert!(scanner.paths().is_empty());
         scanner.scan().expect("scan");
         assert_eq!(scanner.paths(), vec!["b.py", "src/a.py"]);
+    }
+
+    #[test]
+    fn the_scanner_keeps_the_text_it_shared() {
+        let temp = TempDir::new().expect("tempdir");
+        write(temp.path(), "src/app.py", b"print('hi')\n");
+        write(temp.path(), ".env", b"SECRET=1");
+        let mut scanner = WorkspaceScanner::new(temp.path());
+        assert_eq!(scanner.file_text("src/app.py"), None);
+        scanner.scan().expect("scan");
+        assert_eq!(scanner.file_text("src/app.py"), Some("print('hi')\n"));
+        // A path the scan never kept has no text, whatever the caller asks.
+        assert_eq!(scanner.file_text(".env"), None);
+        assert_eq!(scanner.file_text("missing.py"), None);
+        // Windows-style separators and a leading `./` reach the same key.
+        assert_eq!(scanner.file_text("src\\app.py"), Some("print('hi')\n"));
+        assert_eq!(scanner.file_text("./src/app.py"), Some("print('hi')\n"));
+    }
+
+    #[test]
+    fn the_text_follows_later_scans_and_deletions() {
+        let temp = TempDir::new().expect("tempdir");
+        write(temp.path(), "a.py", b"one");
+        write(temp.path(), "b.py", b"two");
+        let mut scanner = WorkspaceScanner::new(temp.path());
+        scanner.scan().expect("first");
+
+        write(temp.path(), "a.py", b"one changed");
+        fs::remove_file(temp.path().join("b.py")).expect("remove");
+        scanner.scan().expect("second");
+
+        assert_eq!(scanner.file_text("a.py"), Some("one changed"));
+        assert_eq!(scanner.file_text("b.py"), None);
+
+        // A file that becomes unreadable loses its old text too.
+        write(temp.path(), "a.py", &[0xff, 0xfe, 0x00, 0x01]);
+        scanner.scan().expect("third");
+        assert_eq!(scanner.file_text("a.py"), None);
     }
 
     #[test]

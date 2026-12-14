@@ -28,6 +28,8 @@ export interface ProjectTreeState {
   activeLine: number;
   /** Editor family for Open (`vscode`, `cursor`, `windsurf`, `idea`, …). */
   editor: string;
+  /** Bumped on every `project-files` frame, so the preview can refresh. */
+  revision: number;
   /** True once the command answered at least once. */
   loaded: boolean;
 }
@@ -41,6 +43,7 @@ const EMPTY: ProjectTreeState = {
   activeFile: "",
   activeLine: 0,
   editor: "vscode",
+  revision: 0,
   loaded: false,
 };
 
@@ -76,6 +79,7 @@ export function applyProjectFiles(payload: unknown): void {
     activeFile:
       typeof record.activeFile === "string" ? record.activeFile : state.activeFile,
     activeLine: Number(record.activeLine) > 0 ? Number(record.activeLine) : state.activeLine,
+    revision: state.revision + 1,
     loaded: true,
   }));
 }
@@ -99,6 +103,7 @@ export function loadProjectTree(): Promise<void> {
     .then((tree) => {
       if (!tree || typeof tree !== "object") return;
       const files = strings(tree.files);
+      const revision = projectStore.peek().revision;
       projectStore.set(() => ({
         active: Boolean(tree.active),
         name: String(tree.name ?? ""),
@@ -108,6 +113,7 @@ export function loadProjectTree(): Promise<void> {
         activeFile: String(tree.activeFile ?? ""),
         activeLine: Number(tree.activeLine) > 0 ? Number(tree.activeLine) : 0,
         editor: String(tree.editor ?? "vscode") || "vscode",
+        revision,
         loaded: true,
       }));
     })

@@ -74,6 +74,7 @@ needs Node.
 | `camera_capture` | **new** (C15 camera) | `state/overlay.ts` `cameraCapture`; `StatusBar.tsx` camera button (`screenshot.add`, mode `new`) |
 | `project_tree` | **new** (C15 project tree) | `state/project.ts` `loadProjectTree`; `ProjectPanel.tsx` (the scanner's synced file list, never a rescan) |
 | `open_project_file` | **new** (C15 project tree) | `state/project.ts` `openProjectFile`; `ProjectPanel.tsx` Open (editor URL, no writes) |
+| `project_file_text` | **new** (C15 project tree preview) | `lib/project.ts` `projectFileText`; `ProjectFilePreview.tsx` (read-only text from the scanner's in-memory copy, no disk reads) |
 | `telemetry_config` | **new** (C11 telemetry) | `lib/sentry.ts` `initWebSentry` (Sentry in the webview) |
 | `track` | **new** (C11 telemetry) | `lib/sentry.ts` `track` (goes through the Rust catalog check) |
 
@@ -175,6 +176,8 @@ needs Node.
 | Design board (tabs, group frames, block cards, arrows, detail diagrams, focus) | overlays `workflow` Mermaid document | `DesignBoard.tsx` + `lib/boardLayout.ts` (`@dagrejs/dagre`) + `state/board.ts`; replaces the diagram in the Design tab when boards arrive |
 | Coach notes stack (severity, path:line, resolved collapsed) | **new** (C14 code coach) | `CoachNotes.tsx` + `state/coach.ts`, shown at the top of the Code tab; the Say panel is untouched |
 | Project view (tree, active-file mark, mention highlights, Open, Commands strip) | **new** (C15 project tree) | `ProjectPanel.tsx` + `state/project.ts` + `lib/project.ts`; the tree comes from the scanner's `workspace.sync` list and nothing is written |
+| Project file preview (line numbers, highlighting, marked agent lines, Open, close) | **new** (C15 project tree preview) | `ProjectFilePreview.tsx` + `lib/highlight.ts` (`highlightCode`, `highlightedLines`) + `project_file_text`; text from the scanner's in-memory copy, refreshed on `project-files` |
+| Tab focus requests (new board, restored board, new answer selects its tab) | overlay.js (a tab was shown only when the current one was empty) | `state/focus.ts` + `state/overlay.ts` `focusTab`; the effect in `MeetingRoute.tsx` selects it once per request |
 | Panel history ("New topic" empty state, "Earlier" menu, restore) | **new** (C15 panel history) | `state/panel.ts` + `PanelHistory.tsx` + `state/overlay.ts`; the header row in `MeetingRoute.tsx` |
 | Camera button (spinner, error toast, shortcut tooltip) | **new** (C15 camera) | `StatusBar.tsx` + `state/overlay.ts` + `CameraToast.tsx`; runs the screenshot shortcut's `screenshot.add` path |
 | Transparency of inner surfaces (cards, diagrams, code, notes, tree, menus) | **new** (C15 overlay polish) | `styles/globals.css`: `.inner-surface`, `.inner-surface-strong`, `.surface-info`, `.surface-warning`, `--code-surface`, `--popover-surface` |

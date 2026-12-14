@@ -111,9 +111,12 @@ Top to bottom:
    `window-start`, `window-delta` and `display-llm-response`:
    `workflow` → **Design** (Mermaid, `window.focus` highlights a node),
    `code`/`project` → **Code**, `qa`/`mcq`/`intro`/`story` (and anything else) →
-   **Notes**. Each tab keeps its latest content, new content selects its tab,
-   empty tabs show a short hint, and the whole area stays hidden until there is
-   something to show. `cycle_tabs` (default `Ctrl+Alt+T`) selects the next tab,
+   **Notes**. Each tab keeps its latest content, content that *starts a topic*
+   selects its own tab even when the current tab already has content (a new or
+   restored design board, or a `window.start` for another view), while
+   incremental board edits never steal the tab the user is reading. Empty tabs
+   show a short hint, and the whole area stays hidden until there is something
+   to show. `cycle_tabs` (default `Ctrl+Alt+T`) selects the next tab,
    since the overlay may be click-through; `scroll_*` shortcuts and the project
    paging shortcuts keep working.
 
@@ -133,11 +136,16 @@ Top to bottom:
    editor's active file marked (`project-active-file`), and highlights for files
    named in notes or the answer (full relative paths and unique basenames, with
    the line and a short reason from the note title). Clicking a file filters the
-   notes to it; **Open** asks the detected editor (`vscode://`, `cursor://`,
-   `windsurf://`, `idea://`, `zed://`) to show the file. Nothing is ever written.
+   notes to it and shows a read-only preview under the tree: the text the
+   scanner already shared (`project_file_text`, never a fresh disk read), with
+   line numbers, the overlay's code highlighting, and the lines the notes or the
+   answer name marked and scrolled into view. The preview refreshes on every
+   `project-files` frame; **Open in editor** asks the detected editor
+   (`vscode://`, `cursor://`, `windsurf://`, `idea://`, `zed://`) to show the
+   file, and the close button clears the selection. Nothing is ever written.
    The **Commands** strip lists shell commands from fenced
    `bash`/`sh`/`shell`/`zsh` blocks and `$ ` lines, newest first, each with a
-   copy button.
+   copy button (hidden while the preview is open).
 
 ### Notes and Assist
 

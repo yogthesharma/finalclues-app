@@ -1159,6 +1159,15 @@ pub fn open_project_file(
     session.inner().open_project_file(&path, line.unwrap_or(0))
 }
 
+/// The text of a shared project file for the Code tab's preview (C15 §3).
+#[tauri::command]
+pub fn project_file_text(
+    session: tauri::State<'_, Arc<Session>>,
+    path: String,
+) -> Result<crate::session::ProjectFileText, String> {
+    session.inner().workspace_file_text(&path)
+}
+
 /// Show the native folder picker and return the chosen path.
 async fn choose_folder(app: &tauri::AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt as _;

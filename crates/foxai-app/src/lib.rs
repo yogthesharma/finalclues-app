@@ -210,6 +210,7 @@ pub fn run() {
             commands::camera_capture,
             commands::project_tree,
             commands::open_project_file,
+            commands::project_file_text,
             commands::telemetry_config,
             commands::track,
         ])

@@ -226,6 +226,10 @@ local variables or request bodies.
 
 Project access is read-only: while a project is connected, its source files,
 `git status` and the working-tree diff (capped at 60 KB) are sent to fox-realtime.
+The Code tab can also show one shared file's text in the overlay (`project_file_text`),
+read from the scanner's in-memory copy rather than the disk and capped at
+200 KB / 4000 lines; a file the scanner skipped (a secret or an ignored file)
+stays unreadable there.
 The code coach's screen change detector keeps a 64×40 grayscale thumbnail on this
 machine and never uploads it; it only decides when to take a normal screenshot.
 

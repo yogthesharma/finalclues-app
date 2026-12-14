@@ -17,16 +17,19 @@ import {
   extractCommands,
   projectBasename,
   projectHighlights,
+  resolveTreePath,
   type ProjectHighlight,
   type ProjectTreeNode,
 } from "../lib/project";
 import { track } from "../lib/sentry";
-import { selectFile, tabText, useOverlay } from "../state/overlay";
 import {
-  loadProjectTree,
-  openProjectFile,
-  useProject,
-} from "../state/project";
+  clearSelectedFile,
+  selectFile,
+  tabText,
+  useOverlay,
+} from "../state/overlay";
+import { loadProjectTree, openProjectFile, useProject } from "../state/project";
+import { ProjectFilePreview } from "./ProjectFilePreview";
 
 function indent(depth: number): React.CSSProperties {
   return { paddingLeft: `${4 + depth * 10}px` };
@@ -69,9 +72,17 @@ function TreeBranch({
             size={11}
             strokeWidth={1.75}
             aria-hidden="true"
-            className={cn("shrink-0 transition-transform", !closed && "rotate-90")}
+            className={cn(
+              "shrink-0 transition-transform",
+              !closed && "rotate-90",
+            )}
           />
-          <Icon size={12} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+          <Icon
+            size={12}
+            strokeWidth={1.75}
+            aria-hidden="true"
+            className="shrink-0"
+          />
           <span className="truncate font-medium">{node.name}</span>
         </button>
         {!closed && (
@@ -124,7 +135,12 @@ function TreeBranch({
           )}
         >
           <span className="flex min-w-0 items-center gap-1">
-            <FileCode2 size={12} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+            <FileCode2
+              size={12}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="shrink-0"
+            />
             <span className="truncate">{projectBasename(node.path)}</span>
             {active && (
               <span
@@ -150,7 +166,12 @@ function TreeBranch({
             type="button"
             aria-label={`Open ${node.path} in the editor`}
             data-tooltip="Open in the editor"
-            onClick={() => openProjectFile(node.path, highlight?.line ?? (active ? activeLine : 0))}
+            onClick={() =>
+              openProjectFile(
+                node.path,
+                highlight?.line ?? (active ? activeLine : 0),
+              )
+            }
             className="inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-foreground/6 hover:text-foreground"
           >
             <ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
@@ -198,7 +219,11 @@ export function ProjectPanel(): React.ReactElement | null {
     () =>
       projectHighlights(
         project.files,
-        notes.map((note) => ({ path: note.path, line: note.line, title: note.title })),
+        notes.map((note) => ({
+          path: note.path,
+          line: note.line,
+          title: note.title,
+        })),
         `${codeText}\n${sayText}`,
       ),
     [project.files, notes, codeText, sayText],
@@ -206,12 +231,32 @@ export function ProjectPanel(): React.ReactElement | null {
 
   const commands = useMemo(() => {
     const sources = [
-      ...notes.map((note) => ({ text: note.markdown, source: "note" as const })),
+      ...notes.map((note) => ({
+        text: note.markdown,
+        source: "note" as const,
+      })),
       { text: codeText, source: "answer" as const },
       { text: sayText, source: "answer" as const },
     ];
     return extractCommands(sources).slice(0, 12);
   }, [notes, codeText, sayText]);
+
+  // The lines the preview marks: every note line for the file plus the
+  // answer/note highlight's line, deduped and ascending.
+  const previewLines = useMemo(() => {
+    if (!selectedFile) return [];
+    const found = notes
+      .filter(
+        (note) =>
+          note.path &&
+          resolveTreePath(note.path, project.files) === selectedFile,
+      )
+      .map((note) => note.line)
+      .filter((line) => line > 0);
+    const highlightLine = highlights[selectedFile]?.line ?? 0;
+    if (highlightLine > 0) found.push(highlightLine);
+    return Array.from(new Set(found)).sort((left, right) => left - right);
+  }, [notes, selectedFile, highlights, project.files]);
 
   if (!shared) return null;
 
@@ -228,7 +273,10 @@ export function ProjectPanel(): React.ReactElement | null {
     void copyToClipboard(command).then((ok) => {
       if (!ok) return;
       setCopied(command);
-      window.setTimeout(() => setCopied((value) => (value === command ? "" : value)), 1200);
+      window.setTimeout(
+        () => setCopied((value) => (value === command ? "" : value)),
+        1200,
+      );
     });
   };
 
@@ -246,13 +294,19 @@ export function ProjectPanel(): React.ReactElement | null {
       </div>
 
       {!project.loaded ? (
-        <p className="m-0 text-xs text-muted-foreground">Reading the project…</p>
+        <p className="m-0 text-xs text-muted-foreground">
+          Reading the project…
+        </p>
       ) : project.files.length === 0 ? (
         <p className="m-0 text-xs text-muted-foreground">
           No source files are shared yet. They appear after the next scan.
         </p>
       ) : (
-        <ul role="tree" aria-label="Project files" className="m-0 max-h-[168px] list-none overflow-y-auto p-0">
+        <ul
+          role="tree"
+          aria-label="Project files"
+          className="m-0 max-h-[168px] list-none overflow-y-auto p-0"
+        >
           {project.tree.map((node) => (
             <TreeBranch
               key={node.path}
@@ -270,15 +324,30 @@ export function ProjectPanel(): React.ReactElement | null {
         </ul>
       )}
 
-      {commands.length > 0 && (
+      {selectedFile && (
+        <ProjectFilePreview
+          path={selectedFile}
+          lines={previewLines}
+          revision={project.revision}
+          onClose={clearSelectedFile}
+        />
+      )}
+
+      {commands.length > 0 && !selectedFile && (
         <div className="flex flex-col gap-1 border-t border-border pt-1.5">
           <p className="m-0 flex items-center gap-1 text-[11px] font-semibold tracking-[0.04em] uppercase text-muted-foreground">
             <Terminal size={12} strokeWidth={1.75} aria-hidden="true" />
             Commands
           </p>
           {commands.map((item) => (
-            <div key={item.command} className="command-row flex min-h-7 items-center gap-1 rounded-[6px] px-1">
-              <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground" data-tooltip={item.command}>
+            <div
+              key={item.command}
+              className="command-row flex min-h-7 items-center gap-1 rounded-[6px] px-1"
+            >
+              <code
+                className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground"
+                data-tooltip={item.command}
+              >
                 {item.command}
               </code>
               <button
@@ -289,7 +358,12 @@ export function ProjectPanel(): React.ReactElement | null {
                 className="inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-foreground/6 hover:text-foreground"
               >
                 {copied === item.command ? (
-                  <Check size={12} strokeWidth={1.75} aria-hidden="true" className="text-primary" />
+                  <Check
+                    size={12}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="text-primary"
+                  />
                 ) : (
                   <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
                 )}

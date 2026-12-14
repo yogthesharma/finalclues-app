@@ -131,7 +131,7 @@ export function App(): React.ReactElement {
       queued = false;
       const regions = Array.from(
         document.querySelectorAll(
-          ".statusbar, .shell-region, .board-scroll, .project-panel, [role='tree'], [role='button'], [role='tab'], [role='menuitem'], button, a[href], input, select, textarea",
+          ".statusbar, .shell-region, .board-scroll, .project-panel, .project-preview, [role='tree'], [role='button'], [role='tab'], [role='menuitem'], button, a[href], input, select, textarea",
         ),
       )
         .concat(

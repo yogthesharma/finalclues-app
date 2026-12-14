@@ -441,6 +441,24 @@
   .project-file-highlight {
     background: color-mix(in srgb, var(--primary) 10%, transparent);
   }
+  /* ── Project file preview (C15 §3) ────────────────────────────────────── */
+  .project-preview {
+    background: var(--code-surface);
+    color: var(--code-foreground);
+  }
+  .project-preview-line {
+    min-height: 1.35em;
+    /* Rows off-screen are not laid out; a 4000-line file stays cheap. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 1.35em;
+  }
+  .project-preview-line-focus {
+    background: color-mix(in srgb, var(--primary) 16%, transparent);
+    box-shadow: inset 2px 0 0 var(--primary);
+  }
+  .project-preview-gutter {
+    min-width: 2.2em;
+  }
   .menu-surface {
     background: var(--popover-surface, var(--popover));
   }
@@ -644,17 +662,21 @@
     border-color: var(--primary);
     color: var(--primary);
   }
-  .markdown .tok-comment {
+  .markdown .tok-comment,
+  .project-preview .tok-comment {
     color: var(--code-comment);
     font-style: italic;
   }
-  .markdown .tok-string {
+  .markdown .tok-string,
+  .project-preview .tok-string {
     color: var(--code-string);
   }
-  .markdown .tok-number {
+  .markdown .tok-number,
+  .project-preview .tok-number {
     color: var(--code-number);
   }
-  .markdown .tok-keyword {
+  .markdown .tok-keyword,
+  .project-preview .tok-keyword {
     color: var(--code-keyword);
     font-weight: 600;
   }

@@ -169,6 +169,9 @@ const HIGHLIGHT_ALIASES: Record<string, string> = {
 
 const regexCache = new Map<string, RegExp>();
 
+/** The largest source fenced blocks are highlighted at (see `highlightCode`). */
+const HIGHLIGHT_LIMIT = 20000;
+
 function highlightKeywords(words: string[]): string {
   return `\\b(?:${words.join("|")})\\b`;
 }
@@ -198,18 +201,25 @@ function escapeCode(value: string): string {
   });
 }
 
+/** Escape plain code for `innerHTML` when no highlighting applies. */
+export function escapeCodeText(value: unknown): string {
+  return escapeCode(String(value ?? ""));
+}
+
 /**
  * `text` is the raw code (not HTML). Returns escaped HTML with token spans, or
  * `null` when the language is unknown, the block is very large, or nothing was
- * recognised. Callers keep the plain block in that case.
+ * recognised. Callers keep the plain block in that case. `limit` is the largest
+ * source length to scan (fenced blocks stay small; the file preview is bigger).
  */
 export function highlightCode(
   text: unknown,
   language: unknown,
+  limit = HIGHLIGHT_LIMIT,
 ): string | null {
   try {
     const source = String(text ?? "");
-    if (!source || source.length > 20000) return null;
+    if (!source || source.length > limit) return null;
     const name = HIGHLIGHT_ALIASES[String(language ?? "").toLowerCase()];
     if (!name) return null;
     const regex = regexFor(name);
@@ -241,4 +251,49 @@ export function highlightCode(
   } catch {
     return null;
   }
+}
+
+const SPAN_OPEN = /^<span\b[^>]*>$/;
+
+/**
+ * Split highlighted HTML into one string per source line.
+ *
+ * A token span that crosses a line break (a multi-line comment or string) is
+ * closed at the end of the line and reopened on the next one, so every line is
+ * a self-contained HTML fragment that a line-numbered preview can render.
+ */
+export function highlightedLines(html: string): string[] {
+  const lines: string[] = [];
+  const open: string[] = [];
+  const closing = () =>
+    open
+      .slice()
+      .reverse()
+      .map(() => "</span>")
+      .join("");
+  let current = "";
+  let index = 0;
+  while (index < html.length) {
+    const character = html[index];
+    if (character === "<") {
+      const end = html.indexOf(">", index);
+      if (end === -1) break;
+      const tag = html.slice(index, end + 1);
+      if (tag.startsWith("</span")) open.pop();
+      else if (SPAN_OPEN.test(tag)) open.push(tag);
+      current += tag;
+      index = end + 1;
+      continue;
+    }
+    if (character === "\n") {
+      lines.push(current + closing());
+      current = open.join("");
+      index += 1;
+      continue;
+    }
+    current += character;
+    index += 1;
+  }
+  if (current !== "" || lines.length === 0) lines.push(current + closing());
+  return lines;
 }

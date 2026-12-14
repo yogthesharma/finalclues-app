@@ -2,10 +2,13 @@
  * The Code tab's project view (C15 §3): the folder tree, file mentions and the
  * commands strip.
  *
- * Everything here is pure: the tree is built from the file list
- * `workspace.sync` already sent, mentions are matched against that list and
- * commands are read out of markdown. The app never rescans the folder.
+ * Everything here is pure except the read-only file preview: the tree is built
+ * from the file list `workspace.sync` already sent, mentions are matched
+ * against that list and commands are read out of markdown. The app never
+ * rescans the folder.
  */
+
+import { invoke } from "./bridge";
 
 export interface ProjectTreeNode {
   /** Last path segment. */
@@ -43,6 +46,18 @@ export interface ProjectCommand {
   command: string;
   /** Where it was found (`note` or `answer`). */
   source: "note" | "answer";
+}
+
+/** One shared project file's text, as the session's preview command returns it. */
+export interface ProjectFileText {
+  /** The file's path, relative to the project. */
+  path: string;
+  /** The file's text, capped by the Rust side (200 KiB / 4000 lines). */
+  text: string;
+  /** True when the text was cut to those caps. */
+  truncated: boolean;
+  /** The highlighter language for the extension (`python`, `rust`, …). */
+  language: string;
 }
 
 /** Normalize a server/tree path to `a/b/c` without a leading `./`. */
@@ -166,7 +181,7 @@ function basenameOwners(paths: string[]): Map<string, string | null> {
 }
 
 /** Resolve a note path against the tree (exact, unique basename or suffix). */
-function resolveTreePath(path: string, paths: string[]): string {
+export function resolveTreePath(path: string, paths: string[]): string {
   const normalized = normalizeProjectPath(path);
   if (!normalized) return "";
   const exact = paths.find((candidate) => candidate === normalized);
@@ -292,4 +307,17 @@ export function extractCommands(
     }
   }
   return out;
+}
+
+/**
+ * Read one shared project file for the Code tab's read-only preview (C15 §3).
+ *
+ * The text comes from the scanner's in-memory copy of the last sync, never a
+ * fresh read of the folder: a file the scan skipped stays unreadable here, and
+ * a path outside the project is refused by the session.
+ */
+export function projectFileText(path: unknown): Promise<ProjectFileText> {
+  return invoke<ProjectFileText>("project_file_text", {
+    path: normalizeProjectPath(path),
+  });
 }

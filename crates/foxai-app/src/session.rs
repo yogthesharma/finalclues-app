@@ -164,6 +164,31 @@ pub struct WorkspaceTree {
     pub editor: String,
 }
 
+/// One shared project file's text, for the Code tab's read-only preview
+/// (C15 §3).
+///
+/// The text is the copy the scanner kept from the last `workspace.sync` scan;
+/// a file the scanner skipped (a secret, an ignored file, a file over the size
+/// limit) has no entry and cannot be read this way.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFileText {
+    /// The file's path, relative to the shared folder and POSIX.
+    pub path: String,
+    /// The file's text, capped at [`PROJECT_PREVIEW_MAX_BYTES`] and
+    /// [`PROJECT_PREVIEW_MAX_LINES`].
+    pub text: String,
+    /// True when the text was cut to the caps above.
+    pub truncated: bool,
+    /// The highlighter language for the extension (`python`, `rust`, …).
+    pub language: String,
+}
+
+/// The largest text the preview shows (200 KiB).
+pub const PROJECT_PREVIEW_MAX_BYTES: usize = 200 * 1024;
+/// The largest number of lines the preview shows.
+pub const PROJECT_PREVIEW_MAX_LINES: usize = 4000;
+
 /// The folder shared for the current call (when the manual config is empty).
 #[derive(Debug, Clone)]
 struct ActiveShare {
@@ -2473,13 +2498,7 @@ impl Session {
         let Some(effective) = self.effective_workspace() else {
             return Err("Connect a project first.".to_owned());
         };
-        let relative = path.trim().replace('\\', "/");
-        if relative.is_empty() {
-            return Err("Choose a file first.".to_owned());
-        }
-        if relative.starts_with('/') || relative.split('/').any(|part| part == "..") {
-            return Err("That file is outside the project.".to_owned());
-        }
+        let relative = project_relative_path(path)?;
         let root = std::fs::canonicalize(&effective.path).map_err(|error| error.to_string())?;
         let absolute = std::fs::canonicalize(root.join(&relative)).map_err(|error| {
             tracing::debug!(error = %error, "project file could not be resolved");
@@ -2496,6 +2515,49 @@ impl Session {
         open::that(&url).map_err(|error| {
             tracing::warn!(error = %error, editor, "could not open the project file");
             "Could not open the editor.".to_owned()
+        })
+    }
+
+    /// The text of a shared project file for the Code tab's preview (C15 §3).
+    ///
+    /// The text comes from the scanner's in-memory copy of the last
+    /// `workspace.sync` scan: the disk is never read again, so a secret file,
+    /// an ignored file or a file over the size limit stays unreadable however
+    /// the path is spelled. The text is capped so one big file cannot stall the
+    /// overlay.
+    pub fn workspace_file_text(&self, path: &str) -> Result<ProjectFileText, String> {
+        let relative = project_relative_path(path)?;
+        let Some(effective) = self.effective_workspace() else {
+            return Err("Connect a project first.".to_owned());
+        };
+        let wanted = std::path::Path::new(&effective.path);
+        let wanted = std::fs::canonicalize(wanted).unwrap_or_else(|_| wanted.to_path_buf());
+        let text = {
+            let state = self
+                .workspace
+                .lock()
+                .expect("workspace mutex is not poisoned");
+            state
+                .scanner
+                .as_ref()
+                // After a folder switch the old scanner may linger until the
+                // next scan: never show the previous project's files.
+                .filter(|scanner| {
+                    let root = scanner.root();
+                    std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()) == wanted
+                })
+                .and_then(|scanner| scanner.file_text(&relative))
+                .map(str::to_owned)
+        };
+        let Some(text) = text else {
+            return Err("That file is not shared.".to_owned());
+        };
+        let (text, truncated) = preview_text(&text);
+        Ok(ProjectFileText {
+            path: relative.clone(),
+            text,
+            truncated,
+            language: language_for_path(&relative).to_owned(),
         })
     }
 
@@ -3925,6 +3987,83 @@ pub fn spawn_cloud_loop(session: Arc<Session>) {
     });
 }
 
+/// A project command's path as a relative POSIX path.
+///
+/// Absolute paths and `..` segments are refused: a project command only ever
+/// names a file inside the shared folder. The same rule serves `Open` and the
+/// read-only preview.
+fn project_relative_path(path: &str) -> Result<String, String> {
+    let relative = path.trim().replace('\\', "/");
+    if relative.is_empty() {
+        return Err("Choose a file first.".to_owned());
+    }
+    if relative.starts_with('/') || relative.split('/').any(|part| part == "..") {
+        return Err("That file is outside the project.".to_owned());
+    }
+    Ok(relative)
+}
+
+/// Cap a project file's text at the preview's size and line limits.
+///
+/// Returns the text to show and whether anything was cut. A single line longer
+/// than the byte cap is cut on a character boundary, so the UTF-8 stays valid.
+fn preview_text(text: &str) -> (String, bool) {
+    let mut out = String::new();
+    let mut truncated = false;
+    for (lines, line) in text.split_inclusive('\n').enumerate() {
+        if lines >= PROJECT_PREVIEW_MAX_LINES || out.len() + line.len() > PROJECT_PREVIEW_MAX_BYTES
+        {
+            truncated = true;
+            break;
+        }
+        out.push_str(line);
+    }
+    if truncated && out.is_empty() {
+        let mut end = PROJECT_PREVIEW_MAX_BYTES.min(text.len());
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        out.push_str(&text[..end]);
+    }
+    (out, truncated)
+}
+
+/// The highlighter language for a project file's extension.
+///
+/// The names match the overlay's highlighter (`lib/highlight.ts`), so the
+/// preview lights up exactly like a fenced block of the same language.
+fn language_for_path(relative: &str) -> &'static str {
+    let extension = Path::new(relative)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "py" => "python",
+        "js" | "mjs" | "cjs" | "jsx" => "javascript",
+        "ts" | "tsx" => "typescript",
+        "go" => "go",
+        "java" => "java",
+        "kt" => "kotlin",
+        "rs" => "rust",
+        "rb" => "ruby",
+        "php" => "php",
+        "cs" => "csharp",
+        "c" | "h" => "c",
+        "cc" | "cpp" | "cxx" | "hpp" => "cpp",
+        "swift" => "swift",
+        "sql" => "sql",
+        "json" => "json",
+        "yaml" | "yml" => "yaml",
+        "toml" => "toml",
+        "md" => "markdown",
+        "html" => "html",
+        "css" => "css",
+        "sh" => "bash",
+        _ => "text",
+    }
+}
+
 /// Start the 1 Hz workspace scanner thread.
 pub fn spawn_workspace_loop(session: Arc<Session>) {
     std::thread::spawn(move || {
@@ -4754,5 +4893,63 @@ mod tests {
             candidate_source_str(foxai_capture::CandidateSource::RecentRepo),
             "recent_repo"
         );
+    }
+
+    #[test]
+    fn project_paths_stay_inside_the_folder() {
+        assert_eq!(
+            project_relative_path("src/app.py"),
+            Ok("src/app.py".to_owned())
+        );
+        assert_eq!(
+            project_relative_path("  src\\app.py "),
+            Ok("src/app.py".to_owned())
+        );
+        assert_eq!(
+            project_relative_path(""),
+            Err("Choose a file first.".to_owned())
+        );
+        for outside in ["/etc/passwd", "../secrets.py", "src/../../x.py", ".."] {
+            assert_eq!(
+                project_relative_path(outside),
+                Err("That file is outside the project.".to_owned()),
+                "{outside} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn the_preview_is_capped_by_lines_and_bytes() {
+        let short = "one\ntwo\n";
+        assert_eq!(preview_text(short), (short.to_owned(), false));
+
+        let long = "x\n".repeat(PROJECT_PREVIEW_MAX_LINES + 5);
+        let (text, truncated) = preview_text(&long);
+        assert!(truncated);
+        assert_eq!(text.matches('\n').count(), PROJECT_PREVIEW_MAX_LINES);
+        assert!(!text.ends_with('x'));
+
+        let big = "y".repeat(PROJECT_PREVIEW_MAX_BYTES + 1);
+        let (text, truncated) = preview_text(&big);
+        assert!(truncated);
+        assert_eq!(text.len(), PROJECT_PREVIEW_MAX_BYTES);
+
+        // A multi-byte character on the boundary is never split.
+        let mut multibyte = "é".repeat(PROJECT_PREVIEW_MAX_BYTES / 2 + 1);
+        multibyte.push('z');
+        let (text, truncated) = preview_text(&multibyte);
+        assert!(truncated);
+        assert_eq!(text.len(), PROJECT_PREVIEW_MAX_BYTES);
+        assert_eq!(text.chars().count(), PROJECT_PREVIEW_MAX_BYTES / 2);
+    }
+
+    #[test]
+    fn preview_languages_match_the_highlighter() {
+        assert_eq!(language_for_path("src/app.py"), "python");
+        assert_eq!(language_for_path("src/app.tsx"), "typescript");
+        assert_eq!(language_for_path("src/app.rs"), "rust");
+        assert_eq!(language_for_path("deploy/setup.sh"), "bash");
+        assert_eq!(language_for_path("README"), "text");
+        assert_eq!(language_for_path("data.bin"), "text");
     }
 }

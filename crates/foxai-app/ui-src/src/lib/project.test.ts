@@ -1,9 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+
+vi.mock("./bridge", () => ({ invoke: invokeMock }));
 
 import {
   buildProjectTree,
   extractCommands,
   projectBasename,
+  projectFileText,
   projectHighlights,
   sameProjectFile,
 } from "./project";
@@ -106,8 +111,39 @@ describe("project highlights", () => {
   });
 });
 
-describe("command extraction", () => {
-  it("reads fenced shell blocks and $ lines, newest source first", () => {
+describe("project file preview", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it("asks the session for the shared file's text with a normalized path", async () => {
+    const file = {
+      path: "src/app.ts",
+      text: "const answer = 42;\n",
+      truncated: false,
+      language: "typescript",
+    };
+    invokeMock.mockResolvedValueOnce(file);
+
+    await expect(projectFileText("./src/app.ts")).resolves.toEqual(file);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("project_file_text", {
+      path: "src/app.ts",
+    });
+  });
+
+  it("propagates the session's refusal (a secret or an outside path)", async () => {
+    invokeMock.mockRejectedValueOnce("That file is not shared.");
+    await expect(projectFileText("../secrets.env")).rejects.toBe(
+      "That file is not shared.",
+    );
+    expect(invokeMock).toHaveBeenCalledWith("project_file_text", {
+      path: "../secrets.env",
+    });
+  });
+});
+
+describe("command extraction", () => {  it("reads fenced shell blocks and $ lines, newest source first", () => {
     const commands = extractCommands([
       {
         source: "note",
