@@ -868,3 +868,88 @@ textarea,
 [contenteditable] {
   cursor: text;
 }
+
+/* ── Design board (C13) ──────────────────────────────────────────────────── */
+/* Cards keep fixed sizes so the layout never jumps; a new or updated block
+   flashes once, and a reader who prefers reduced motion gets no animation. */
+.board-canvas {
+  transition: transform 120ms ease-out;
+}
+.board-card {
+  font-family: var(--font-sans, inherit);
+}
+.board-card-notes {
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.board-card-notes > :first-child {
+  margin-top: 0;
+}
+.board-card-notes > :last-child {
+  margin-bottom: 0;
+}
+.board-card-detail {
+  background: color-mix(in srgb, var(--background) 88%, var(--primary) 12%);
+}
+.board-kind-service {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+}
+.board-kind-store {
+  background: color-mix(in srgb, var(--info) 16%, transparent);
+  color: var(--info-foreground);
+}
+.board-kind-queue {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+  color: var(--warning-foreground);
+}
+.board-kind-client {
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--success-foreground);
+}
+.board-kind-external,
+.board-kind-note,
+.board-kind-detail {
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  color: var(--muted-foreground);
+}
+.board-link {
+  stroke: color-mix(in srgb, var(--foreground) 45%, transparent);
+  stroke-width: 1.4;
+}
+.board-link-dotted {
+  stroke-dasharray: 4 3;
+  stroke: color-mix(in srgb, var(--foreground) 32%, transparent);
+}
+.board-arrowhead {
+  fill: color-mix(in srgb, var(--foreground) 55%, transparent);
+}
+.board-link-label {
+  fill: var(--muted-foreground);
+  font-size: 10px;
+}
+.board-detail-diagram svg {
+  max-width: 100%;
+  max-height: 150px;
+  height: auto;
+}
+@keyframes board-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.board-card-flash {
+  animation: board-card-in 420ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-card-flash,
+  .board-canvas {
+    animation: none;
+    transition: none;
+  }
+}

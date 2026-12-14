@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Folder,
+  FolderSearch,
   LoaderCircle,
   LogOut,
   Mic,
@@ -35,8 +36,10 @@ import {
   openBuyPage,
   openSaveFolder,
   openSettings,
+  projectConnect,
   shareStop,
   switchMode,
+  workspaceChange,
   toggleVoice,
   useOverlay,
 } from "../state/overlay";
@@ -317,10 +320,12 @@ export function StatusBar(): React.ReactElement {
           </Badge>
         )}
 
-        {overlay.shared && (
+        {overlay.shared ? (
           <Menu
-            label={`Sharing ${overlay.shared.name}, ${overlay.shared.files} files`}
-            tooltip={`Sharing ${overlay.shared.name} · ${overlay.shared.files} files`}
+            label={`Project: ${overlay.shared.name}, read-only. Disconnect or change folder.`}
+            tooltip={`Project: ${overlay.shared.name} · read-only · ${overlay.shared.files} ${
+              overlay.shared.files === 1 ? "file" : "files"
+            }`}
             triggerClassName="h-5.5 gap-1 px-2 text-muted-foreground"
             trigger={
               <>
@@ -329,18 +334,49 @@ export function StatusBar(): React.ReactElement {
                   {overlay.shared.name}
                 </span>
                 <span className="text-[11px] leading-none text-muted-foreground/80">
-                  · {overlay.shared.files} {overlay.shared.files === 1 ? "file" : "files"}
+                  · read-only
                 </span>
               </>
             }
             items={[
               {
-                label: "Stop sharing",
+                label: "Change folder…",
+                icon: <Folder size={14} strokeWidth={1.75} aria-hidden="true" />,
+                onSelect: () => void workspaceChange(),
+              },
+              {
+                label: "Disconnect project",
                 icon: <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />,
                 onSelect: shareStop,
               },
             ]}
           />
+        ) : overlay.detectedProject ? (
+          <button
+            type="button"
+            onClick={projectConnect}
+            aria-label={`${overlay.detectedProject.name} found. Connect read-only.`}
+            data-tooltip={`${overlay.detectedProject.name} found — click to connect read-only`}
+            className="inline-flex h-5.5 items-center gap-1 rounded-full border border-info/40 bg-info/10 px-2 text-info-foreground hover:bg-info/16"
+          >
+            <FolderSearch size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span className="max-w-[9rem] truncate text-[11px] leading-none font-medium">
+              {overlay.detectedProject.name} found · Connect
+            </span>
+          </button>
+        ) : (
+          (live || readOnly) &&
+          (state.activeTab === "code" || state.coachNotes.length > 0) && (
+            <span
+              className="inline-flex h-5.5 items-center gap-1 rounded-full border border-input px-2 text-[11px] leading-none text-muted-foreground"
+              data-tooltip="No project access — coaching from the conversation and screen only"
+              role="img"
+              aria-label="No project access, guidance only"
+            >
+              <EyeOff size={12} strokeWidth={1.75} aria-hidden="true" />
+              No project access · guidance only
+            </span>
+          )
         )}
 
         {overlay.stealth && live && (

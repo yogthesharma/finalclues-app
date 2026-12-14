@@ -258,6 +258,95 @@ pub struct ScreenCapture {
     pub extra: serde_json::Map<String, Value>,
 }
 
+/// `board.snapshot`: the full design-board state (C13).
+///
+/// The boards themselves are server-owned JSON; the app renders them and keeps
+/// only display state, so the body is passed through untouched.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct BoardSnapshot {
+    /// Every board of the session, newest last.
+    pub boards: Vec<Value>,
+    /// The board the server considers active.
+    pub active: String,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// `board.ops`: one validated operation batch applied to a board (C13).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct BoardOps {
+    /// Board the operations were applied to.
+    pub board: String,
+    /// Turn that produced them.
+    pub turn_id: String,
+    /// The applied operations, with server-assigned ids and `order`.
+    pub ops: Vec<Value>,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// `board.active`: the board a tab click selected (C13).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct BoardActive {
+    /// Board id.
+    pub board: String,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// `project.hint`: a project name (or path) the server saw on screen (C14 §3).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ProjectHint {
+    /// Folder name the server read.
+    pub name: String,
+    /// Absolute folder path, when the server could read one.
+    pub path: Option<String>,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// `coach.note`: one proactive code-coach note (C14 §5).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct CoachNote {
+    /// Stable note id.
+    pub id: String,
+    /// Turn that produced it.
+    pub turn_id: String,
+    /// `bug`, `error`, `next` or `tip`.
+    pub severity: String,
+    /// Short title.
+    pub title: String,
+    /// File the note is about, relative to the project.
+    pub path: String,
+    /// Line in that file, when known.
+    pub line: i64,
+    /// Note body markdown.
+    pub markdown: String,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// `coach.resolved`: a note is no longer open (C14 §5).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct CoachResolved {
+    /// Note id.
+    pub id: String,
+    /// Remaining fields.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
 /// `voice.status`: system-audio capture state.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -499,6 +588,18 @@ pub enum ServerFrame {
     VoiceStatus(VoiceStatus),
     /// `screen.capture`
     ScreenCapture(ScreenCapture),
+    /// `board.snapshot`: the full board state (C13).
+    BoardSnapshot(BoardSnapshot),
+    /// `board.ops`: one applied operation batch (C13).
+    BoardOps(BoardOps),
+    /// `board.active`: the active board changed (C13).
+    BoardActive(BoardActive),
+    /// `project.hint`: a project the server saw on screen (C14).
+    ProjectHint(ProjectHint),
+    /// `coach.note`: a proactive code-coach note (C14).
+    CoachNote(CoachNote),
+    /// `coach.resolved`: a note is no longer open (C14).
+    CoachResolved(CoachResolved),
     /// `dictation.status`
     DictationStatus(DictationStatus),
     /// `memory.used`: notes from earlier meetings were used.
@@ -562,6 +663,12 @@ impl ServerFrame {
             "transcript.turn_end" => TranscriptTurnEnd(TranscriptTurnEnd),
             "voice.status" => VoiceStatus(VoiceStatus),
             "screen.capture" => ScreenCapture(ScreenCapture),
+            "board.snapshot" => BoardSnapshot(BoardSnapshot),
+            "board.ops" => BoardOps(BoardOps),
+            "board.active" => BoardActive(BoardActive),
+            "project.hint" => ProjectHint(ProjectHint),
+            "coach.note" => CoachNote(CoachNote),
+            "coach.resolved" => CoachResolved(CoachResolved),
             "dictation.status" => DictationStatus(DictationStatus),
             "memory.used" => MemoryUsed(MemoryUsed),
             "meeting.mode" => MeetingMode(MeetingModeFrame),
@@ -596,6 +703,12 @@ impl ServerFrame {
             Self::TranscriptTurnEnd(_) => "transcript.turn_end",
             Self::VoiceStatus(_) => "voice.status",
             Self::ScreenCapture(_) => "screen.capture",
+            Self::BoardSnapshot(_) => "board.snapshot",
+            Self::BoardOps(_) => "board.ops",
+            Self::BoardActive(_) => "board.active",
+            Self::ProjectHint(_) => "project.hint",
+            Self::CoachNote(_) => "coach.note",
+            Self::CoachResolved(_) => "coach.resolved",
             Self::DictationStatus(_) => "dictation.status",
             Self::MemoryUsed(_) => "memory.used",
             Self::MeetingMode(_) => "meeting.mode",
@@ -901,6 +1014,88 @@ mod tests {
     }
 
     #[test]
+    fn board_frames_parse() {
+        match parse(json!({
+            "type": "board.snapshot",
+            "boards": [{"id": "b1", "title": "URL shortener", "blocks": []}],
+            "active": "b1",
+        })) {
+            ServerFrame::BoardSnapshot(frame) => {
+                assert_eq!(frame.active, "b1");
+                assert_eq!(frame.boards.len(), 1);
+                assert_eq!(frame.boards[0]["title"], "URL shortener");
+            }
+            other => panic!("expected board.snapshot, got {other:?}"),
+        }
+
+        match parse(json!({
+            "type": "board.ops", "board": "b1", "turn_id": "t1",
+            "ops": [{"op": "add_block", "id": "api", "order": 1}],
+        })) {
+            ServerFrame::BoardOps(frame) => {
+                assert_eq!(frame.board, "b1");
+                assert_eq!(frame.turn_id, "t1");
+                assert_eq!(frame.ops.len(), 1);
+                assert_eq!(frame.ops[0]["op"], "add_block");
+            }
+            other => panic!("expected board.ops, got {other:?}"),
+        }
+
+        match parse(json!({"type": "board.active", "board": "b2"})) {
+            ServerFrame::BoardActive(frame) => assert_eq!(frame.board, "b2"),
+            other => panic!("expected board.active, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn project_hint_and_coach_frames_parse() {
+        match parse(json!({"type": "project.hint", "name": "api-server"})) {
+            ServerFrame::ProjectHint(frame) => {
+                assert_eq!(frame.name, "api-server");
+                assert!(frame.path.is_none());
+            }
+            other => panic!("expected project.hint, got {other:?}"),
+        }
+        match parse(json!({
+            "type": "project.hint", "name": "api-server", "path": "/Users/me/api-server"
+        })) {
+            ServerFrame::ProjectHint(frame) => {
+                assert_eq!(frame.path.as_deref(), Some("/Users/me/api-server"));
+            }
+            other => panic!("expected project.hint, got {other:?}"),
+        }
+
+        match parse(json!({
+            "type": "coach.note", "id": "n7", "turn_id": "t1", "severity": "bug",
+            "title": "Off-by-one in pagination", "path": "src/api/list.py", "line": 58,
+            "markdown": "**What's wrong:** …",
+        })) {
+            ServerFrame::CoachNote(frame) => {
+                assert_eq!(frame.severity, "bug");
+                assert_eq!(frame.title, "Off-by-one in pagination");
+                assert_eq!(frame.path, "src/api/list.py");
+                assert_eq!(frame.line, 58);
+                assert!(frame.markdown.contains("What's wrong"));
+            }
+            other => panic!("expected coach.note, got {other:?}"),
+        }
+        // `path`/`line` are optional.
+        match parse(json!({"type": "coach.note", "id": "n8", "severity": "tip",
+                           "title": "Add an index", "markdown": "Do next."}))
+        {
+            ServerFrame::CoachNote(frame) => {
+                assert_eq!(frame.path, "");
+                assert_eq!(frame.line, 0);
+            }
+            other => panic!("expected coach.note, got {other:?}"),
+        }
+        match parse(json!({"type": "coach.resolved", "id": "n7"})) {
+            ServerFrame::CoachResolved(frame) => assert_eq!(frame.id, "n7"),
+            other => panic!("expected coach.resolved, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn type_name_covers_known_frames() {
         let names = [
             json!({"type": "hello.ok"}),
@@ -919,6 +1114,12 @@ mod tests {
             json!({"type": "transcript.turn_end"}),
             json!({"type": "voice.status"}),
             json!({"type": "screen.capture"}),
+            json!({"type": "board.snapshot"}),
+            json!({"type": "board.ops"}),
+            json!({"type": "board.active"}),
+            json!({"type": "project.hint"}),
+            json!({"type": "coach.note"}),
+            json!({"type": "coach.resolved"}),
             json!({"type": "dictation.status"}),
             json!({"type": "memory.used"}),
             json!({"type": "meeting.mode"}),

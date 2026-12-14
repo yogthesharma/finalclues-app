@@ -1107,6 +1107,30 @@ pub fn workspace_stop(session: tauri::State<'_, Arc<Session>>) {
     session.inner().stop_sharing();
 }
 
+/// Accept the code coach's "Connect <name>? Read-only." prompt (C14 §1).
+#[tauri::command]
+pub fn project_connect(session: tauri::State<'_, Arc<Session>>) {
+    session.inner().connect_project();
+}
+
+/// Decline the coach's prompt for this meeting (the chip stays).
+#[tauri::command]
+pub fn project_dismiss(session: tauri::State<'_, Arc<Session>>) {
+    session.inner().dismiss_project();
+}
+
+/// The user picked a board tab (C13).
+#[tauri::command]
+pub fn board_select(session: tauri::State<'_, Arc<Session>>, board: String) {
+    session.inner().board_select(&board);
+}
+
+/// The user clicked a design-board block (C13; `block` empty clears it).
+#[tauri::command]
+pub fn board_focus(session: tauri::State<'_, Arc<Session>>, block: String) {
+    session.inner().board_focus(&block);
+}
+
 /// Show the native folder picker and return the chosen path.
 async fn choose_folder(app: &tauri::AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt as _;

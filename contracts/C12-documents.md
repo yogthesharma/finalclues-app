@@ -104,8 +104,9 @@ Header: `Authorization: Bearer <service token>` (same check as C9). Body:
   that Series' documents; without it, global documents only. An unknown
   `folder_id` is `404 unknown_folder`; another user's is `403 forbidden`.
 - `query` non-empty: full-text search over the in-scope chunks, best first.
-- `query` empty: the **overview** — the first chunk of each in-scope document
-  (most recently updated documents first). fox-realtime fetches it once per
+- `query` empty: the **overview** — the first chunk of each in-scope document,
+  most recently updated documents first, at most `k` documents (fox-realtime
+  asks with `k=8`). fox-realtime fetches it once per
   meeting so the resume is always available, not only when a question matches
   its words.
 - `k` is clamped to 1–8 (default 4); `budget_ms` to 10–2000 (default 300). A

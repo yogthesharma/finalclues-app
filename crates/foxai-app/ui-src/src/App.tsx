@@ -7,6 +7,7 @@ import { AppShell } from "./components/AppShell";
 import { BrandMark } from "./components/BrandMark";
 import { CallPrompt } from "./components/CallPrompt";
 import { Cards } from "./components/Cards";
+import { ConnectPrompt } from "./components/ConnectPrompt";
 import { MeetingRoute } from "./components/MeetingRoute";
 import { ModeToast } from "./components/ModeToast";
 import { ShareNotice } from "./components/ShareNotice";
@@ -120,7 +121,7 @@ export function App(): React.ReactElement {
       queued = false;
       const regions = Array.from(
         document.querySelectorAll(
-          ".statusbar, .shell-region, button, a[href], input, select, textarea",
+          ".statusbar, .shell-region, .board-scroll, [role='button'], [role='tab'], button, a[href], input, select, textarea",
         ),
       )
         .concat(
@@ -232,6 +233,7 @@ export function App(): React.ReactElement {
           <ShareNotice />
           <CallPrompt />
           <SharePrompt />
+          <ConnectPrompt />
           <MeetingRoute />
         </>
       ) : (
@@ -247,6 +249,7 @@ export function App(): React.ReactElement {
           <ShareNotice />
           <CallPrompt />
           <SharePrompt />
+          <ConnectPrompt />
           <AppShell />
         </motion.div>
       )}

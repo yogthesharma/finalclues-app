@@ -66,6 +66,10 @@ needs Node.
 | `share_dismiss` | **new** (project sharing) | `state/overlay.ts` `shareDismiss`; `SharePrompt.tsx` |
 | `workspace_change` | **new** (project sharing) | `state/overlay.ts` `workspaceChange`; `SettingsRoute.tsx` `ProjectFolderField` (native picker) |
 | `workspace_stop` | **new** (project sharing) | `state/overlay.ts` `shareStop`; `SettingsRoute.tsx` `ProjectFolderField`; `ShareNotice.tsx` |
+| `project_connect` | **new** (C14 code coach) | `state/overlay.ts` `projectConnect`; `ConnectPrompt.tsx`; `StatusBar.tsx` chip |
+| `project_dismiss` | **new** (C14 code coach) | `state/overlay.ts` `projectDismiss`; `ConnectPrompt.tsx` |
+| `board_select` | **new** (C13 design board) | `state/overlay.ts` `boardSelect`; `DesignBoard.tsx` board tabs |
+| `board_focus` | **new** (C13 design board) | `state/overlay.ts` `boardFocus`; `DesignBoard.tsx` block cards |
 | `telemetry_config` | **new** (C11 telemetry) | `lib/sentry.ts` `initWebSentry` (Sentry in the webview) |
 | `track` | **new** (C11 telemetry) | `lib/sentry.ts` `track` (goes through the Rust catalog check) |
 
@@ -78,6 +82,11 @@ needs Node.
 | `overlay-cycle-tab` | overlay.js | `state/overlay.ts` `cycleTab` |
 | `overlay-command` | overlay.js `runCommand` | `state/overlay.ts` `runCommand` |
 | `memory-used` | overlay.js `applyMemoryUsed` | `state/overlay.ts` `applyMemoryUsed` |
+| `board-snapshot` | **new** (C13 design board) | `state/overlay.ts` + `state/board.ts` `applySnapshot`; `DesignBoard.tsx` |
+| `board-ops` | **new** (C13 design board) | `state/overlay.ts` + `state/board.ts` `applyOps`; `DesignBoard.tsx` |
+| `board-active` | **new** (C13 design board) | `state/overlay.ts` + `state/board.ts` `applyActive`; `DesignBoard.tsx` |
+| `coach-note` | **new** (C14 code coach) | `state/overlay.ts` + `state/coach.ts` `applyCoachNote`; `CoachNotes.tsx` |
+| `coach-resolved` | **new** (C14 code coach) | `state/overlay.ts` + `state/coach.ts` `applyCoachResolved`; `CoachNotes.tsx` |
 | `meeting-mode` | overlay.js | `state/overlay.ts` |
 | `mode-notes` | overlay.js `showModeToast` | `state/overlay.ts` `showModeToast` |
 | `panel-opacity` | overlay.js `applyOpacity` | `state/overlay.ts` + `App.tsx` |
@@ -154,6 +163,9 @@ needs Node.
 | Project share prompt (S/P/Esc) | **new** (project sharing) | `SharePrompt.tsx` (from the `sharePrompt` overlay state) |
 | Shared-folder chip + Stop sharing | **new** (project sharing) | `StatusBar.tsx` (the `shared` overlay state) |
 | Automatic-share notice + Stop sharing | **new** (project sharing) | `ShareNotice.tsx` (the `shareNotice` overlay state) |
+| Design board (tabs, group frames, block cards, arrows, detail diagrams, focus) | overlays `workflow` Mermaid document | `DesignBoard.tsx` + `lib/boardLayout.ts` (`@dagrejs/dagre`) + `state/board.ts`; replaces the diagram in the Design tab when boards arrive |
+| Coach notes stack (severity, path:line, resolved collapsed) | **new** (C14 code coach) | `CoachNotes.tsx` + `state/coach.ts`, shown at the top of the Code tab; the Say panel is untouched |
+| Project status chip + Connect prompt | **new** (C14 code coach) | `StatusBar.tsx` chip (connected / detected / none) and `ConnectPrompt.tsx` (`overlay.projectPrompt`) |
 
 ## Notes
 

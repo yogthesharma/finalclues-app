@@ -291,6 +291,26 @@ pub struct ShareNotice {
     pub source: WorkspaceSource,
 }
 
+/// The "Connect <name>? Read-only." prompt of the code coach (C14 §1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectPrompt {
+    /// Folder name, shown in the title.
+    pub name: String,
+    /// Path shortened with `~`; never the full path.
+    pub path: String,
+    /// App that produced the candidate, for example `Cursor`.
+    pub app_name: String,
+}
+
+/// A project the coach found but has not connected, for the header chip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedProject {
+    /// Folder name only (never the path).
+    pub name: String,
+}
+
 /// What produced a [`CallPrompt`], so the page can word it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -394,6 +414,12 @@ pub struct OverlayState {
     /// A non-blocking "sharing <name> (from this Series)" notice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share_notice: Option<ShareNotice>,
+    /// The coach's "Connect <name>? Read-only." prompt, until answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_prompt: Option<ProjectPrompt>,
+    /// A project the coach found but did not connect, for the header chip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detected_project: Option<DetectedProject>,
     /// Realtime connection state.
     pub connection: Connection,
     /// True while the app listens to the call.
@@ -779,6 +805,21 @@ impl OverlayStore {
     /// Show or clear the automatic-share notice.
     pub fn set_share_notice(&self, notice: Option<ShareNotice>) -> OverlayState {
         self.update(|state| state.share_notice = notice)
+    }
+
+    /// Show or clear the coach's "Connect <name>? Read-only." prompt.
+    pub fn set_project_prompt(&self, prompt: Option<ProjectPrompt>) -> OverlayState {
+        self.update(|state| {
+            if prompt.is_some() {
+                state.detected_project = None;
+            }
+            state.project_prompt = prompt;
+        })
+    }
+
+    /// Remember (or clear) the folder the header chip offers to connect.
+    pub fn set_detected_project(&self, project: Option<DetectedProject>) -> OverlayState {
+        self.update(|state| state.detected_project = project)
     }
 
     /// Update the connection state; a connection that comes back clears the

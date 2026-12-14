@@ -17,6 +17,8 @@ uses it in the same release.
 | [C7-credits.md](C7-credits.md) | pricing: prepaid USD balance, top-ups from $5, per-minute usage | all |
 | [C11-telemetry.md](C11-telemetry.md) | Sentry error reports and PostHog usage analytics, consent, event catalog | all |
 | [C12-documents.md](C12-documents.md) | documents: dashboard upload, R2 storage, retrieval in live meetings | fox-site, fox-api, fox-realtime |
+| [C13-design-board.md](C13-design-board.md) | design board: blocks, links and operations instead of a replaced diagram | fox-realtime, fox-app |
+| [C14-code-coach.md](C14-code-coach.md) | read-only code coach: project detection, git state, proactive notes, screen change detection | fox-app, fox-realtime |
 
 Brand: [brand/theme.css](brand/theme.css) (colour tokens, light `:root` and `.dark`)
 and [brand/logo.svg](brand/logo.svg) (`fill="currentColor"`; always drawn in

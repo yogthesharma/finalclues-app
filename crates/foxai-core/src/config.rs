@@ -355,6 +355,16 @@ pub const KEYS: &[KeySpec] = &[
         description: "the user accepted that series meetings are stored in their account",
     },
     KeySpec {
+        path: "coach.enabled",
+        kind: ValueKind::Bool,
+        description: "observe the connected project and screen for proactive code-coach notes",
+    },
+    KeySpec {
+        path: "coach.excluded_apps",
+        kind: ValueKind::StringList,
+        description: "window owner names that are never captured automatically (e.g. 1Password)",
+    },
+    KeySpec {
         path: "telemetry.crash_reports",
         kind: ValueKind::Bool,
         description: "send anonymous crash reports (never meeting content)",
@@ -568,6 +578,30 @@ impl Default for TelemetryConfig {
     }
 }
 
+/// `[coach]` settings (C14).
+///
+/// The code coach is on by default. `excluded_apps` lists window owner names
+/// (compared case-insensitively, substring match) whose screen is never
+/// captured automatically; `voice.auto_screenshot` remains the master pause
+/// switch for every automatic capture.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CoachConfig {
+    /// Observe the project and screen for proactive coaching.
+    pub enabled: bool,
+    /// Window owner names that are never captured automatically.
+    pub excluded_apps: Vec<String>,
+}
+
+impl Default for CoachConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            excluded_apps: Vec::new(),
+        }
+    }
+}
+
 /// The complete typed configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -590,6 +624,8 @@ pub struct Config {
     pub notice: NoticeConfig,
     /// `[memory]`
     pub memory: MemoryConfig,
+    /// `[coach]`
+    pub coach: CoachConfig,
     /// `[telemetry]`
     pub telemetry: TelemetryConfig,
 }
@@ -606,6 +642,7 @@ impl Default for Config {
             ui: UiConfig::default(),
             notice: NoticeConfig::default(),
             memory: MemoryConfig::default(),
+            coach: CoachConfig::default(),
             telemetry: TelemetryConfig::default(),
         }
     }

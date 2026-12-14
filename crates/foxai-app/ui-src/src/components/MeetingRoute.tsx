@@ -18,6 +18,7 @@ import {
   setActiveTab,
   showModeToast,
   submitQuestion,
+  tabHasContent,
   tabText,
   TABS,
   useOverlay,
@@ -28,6 +29,8 @@ import { Input } from "./ui/Input";
 import { SegmentedControl } from "./ui/SegmentedControl";
 import { Tabs } from "./ui/Tabs";
 import { AnswerSourceLine } from "./AnswerSourceLine";
+import { CoachNotes } from "./CoachNotes";
+import { DesignBoard } from "./DesignBoard";
 import { StreamingMarkdown } from "./StreamingMarkdown";
 import { VisuallyHidden } from "./VisuallyHidden";
 
@@ -262,12 +265,13 @@ export function MeetingRoute(): React.ReactElement {
     if (tabNearBottom.current) el.scrollTop = el.scrollHeight;
   }, [activeTabText, activeTab]);
 
-  const anyContent = TABS.some((name) => tabText(tabs[name]).trim().length > 0);
+  const boardVisible = state.board.boards.length > 0;
+  const anyContent = TABS.some((name) => tabHasContent(state, name));
   const anyLoading = TABS.some((name) => tabs[name].loading && !notes);
   const detailVisible = anyContent || anyLoading;
 
   const shownTabs = TABS.filter(
-    (name) => tabText(tabs[name]).trim().length > 0 || (tabs[name].loading && !notes),
+    (name) => tabHasContent(state, name) || (tabs[name].loading && !notes),
   );
   const tabsVisible = shownTabs.length >= 2;
 
@@ -378,11 +382,8 @@ export function MeetingRoute(): React.ReactElement {
                   value: name,
                   label: name.charAt(0).toUpperCase() + name.slice(1),
                   icon: <Icon size={13} strokeWidth={1.75} aria-hidden="true" />,
-                  hidden:
-                    tabText(tabs[name]).trim().length === 0 &&
-                    !(tabs[name].loading && !notes),
-                  hasContent:
-                    tabText(tabs[name]).trim().length > 0 && name !== activeTab,
+                  hidden: !tabHasContent(state, name) && !(tabs[name].loading && !notes),
+                  hasContent: tabHasContent(state, name) && name !== activeTab,
                 };
               })}
             />
@@ -426,10 +427,16 @@ export function MeetingRoute(): React.ReactElement {
                     tabNearBottom.current =
                       el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
                   }}
-                  className="markdown tab-panel min-h-0 overflow-y-auto rounded-[12px] border border-border bg-muted/45 p-3 leading-[1.45]"
+                  className={cn(
+                    "markdown tab-panel min-h-0 overflow-y-auto rounded-[12px] border border-border bg-muted/45 p-3 leading-[1.45]",
+                    name === "design" && boardVisible && "flex flex-col overflow-hidden",
+                  )}
                 >
-                  {String(text ?? "").trim() ? (
+                  {name === "design" && boardVisible ? (
+                    <DesignBoard />
+                  ) : String(text ?? "").trim() ? (
                     <>
+                      {name === "code" && <CoachNotes />}
                       <AnswerSourceLine
                         source={tab.source}
                         lowConfidence={tab.lowConfidence}
@@ -442,6 +449,8 @@ export function MeetingRoute(): React.ReactElement {
                         onMermaidRendered={applyPendingFocus}
                       />
                     </>
+                  ) : name === "code" && state.coachNotes.length > 0 ? (
+                    <CoachNotes />
                   ) : (
                     <p className="m-0 text-sm text-muted-foreground italic">{hint}</p>
                   )}

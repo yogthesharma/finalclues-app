@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 use foxai_capture::meeting::DetectedCall;
 use foxai_capture::permissions::{self, Permission};
 use foxai_capture::project_detect::{self, ProjectCandidate};
-use foxai_capture::{AudioCapture, AudioOptions, WorkspaceScanner, capture_screenshot};
+use foxai_capture::{
+    AudioCapture, AudioOptions, WorkspaceScanner, capture_screenshot, capture_thumbnail,
+};
 use foxai_core::auth::{AuthManager, LoginState};
 use foxai_core::config::{Config, ConfigFile};
 use foxai_realtime::{RealtimeClient, RealtimeConfig, RealtimeEvent, RealtimeHandle};
@@ -80,6 +82,60 @@ struct WorkspaceState {
     scanner: Option<WorkspaceScanner>,
     needs_full: bool,
     file_count: usize,
+}
+/// Where a connected project came from (C14 telemetry `project_connected`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectSource {
+    /// The frontmost editor window named it.
+    Editor,
+    /// Remembered for the Series.
+    Series,
+    /// The server saw it on screen (`project.hint`).
+    Screen,
+    /// The user picked it (native picker or `config`).
+    Manual,
+}
+
+impl ConnectSource {
+    /// The telemetry `source` value (C14).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Editor => "editor",
+            Self::Series => "series",
+            Self::Screen => "screen",
+            Self::Manual => "manual",
+        }
+    }
+}
+
+/// A folder project detection found for the active meeting.
+#[derive(Debug, Clone)]
+struct DetectedCandidate {
+    path: PathBuf,
+    name: String,
+    app_name: String,
+    source: ConnectSource,
+}
+
+/// The code coach's on-device state (C14).
+#[derive(Default)]
+struct CoachState {
+    /// One prompt per folder per meeting.
+    prompts: crate::coach::PromptBook,
+    /// The on-device screen change detector.
+    screen: crate::coach::ScreenWatch,
+    /// The `workspace.git` debounce.
+    diff: crate::coach::DiffDebounce,
+    /// The folder whose git status was last read.
+    git_dir: String,
+    /// The project the "Connect …?" prompt is offering.
+    prompt: Option<DetectedCandidate>,
+    /// The project the header chip offers to connect.
+    detected: Option<DetectedCandidate>,
+    /// The file last sent as `workspace.active_file`.
+    active_file: Option<(String, Option<u32>)>,
+    /// Unix ms of the last code-view activity (C14 §6 "code tab is active").
+    code_activity_ms: u64,
 }
 
 /// The folder shared for the current call (when the manual config is empty).
@@ -454,6 +510,8 @@ pub struct Session {
     project: ProjectMemory,
     /// The folder shared for the current call, when the manual config is empty.
     share: Mutex<Option<ActiveShare>>,
+    /// The code coach's on-device state (C14).
+    coach: Mutex<CoachState>,
     /// The candidate the "share this folder" prompt is offering.
     pending_share: Mutex<Option<PendingShare>>,
     /// True once the share prompt was offered (or auto-shared) for this call.
@@ -524,6 +582,7 @@ impl Session {
             suggestions: CallSuggestions::new(CallSuggestions::default_path()),
             project: ProjectMemory::new(ProjectMemory::default_path()),
             share: Mutex::new(None),
+            coach: Mutex::new(CoachState::default()),
             pending_share: Mutex::new(None),
             share_asked: AtomicBool::new(false),
             call_watch: Mutex::new(CallWatcher::default()),
@@ -949,6 +1008,22 @@ impl Session {
         self.overlay.set_shared(None);
         self.overlay.set_share_prompt(None);
         self.overlay.set_share_notice(None);
+        self.overlay.set_project_prompt(None);
+        self.overlay.set_detected_project(None);
+        self.reset_coach();
+    }
+
+    /// Forget the coach's per-meeting state (prompts, screen reference frame).
+    fn reset_coach(&self) {
+        let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
+        coach.prompts.clear();
+        coach.screen.reset();
+        coach.diff = crate::coach::DiffDebounce::default();
+        coach.git_dir.clear();
+        coach.prompt = None;
+        coach.detected = None;
+        coach.active_file = None;
+        coach.code_activity_ms = 0;
     }
 
     /// Open a saved meeting read-only (the live view, no listening).
@@ -1312,6 +1387,14 @@ impl Session {
     pub fn observe_meeting_frame(&self, frame: &ServerFrame) {
         if is_speech_frame(frame) {
             self.note_speech(crate::meetings::now_millis());
+        }
+        if let ServerFrame::WindowStart(start) = frame
+            && matches!(
+                crate::router::tab_for_view(&start.view),
+                crate::router::Tab::Code
+            )
+        {
+            self.note_code_activity();
         }
         if let ServerFrame::MeetingMode(echo) = frame {
             self.apply_mode_echo(MeetingMode::parse(&echo.mode));
@@ -1865,6 +1948,11 @@ impl Session {
                 {
                     self.send_json(frame);
                 }
+                if rebuild {
+                    // C14 §3: the git state goes with the first sync of a
+                    // folder (connect, resume and folder change).
+                    self.send_git_snapshot(&dir);
+                }
                 if state.file_count != count as usize {
                     state.file_count = count as usize;
                     self.overlay.set_shared(Some(SharedFolder {
@@ -1897,6 +1985,342 @@ impl Session {
             }
             Err(error) => tracing::warn!(error = %error, dir, "workspace scan failed"),
         }
+    }
+
+    /// Send the folder's git state now (`workspace.git`, C14 §3).
+    ///
+    /// A folder that is not a git repository sends nothing. The debounce is
+    /// told the signature so the same state is not re-sent on the next tick.
+    fn send_git_snapshot(&self, dir: &str) {
+        let Some(snapshot) = crate::git::read_snapshot(Path::new(dir)) else {
+            self.coach
+                .lock()
+                .expect("coach mutex is not poisoned")
+                .git_dir = dir.to_owned();
+            return;
+        };
+        // Mark the exact signature the 1 Hz poll compares against, so the
+        // send is not repeated two seconds later.
+        let signature = crate::git::working_tree_signature(Path::new(dir))
+            .unwrap_or_else(|| snapshot.signature());
+        {
+            let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
+            coach.git_dir = dir.to_owned();
+            coach.diff.mark_sent(signature);
+        }
+        let id = self.next_request_id("workspace-git");
+        self.send_json(mapping::workspace_git_frame(
+            &id,
+            &snapshot.state.branch,
+            &snapshot.state.head,
+            &snapshot.state.status,
+            &snapshot.diff,
+        ));
+    }
+
+    /// One 1 Hz coach tick (called from [`spawn_coach_loop`]).
+    ///
+    /// `detect` is true every fourth tick, so project detection runs every 4 s
+    /// (C14 §1) while the screen score runs every second (C14 §6) and git is
+    /// polled every second with a 2 s settle debounce (C14 §3).
+    pub fn coach_tick(self: &Arc<Self>, detect: bool) {
+        if !self.has_active_meeting() || !self.is_connected() {
+            return;
+        }
+        let now = crate::meetings::now_millis();
+        self.check_git_change(now);
+        let config = self.config();
+        if !config.coach.enabled {
+            return;
+        }
+        self.check_screen_change(&config, now);
+        if detect {
+            self.detect_project(now);
+        }
+    }
+
+    /// Poll `git status` and send the diff once the tree has settled.
+    fn check_git_change(&self, now: u64) {
+        let Some(effective) = self.effective_workspace() else {
+            return;
+        };
+        let signature = crate::git::working_tree_signature(Path::new(&effective.path));
+        let folder_changed = {
+            let coach = self.coach.lock().expect("coach mutex is not poisoned");
+            coach.git_dir != effective.path
+        };
+        if folder_changed {
+            self.send_git_snapshot(&effective.path);
+            return;
+        }
+        let due = {
+            let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
+            coach
+                .diff
+                .observe(signature.as_deref(), now, crate::coach::DIFF_DEBOUNCE_MS)
+                .is_some()
+        };
+        if due {
+            self.send_git_snapshot(&effective.path);
+        }
+    }
+
+    /// Capture a thumbnail and send a coaching screenshot when the screen
+    /// changed (C14 §6). The thumbnail itself never leaves the device.
+    fn check_screen_change(self: &Arc<Self>, config: &Config, now: u64) {
+        // `voice.auto_screenshot` is the master pause switch for every
+        // automatic capture; Notes mode captures nothing.
+        if !config.voice.auto_screenshot || self.is_notes_mode() {
+            return;
+        }
+        // Without Screen Recording there is nothing to compare; do not spam.
+        if matches!(
+            foxai_capture::permissions::screen_status(),
+            foxai_capture::permissions::Permission::Denied
+        ) {
+            return;
+        }
+        let coding = self.workspace_shared() || {
+            let coach = self.coach.lock().expect("coach mutex is not poisoned");
+            now.saturating_sub(coach.code_activity_ms) < CODE_ACTIVITY_MS
+        };
+        if !coding {
+            return;
+        }
+        if let Some(app) = project_detect::frontmost_app()
+            && config
+                .coach
+                .excluded_apps
+                .iter()
+                .any(|excluded| app_matches(excluded, &app))
+        {
+            return;
+        }
+        let Ok(thumbnail) = capture_thumbnail() else {
+            tracing::debug!("coach: could not capture a thumbnail");
+            return;
+        };
+        let due = {
+            let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
+            coach.screen.observe(&thumbnail.pixels, now, true)
+        };
+        if due {
+            self.spawn_coach_capture();
+        }
+    }
+
+    /// Send one `auto_coach` screenshot (limited by [`CoachState::screen`]).
+    fn spawn_coach_capture(self: &Arc<Self>) {
+        if !self.capture_gate.try_begin() {
+            return;
+        }
+        if self.current_backend().is_none() {
+            self.capture_gate.finish();
+            return;
+        }
+        let session = Arc::clone(self);
+        std::thread::spawn(move || {
+            match capture_screenshot(foxai_capture::ScreenshotOptions::default()) {
+                Ok(shot) => {
+                    let frame = mapping::screenshot_add_frame_with_source(
+                        "new",
+                        &shot.png,
+                        None,
+                        None,
+                        Some("auto_coach"),
+                    );
+                    session.send_json(frame);
+                    session.screenshots.fetch_add(1, Ordering::Relaxed);
+                    crate::telemetry::track(
+                        "coach_screen_capture",
+                        &[("trigger", serde_json::json!("change"))],
+                    );
+                }
+                Err(error) => {
+                    tracing::debug!(error = %error, "coach: automatic capture failed");
+                }
+            }
+            session.capture_gate.finish();
+        });
+    }
+
+    /// Run project detection once: prompt for a folder not connected, and send
+    /// the active file when the editor title names one (C14 §1, §3).
+    fn detect_project(&self, now: u64) {
+        let Some(window) = project_detect::observe_editor() else {
+            return;
+        };
+        // Record the code activity once an editor is in front, so an active
+        // coding view counts even before a folder is connected.
+        {
+            let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
+            coach.code_activity_ms = now;
+        }
+        self.send_active_file(&window);
+        let Some(candidate) = project_detect::resolve_editor_project(&window) else {
+            return;
+        };
+        let name = folder_name(&candidate.path.to_string_lossy());
+        self.offer_detected(DetectedCandidate {
+            path: candidate.path,
+            name,
+            app_name: candidate.app_name,
+            source: ConnectSource::Editor,
+        });
+    }
+
+    /// Send `workspace.active_file` when the editor title names a new file.
+    fn send_active_file(&self, window: &project_detect::EditorWindow) {
+        let Some(file) = window.file.as_deref() else {
+            return;
+        };
+        let path = match self.effective_workspace() {
+            Some(share) => relative_to_folder(&share.path, file),
+            None => file.replace('\\', "/"),
+        };
+        let entry = (path.clone(), window.line);
+        {
+            let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
+            if coach.active_file.as_ref() == Some(&entry) {
+                return;
+            }
+            coach.active_file = Some(entry);
+        }
+        let id = self.next_request_id("workspace-active");
+        self.send_json(mapping::workspace_active_file_frame(
+            &id,
+            &path,
+            window.line,
+        ));
+    }
+
+    /// Offer to connect a detected folder once per folder per meeting.
+    fn offer_detected(&self, candidate: DetectedCandidate) {
+        if !self.has_active_meeting() {
+            return;
+        }
+        let path = candidate.path.to_string_lossy().into_owned();
+        if let Some(shared) = self.effective_workspace() {
+            // The same folder (or one inside it) is already shared.
+            if project_detect::folder_contains(Path::new(&shared.path), &candidate.path) {
+                return;
+            }
+            // A folder the user chose manually wins; never offer over it.
+            if shared.source == WorkspaceSource::Manual {
+                return;
+            }
+        }
+        let Some(meeting_id) = self.active_meeting_id() else {
+            return;
+        };
+        {
+            let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
+            if !coach.prompts.should_prompt(&meeting_id, &path) {
+                return;
+            }
+            coach.detected = Some(candidate.clone());
+            coach.prompt = Some(candidate.clone());
+        }
+        // The older "Share this folder?" card offers the same folder; the
+        // coach prompt replaces it so the user never sees two of them.
+        self.pending_share
+            .lock()
+            .expect("pending share mutex is not poisoned")
+            .take();
+        self.share_asked.store(true, Ordering::Release);
+        self.overlay.set_share_prompt(None);
+        self.overlay
+            .set_detected_project(Some(overlay::DetectedProject {
+                name: candidate.name.clone(),
+            }));
+        self.overlay
+            .set_project_prompt(Some(overlay::ProjectPrompt {
+                name: candidate.name,
+                path: shorten_home(&path),
+                app_name: candidate.app_name,
+            }));
+        self.publish_state();
+    }
+
+    /// Accept the coach's "Connect <name>? Read-only." prompt (or the chip).
+    pub fn connect_project(&self) {
+        let candidate = {
+            let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
+            let candidate = coach.prompt.take().or_else(|| coach.detected.clone());
+            if candidate.is_some() {
+                coach.detected = None;
+            }
+            candidate
+        };
+        let Some(candidate) = candidate else {
+            return;
+        };
+        self.overlay.set_project_prompt(None);
+        self.overlay.set_detected_project(None);
+        let path = candidate.path.to_string_lossy().into_owned();
+        self.share_folder(
+            &path,
+            WorkspaceSource::Detected,
+            self.active_series(),
+            true,
+            candidate.source,
+        );
+    }
+
+    /// Decline the coach's prompt for this meeting (the chip stays).
+    pub fn dismiss_project(&self) {
+        let detected = {
+            let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
+            coach.prompt = None;
+            coach.detected.clone()
+        };
+        self.overlay.set_project_prompt(None);
+        self.overlay
+            .set_detected_project(detected.map(|candidate| overlay::DetectedProject {
+                name: candidate.name,
+            }));
+        self.publish_state();
+    }
+
+    /// Take a `project.hint` from the server into detection (C14 §1 candidate 3).
+    pub fn handle_project_hint(&self, hint: &crate::frames::ProjectHint) {
+        if !self.has_active_meeting() {
+            return;
+        }
+        let path = hint
+            .path
+            .as_deref()
+            .map(PathBuf::from)
+            .filter(|path| path.is_dir())
+            .or_else(|| {
+                // A `path`-less hint may still carry the path in `name`.
+                let named = PathBuf::from(hint.name.trim());
+                named.is_dir().then_some(named)
+            })
+            .or_else(|| project_detect::resolve_project_name(&hint.name));
+        let Some(path) = path else {
+            return;
+        };
+        let name = if hint.name.trim().is_empty() {
+            folder_name(&path.to_string_lossy())
+        } else {
+            hint.name.trim().to_owned()
+        };
+        self.offer_detected(DetectedCandidate {
+            path,
+            name,
+            app_name: "Screen".to_owned(),
+            source: ConnectSource::Screen,
+        });
+    }
+
+    /// Note that a code view is on screen, for the screen change detector.
+    pub fn note_code_activity(&self) {
+        let now = crate::meetings::now_millis();
+        self.coach
+            .lock()
+            .expect("coach mutex is not poisoned")
+            .code_activity_ms = now;
     }
 
     // ── Project sharing ───────────────────────────────────────────────────
@@ -1957,6 +2381,7 @@ impl Session {
         source: WorkspaceSource,
         series: Option<String>,
         confirmed: bool,
+        connect_source: ConnectSource,
     ) {
         let path = path.trim().to_owned();
         if path.is_empty() || !Path::new(&path).is_dir() {
@@ -1986,6 +2411,14 @@ impl Session {
             .expect("pending share mutex is not poisoned")
             .take();
         self.overlay.set_share_prompt(None);
+        self.overlay.set_project_prompt(None);
+        self.overlay.set_detected_project(None);
+        {
+            let mut coach = self.coach.lock().expect("coach mutex is not poisoned");
+            coach.prompt = None;
+            coach.detected = None;
+            coach.active_file = None;
+        }
         self.request_workspace_full();
         self.overlay.set_shared(Some(SharedFolder {
             name,
@@ -1993,6 +2426,11 @@ impl Session {
             source,
         }));
         self.publish_state();
+        // C14 §1: record how the folder got connected (never its path).
+        crate::telemetry::track(
+            "project_connected",
+            &[("source", serde_json::json!(connect_source.as_str()))],
+        );
         // Report the share once the scan knows the file count (C11
         // `project_shared`); `confirmed` is whether the user picked it.
         *self
@@ -2027,6 +2465,8 @@ impl Session {
             .take();
         self.overlay.set_share_prompt(None);
         self.overlay.set_share_notice(None);
+        self.overlay.set_project_prompt(None);
+        self.overlay.set_detected_project(None);
         self.request_workspace_full();
         self.overlay.set_shared(Some(SharedFolder {
             name: folder_name(path),
@@ -2034,6 +2474,10 @@ impl Session {
             source: WorkspaceSource::Manual,
         }));
         self.publish_state();
+        crate::telemetry::track(
+            "project_connected",
+            &[("source", serde_json::json!(ConnectSource::Manual.as_str()))],
+        );
         Ok(())
     }
 
@@ -2058,6 +2502,8 @@ impl Session {
         self.overlay.set_shared(None);
         self.overlay.set_share_prompt(None);
         self.overlay.set_share_notice(None);
+        self.overlay.set_project_prompt(None);
+        self.overlay.set_detected_project(None);
         self.request_workspace_full();
         self.publish_state();
         // Send `workspace.clear` now rather than waiting for the next tick.
@@ -2099,6 +2545,7 @@ impl Session {
                 WorkspaceSource::Series,
                 Some(series_id.to_owned()),
                 false,
+                ConnectSource::Series,
             );
             self.share_asked.store(true, Ordering::Release);
             self.overlay.set_share_notice(Some(ShareNotice {
@@ -2167,7 +2614,13 @@ impl Session {
             return;
         };
         let path = pending.path.to_string_lossy().into_owned();
-        self.share_folder(&path, WorkspaceSource::Detected, pending.series, true);
+        self.share_folder(
+            &path,
+            WorkspaceSource::Detected,
+            pending.series,
+            true,
+            ConnectSource::Editor,
+        );
     }
 
     /// Dismiss the offered folder for this call (the Not now button).
@@ -2183,7 +2636,13 @@ impl Session {
     /// Share a folder the user picked from the native picker.
     pub fn share_picked(&self, path: &str) {
         let series = self.active_series();
-        self.share_folder(path, WorkspaceSource::Detected, series, true);
+        self.share_folder(
+            path,
+            WorkspaceSource::Detected,
+            series,
+            true,
+            ConnectSource::Manual,
+        );
     }
 
     /// Offer project sharing when the meeting turns to code or design.
@@ -2449,6 +2908,18 @@ impl Session {
         self.send_json(mapping::window_undo_frame());
     }
 
+    /// `board.select`: the user picked a board tab (C13).
+    pub fn board_select(&self, board: &str) {
+        let id = self.next_request_id("board-select");
+        self.send_json(mapping::board_select_frame(&id, board));
+    }
+
+    /// `board.focus`: the user clicked a block (C13; empty clears it).
+    pub fn board_focus(&self, block: &str) {
+        let id = self.next_request_id("board-focus");
+        self.send_json(mapping::board_focus_frame(&id, block));
+    }
+
     /// `window.project_view`.
     pub fn project_view(&self, command: &str) {
         self.send_json(mapping::project_view_frame(command));
@@ -2703,6 +3174,9 @@ impl Session {
                     if let ServerFrame::Topic(topic) = &frame {
                         self.note_topic(&topic.title);
                     }
+                    if let ServerFrame::ProjectHint(hint) = &frame {
+                        self.handle_project_hint(hint);
+                    }
                     self.observe_meeting_frame(&frame);
                     sink.send(value);
                 }
@@ -2781,6 +3255,10 @@ impl Session {
     }
 }
 
+/// How long after a code view was shown the screen detector still treats the
+/// meeting as a coding session (C14 §6 "the code tab is active").
+const CODE_ACTIVITY_MS: u64 = 5 * 60 * 1_000;
+
 /// The title a meeting started from a detected call gets: "Zoom call".
 fn call_title(app: &str) -> String {
     let app = app.trim();
@@ -2798,6 +3276,40 @@ fn folder_name(path: &str) -> String {
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| path.to_owned())
+}
+
+/// True when `excluded` names the frontmost `app` (case-insensitive substring).
+fn app_matches(excluded: &str, app: &str) -> bool {
+    let excluded = excluded.trim().to_ascii_lowercase();
+    if excluded.is_empty() {
+        return false;
+    }
+    app.trim().to_ascii_lowercase().contains(&excluded)
+}
+
+/// The active file as a path relative to the connected folder when possible.
+///
+/// An absolute file inside the folder loses its prefix; anything else falls
+/// back to the file's base name, so a local path outside the project is never
+/// sent.
+fn relative_to_folder(folder: &str, file: &str) -> String {
+    let file = file.trim().replace('\\', "/");
+    let folder = folder.trim().trim_end_matches('/');
+    if file.is_empty() {
+        return String::new();
+    }
+    if !folder.is_empty()
+        && let Some(rest) = file.strip_prefix(folder)
+    {
+        let rest = rest.trim_start_matches('/');
+        if !rest.is_empty() {
+            return rest.to_owned();
+        }
+    }
+    if Path::new(&file).is_absolute() {
+        return file.rsplit('/').next().unwrap_or(file.as_str()).to_owned();
+    }
+    file
 }
 
 /// Replace the user's home prefix with `~` for display.
@@ -3202,6 +3714,23 @@ pub fn spawn_workspace_loop(session: Arc<Session>) {
             if session.is_connected() {
                 session.scan_workspace();
             }
+        }
+    });
+}
+
+/// Start the 1 Hz code-coach thread (C14).
+///
+/// Every tick scores the screen and polls git; every fourth tick also reads the
+/// frontmost editor window for project detection. Nothing runs outside a
+/// connected meeting.
+pub fn spawn_coach_loop(session: Arc<Session>) {
+    std::thread::spawn(move || {
+        let mut ticks: u64 = 0;
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let detect = ticks.is_multiple_of(crate::coach::PROJECT_POLL_SECS);
+            ticks = ticks.wrapping_add(1);
+            session.coach_tick(detect);
         }
     });
 }
@@ -3951,6 +4480,45 @@ mod tests {
         ] {
             assert!(!is_coding_topic(title), "{title} should not trigger");
         }
+    }
+
+    #[test]
+    fn active_files_are_made_relative_to_the_folder() {
+        assert_eq!(
+            relative_to_folder("/Users/me/api", "src/api/list.py"),
+            "src/api/list.py"
+        );
+        assert_eq!(
+            relative_to_folder("/Users/me/api", "/Users/me/api/src/list.py"),
+            "src/list.py"
+        );
+        // A file outside the project never leaks its directory.
+        assert_eq!(
+            relative_to_folder("/Users/me/api", "/Users/me/secret/keys.txt"),
+            "keys.txt"
+        );
+        // Windows separators are normalised.
+        assert_eq!(
+            relative_to_folder("C:/code/api", "src\\app.rs"),
+            "src/app.rs"
+        );
+        assert_eq!(relative_to_folder("/Users/me/api", ""), "");
+    }
+
+    #[test]
+    fn excluded_app_names_match_case_insensitively() {
+        assert!(app_matches("1Password", "1Password 7"));
+        assert!(app_matches("  slack ", "Slack"));
+        assert!(!app_matches("slack", "Safari"));
+        assert!(!app_matches("", "Safari"));
+    }
+
+    #[test]
+    fn connect_sources_use_the_telemetry_words() {
+        assert_eq!(ConnectSource::Editor.as_str(), "editor");
+        assert_eq!(ConnectSource::Series.as_str(), "series");
+        assert_eq!(ConnectSource::Screen.as_str(), "screen");
+        assert_eq!(ConnectSource::Manual.as_str(), "manual");
     }
 
     #[test]

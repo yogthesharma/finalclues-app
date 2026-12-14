@@ -106,6 +106,7 @@ latency `"<1s" "1-2s" "2-4s" "4-8s" "8s+"`; counts `"0" "1" "2-5" "6-20" "21-100
 | `$ai_generation` | `$ai_model`, `$ai_provider` (`openrouter`), `$ai_latency` (seconds), `$ai_input_tokens`, `$ai_output_tokens`, `$ai_total_cost_usd`, `$ai_is_error`, `$ai_trace_id` (session id), `time_to_first_token_ms`, `answer_style`, `mode` |
 | `stt_session` | `model`, `language`, `duration_s`, `reconnects` |
 | `ws_session_ended` | `duration_s`, `close_code`, `answers` |
+| `board_updated` | `ops`, `blocks`, `boards` (counts only, never titles) |
 
 `$ai_generation` never carries `$ai_input` or `$ai_output_choices` (privacy mode).
 
@@ -119,6 +120,9 @@ latency `"<1s" "1-2s" "2-4s" "4-8s" "8s+"`; counts `"0" "1" "2-5" "6-20" "21-100
 | `answer_shown` | `latency_bucket`, `answer_style` |
 | `shortcut_used` | `shortcut` |
 | `project_shared` | `confirmed`, `files_bucket` |
+| `project_connected` | `source` (`editor` \| `series` \| `screen` \| `manual`) |
+| `coach_note` | `severity`, `has_location` |
+| `coach_screen_capture` | `trigger` |
 | `update_installed` | `from_version`, `to_version` |
 | `setting_changed` | `setting` (key only, never the value) |
 | `telemetry_opted_out` | `kind` (`analytics` — sent once, just before stopping) |

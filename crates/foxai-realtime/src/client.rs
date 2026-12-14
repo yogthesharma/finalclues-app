@@ -87,6 +87,9 @@ pub struct RealtimeConfig {
     /// Whether the server may send PostHog events for this session (C3/C11).
     /// `false` is sent to the server as `"analytics": false`.
     pub analytics: bool,
+    /// Client capabilities announced in `hello` (C13: `["board"]`). A server
+    /// that does not know a feature ignores it.
+    pub features: Vec<String>,
 }
 
 impl RealtimeConfig {
@@ -101,12 +104,14 @@ impl RealtimeConfig {
             handshake_timeout: Duration::from_secs(15),
             connect_timeout: Duration::from_secs(10),
             analytics: true,
+            features: vec!["board".to_owned()],
         }
     }
 }
 
 /// The C3 `hello` frame. `"analytics": false` tells fox-realtime not to send
 /// PostHog events for the session (C11 §3); absent/true is the default.
+/// `features` (C13) lists the client capabilities; an older server ignores it.
 fn hello_frame(config: &RealtimeConfig, token: &str, resume: &Option<String>) -> Value {
     json!({
         "type": "hello",
@@ -115,6 +120,7 @@ fn hello_frame(config: &RealtimeConfig, token: &str, resume: &Option<String>) ->
         "platform": config.platform,
         "resume": resume,
         "analytics": config.analytics,
+        "features": config.features,
     })
 }
 
@@ -1116,6 +1122,13 @@ mod tests {
         let hello = hello_frame(&config, "tok", &Some("s1".to_owned()));
         assert_eq!(hello["analytics"], false);
         assert_eq!(hello["resume"], "s1");
+        // C13: the app announces board support.
+        assert_eq!(hello["features"], serde_json::json!(["board"]));
+
+        // A caller can opt out of every feature.
+        config.features.clear();
+        let hello = hello_frame(&config, "tok", &None);
+        assert_eq!(hello["features"], serde_json::json!([]));
     }
 
     #[test]

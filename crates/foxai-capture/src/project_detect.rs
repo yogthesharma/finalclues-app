@@ -72,6 +72,37 @@ struct FrontWindow {
     pid: u32,
 }
 
+/// What the frontmost editor window says about the project (C14 §1).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EditorWindow {
+    /// Owner name of the app, for example `Cursor`.
+    pub app: String,
+    /// Project folder name from the title, before it is resolved to a path.
+    pub folder: Option<String>,
+    /// Source file the editor shows, when the title names one.
+    pub file: Option<String>,
+    /// Caret line the title names (`file.py:58:12`), when present.
+    pub line: Option<u32>,
+}
+
+/// The editor window facts of the frontmost window, or `None`.
+///
+/// Only the window title is read (no screen capture), so this is safe to call
+/// every few seconds during a meeting.
+pub fn observe_editor() -> Option<EditorWindow> {
+    let front = frontmost_window()?;
+    let mut window = parse_editor_title(&front.app, &front.title)?;
+    window.app = front.app;
+    Some(window)
+}
+
+/// The owner name of the frontmost window, when it can be read.
+///
+/// Used to respect the excluded-apps setting before a screen capture.
+pub fn frontmost_app() -> Option<String> {
+    frontmost_window().map(|window| window.app)
+}
+
 /// A known front editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Editor {
@@ -302,12 +333,24 @@ fn looks_like_file(name: &str) -> bool {
 }
 
 /// Reduce a raw title segment to a plausible project folder name.
+///
+/// `[folder]` variants (`[my-project]`) are unwrapped before use.
 fn clean_project_name(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
+    // VS Code marks an unsaved buffer with a leading dot; brackets mark a
+    // folder in some window-title variants.
+    let raw = raw.strip_prefix('●').unwrap_or(raw).trim();
+    let raw = raw.strip_prefix('*').unwrap_or(raw).trim();
+    let raw = raw
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(raw)
+        .trim();
     let name = raw.rsplit('/').next().unwrap_or(raw).trim();
+    let name = name.strip_suffix(" (Workspace)").unwrap_or(name).trim();
     let name = name
         .strip_suffix(".xcodeproj")
         .or_else(|| name.strip_suffix(".xcworkspace"))
@@ -320,25 +363,91 @@ fn clean_project_name(raw: &str) -> Option<String> {
     Some(name.to_owned())
 }
 
-/// The project folder name a window title names for `editor`.
+/// Split a `path:line:column` title segment into the file and the line.
 ///
-/// VS Code, Cursor, Windsurf and Zed put the folder before the app name
-/// (`file.ts — my-project — Cursor`), so the last non-app segment is used.
-/// JetBrains IDEs and Xcode put the project first (`my-project – file.ts`).
-pub fn title_project_name(editor_name: &str, title: &str) -> Option<String> {
-    let editor = editor_for_app(editor_name)?;
-    let parts = segments(title);
-    let raw = match editor {
-        Editor::VsCode | Editor::Cursor | Editor::Windsurf | Editor::Zed => {
-            let mut parts = parts;
-            if parts.last().is_some_and(|last| is_editor_suffix(last)) {
-                parts.pop();
+/// A Windows drive letter (`C:\src\app.ts`) is not mistaken for a line number:
+/// only trailing numeric parts count.
+fn split_file_and_line(raw: &str) -> (Option<String>, Option<u32>) {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return (None, None);
+    }
+    let raw = raw.strip_prefix('●').unwrap_or(raw).trim();
+    let raw = raw.strip_prefix('*').unwrap_or(raw).trim();
+    let parts: Vec<&str> = raw.split(':').collect();
+    let mut cut = parts.len();
+    while cut > 1 && parts[cut - 1].chars().all(|ch| ch.is_ascii_digit()) {
+        cut -= 1;
+    }
+    let numbers = &parts[cut..];
+    if parts.len() - cut > 2 {
+        return (None, None);
+    }
+    let file = parts[..cut].join(":").trim().to_owned();
+    if file.is_empty() || (!looks_like_file(&file) && !file.contains(['/', '\\'])) {
+        return (None, None);
+    }
+    let line = numbers
+        .first()
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|line| *line > 0);
+    (Some(file), line)
+}
+
+impl EditorWindow {
+    /// Parse an editor window title into its project and file facts (C14 §1).
+    ///
+    /// VS Code, Cursor, Windsurf and Zed put the file first and the folder
+    /// before the app name (`file.ts:12 — my-project — Cursor`); JetBrains IDEs
+    /// and Xcode put the project first (`my-project – file.ts:12`). `[folder]`
+    /// and a leading unsaved-buffer dot are tolerated.
+    pub fn parse(app: &str, title: &str) -> Option<Self> {
+        let editor = editor_for_app(app)?;
+        let parts = segments(title);
+        let (folder_raw, file_raw) = match editor {
+            Editor::VsCode | Editor::Cursor | Editor::Windsurf | Editor::Zed => {
+                let mut parts = parts;
+                if parts.last().is_some_and(|last| is_editor_suffix(last)) {
+                    parts.pop();
+                }
+                // The first segment is the file (it may be the only one); the
+                // last non-app segment is the folder (a folder-only title still
+                // names the project, because a file name is rejected as one).
+                let folder = parts.last().copied();
+                let file = parts.first().copied();
+                (folder, file)
             }
-            parts.last().copied()?
+            Editor::JetBrains | Editor::Xcode => {
+                let folder = parts.first().copied();
+                let file = parts.get(1).copied();
+                (folder, file)
+            }
+        };
+        let mut window = EditorWindow {
+            app: app.to_owned(),
+            ..EditorWindow::default()
+        };
+        if let Some(raw) = folder_raw {
+            // A folder-only title still names the project.
+            window.folder = clean_project_name(raw);
         }
-        Editor::JetBrains | Editor::Xcode => parts.first().copied()?,
-    };
-    clean_project_name(raw)
+        if let Some(raw) = file_raw {
+            let (file, line) = split_file_and_line(raw);
+            window.file = file;
+            window.line = line;
+        }
+        (window.folder.is_some() || window.file.is_some()).then_some(window)
+    }
+}
+
+/// The project folder name a window title names for `editor`.
+pub fn title_project_name(editor_name: &str, title: &str) -> Option<String> {
+    EditorWindow::parse(editor_name, title)?.folder
+}
+
+/// Parse an editor window title into its project and open file (C14 §1).
+pub fn parse_editor_title(editor_name: &str, title: &str) -> Option<EditorWindow> {
+    EditorWindow::parse(editor_name, title)
 }
 
 /// A `file://` URI as a path, with `%20` and friends decoded.
@@ -404,21 +513,58 @@ fn parse_vscode_storage(text: &str) -> Vec<RecentEntry> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    let Some(state) = value.get("windowsState") else {
-        return out;
-    };
-    if let Some(windows) = state
-        .get("openedWindows")
-        .and_then(|value| value.as_array())
-    {
-        for window in windows {
-            push_vscode_window(&mut out, window);
+    if let Some(state) = value.get("windowsState") {
+        if let Some(windows) = state
+            .get("openedWindows")
+            .and_then(|value| value.as_array())
+        {
+            for window in windows {
+                push_vscode_window(&mut out, window);
+            }
+        }
+        if let Some(last) = state.get("lastActiveWindow") {
+            push_vscode_window(&mut out, last);
         }
     }
-    if let Some(last) = state.get("lastActiveWindow") {
-        push_vscode_window(&mut out, last);
+    // Newer VS Code builds also keep `history.recentlyOpenedPathsList`.
+    if let Some(entries) = value
+        .get("history")
+        .and_then(|history| history.get("recentlyOpenedPathsList"))
+        .and_then(|list| list.get("entries"))
+        .and_then(|entries| entries.as_array())
+    {
+        for entry in entries {
+            push_vscode_history_entry(&mut out, entry);
+        }
     }
     out
+}
+
+/// One `history.recentlyOpenedPathsList.entries[]` record.
+fn push_vscode_history_entry(out: &mut Vec<RecentEntry>, entry: &serde_json::Value) {
+    for key in ["folderUri", "workspace"] {
+        let Some(uri) = entry.get(key).and_then(|value| value.as_str()) else {
+            continue;
+        };
+        let Some(path) = decode_file_uri(uri) else {
+            continue;
+        };
+        let is_workspace_file = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext == "code-workspace");
+        let path = if key == "workspace" && is_workspace_file {
+            path.parent().map(Path::to_path_buf).unwrap_or(path)
+        } else {
+            path
+        };
+        if let Some(entry) = recent_entry(path)
+            && !out.contains(&entry)
+        {
+            out.push(entry);
+        }
+        return;
+    }
 }
 
 fn push_vscode_window(out: &mut Vec<RecentEntry>, window: &serde_json::Value) {
@@ -485,7 +631,10 @@ fn parse_jetbrains_recent_projects(xml: &str, home: &Path) -> Vec<RecentEntry> {
 
 /// The recent workspaces an editor keeps in plain state files.
 fn editor_recents(editor: Editor, home: &Path) -> Vec<RecentEntry> {
-    let support = home.join("Library").join("Application Support");
+    // VS Code and JetBrains keep their state under the platform config dir
+    // (`~/Library/Application Support` on macOS, `%APPDATA%` on Windows).
+    let support =
+        dirs::config_dir().unwrap_or_else(|| home.join("Library").join("Application Support"));
     match editor {
         Editor::VsCode | Editor::Cursor | Editor::Windsurf => {
             let folder = match editor {
@@ -669,8 +818,64 @@ fn frontmost_window() -> Option<FrontWindow> {
     None
 }
 
-/// The frontmost window; no detection off macOS.
-#[cfg(not(target_os = "macos"))]
+/// The frontmost window via `GetForegroundWindow` and `GetWindowText` (C14 §1).
+#[cfg(target_os = "windows")]
+fn frontmost_window() -> Option<FrontWindow> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    };
+
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return None;
+    }
+    let mut title_buffer = [0u16; 512];
+    let title_len = unsafe { GetWindowTextW(hwnd, &mut title_buffer) };
+    let title_len = usize::try_from(title_len.max(0))
+        .unwrap_or(0)
+        .min(title_buffer.len());
+    let title = String::from_utf16_lossy(&title_buffer[..title_len]);
+
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    let app = process_image_name(pid).unwrap_or_default();
+    Some(FrontWindow { app, title, pid })
+}
+
+/// The executable name of `pid`, without `.exe` (Windows).
+#[cfg(target_os = "windows")]
+fn process_image_name(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buffer = [0u16; 1024];
+    let mut size = buffer.len() as u32;
+    let result = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut size,
+        )
+    };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    result.ok()?;
+    let path = String::from_utf16_lossy(&buffer[..size as usize]);
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+    Some(name.strip_suffix(".exe").unwrap_or(name).to_owned())
+}
+
+/// The frontmost window; no detection off macOS and Windows.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn frontmost_window() -> Option<FrontWindow> {
     None
 }
@@ -776,6 +981,49 @@ fn process_start(pid: i32) -> u64 {
     }
     // SAFETY: `proc_pidinfo` reported a full write.
     unsafe { info.assume_init() }.pbi_start_tvsec
+}
+
+/// Resolve an already-parsed editor window to an absolute project folder.
+///
+/// Used by the 4-second coach detection loop, which reads the frontmost window
+/// once and keeps the file/line too. Returns `None` when the folder name cannot
+/// be resolved to a directory.
+pub fn resolve_editor_project(window: &EditorWindow) -> Option<ProjectCandidate> {
+    let home = dirs::home_dir()?;
+    let editor = editor_for_app(&window.app)?;
+    let name = window.folder.as_deref()?;
+    let recents = editor_recents(editor, &home);
+    let path = resolve_project(name, &recents, &common_roots(&home))?;
+    Some(ProjectCandidate {
+        path,
+        source: CandidateSource::Editor,
+        app_name: window.app.clone(),
+    })
+}
+
+/// Resolve a bare project name against every editor's recents and the common
+/// code roots (C14 §1 candidate 3, from a server `project.hint` without a path).
+pub fn resolve_project_name(name: &str) -> Option<PathBuf> {
+    let home = dirs::home_dir()?;
+    let mut recents = Vec::new();
+    for editor in [
+        Editor::VsCode,
+        Editor::Cursor,
+        Editor::Windsurf,
+        Editor::JetBrains,
+        Editor::Zed,
+        Editor::Xcode,
+    ] {
+        recents.extend(editor_recents(editor, &home));
+    }
+    resolve_project(name.trim(), &recents, &common_roots(&home))
+}
+
+/// True when `path` is inside `folder` (or the same folder).
+pub fn folder_contains(folder: &Path, path: &Path) -> bool {
+    let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    path.starts_with(&folder)
 }
 
 #[cfg(test)]
@@ -898,6 +1146,18 @@ mod tests {
         let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, vec!["one", "two", "team", "three"]);
         assert_eq!(entries[2].path, PathBuf::from("/Users/me/Code/team"));
+
+        // Newer builds keep the history list instead of the window list.
+        let history = r#"{
+            "history": {"recentlyOpenedPathsList": {"entries": [
+                {"folderUri": "file:///Users/me/Code/history-project"},
+                {"fileUri": "file:///Users/me/Code/history-project/app.ts"},
+                {"workspace": "file:///Users/me/Code/team/team.code-workspace"}
+            ]}}
+        }"#;
+        let entries = parse_vscode_storage(history);
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["history-project", "team"]);
     }
 
     #[test]
@@ -966,6 +1226,141 @@ mod tests {
         let plain = temp.path().join("plain");
         fs::create_dir_all(&plain).expect("mkdir");
         assert_eq!(git_root(&plain), plain);
+    }
+
+    #[test]
+    fn editor_titles_yield_project_file_and_line() {
+        // VS Code family: file first, folder before the app name.
+        let window = EditorWindow::parse(
+            "Code",
+            "app.ts \u{2014} my-project \u{2014} Visual Studio Code",
+        )
+        .expect("window");
+        assert_eq!(window.folder.as_deref(), Some("my-project"));
+        assert_eq!(window.file.as_deref(), Some("app.ts"));
+        assert_eq!(window.line, None);
+
+        let window = EditorWindow::parse(
+            "Cursor",
+            "list.py:58:12 \u{2014} api-server \u{2014} Cursor",
+        )
+        .expect("window");
+        assert_eq!(window.folder.as_deref(), Some("api-server"));
+        assert_eq!(window.file.as_deref(), Some("list.py"));
+        assert_eq!(window.line, Some(58));
+
+        // An unsaved buffer marks the file with a dot.
+        let window = EditorWindow::parse(
+            "Windsurf",
+            "\u{25cf} main.rs \u{2014} fox-app \u{2014} Windsurf",
+        )
+        .expect("window");
+        assert_eq!(window.folder.as_deref(), Some("fox-app"));
+        assert_eq!(window.file.as_deref(), Some("main.rs"));
+
+        // `[folder]` is unwrapped.
+        let window =
+            EditorWindow::parse("Code", "[my-project] - Visual Studio Code").expect("window");
+        assert_eq!(window.folder.as_deref(), Some("my-project"));
+        assert_eq!(window.file, None);
+
+        // A lone file names no folder.
+        let window = EditorWindow::parse("Code", "app.ts - Visual Studio Code").expect("window");
+        assert_eq!(window.folder, None);
+        assert_eq!(window.file.as_deref(), Some("app.ts"));
+
+        // JetBrains: project first, then the file and its line.
+        let window =
+            EditorWindow::parse("PyCharm", "backend-service \u{2013} main.py:42").expect("window");
+        assert_eq!(window.folder.as_deref(), Some("backend-service"));
+        assert_eq!(window.file.as_deref(), Some("main.py"));
+        assert_eq!(window.line, Some(42));
+
+        let window = EditorWindow::parse("IntelliJ IDEA", "ml-pipeline \u{2013} train.py:12:3")
+            .expect("window");
+        assert_eq!(window.folder.as_deref(), Some("ml-pipeline"));
+        assert_eq!(window.file.as_deref(), Some("train.py"));
+        assert_eq!(window.line, Some(12));
+
+        // Xcode: project (often `.xcodeproj`) first.
+        let window =
+            EditorWindow::parse("Xcode", "MyApp \u{2014} AppDelegate.swift").expect("window");
+        assert_eq!(window.folder.as_deref(), Some("MyApp"));
+        assert_eq!(window.file.as_deref(), Some("AppDelegate.swift"));
+
+        let window = EditorWindow::parse("Xcode", "MyApp.xcodeproj \u{2014} ContentView.swift")
+            .expect("window");
+        assert_eq!(window.folder.as_deref(), Some("MyApp"));
+
+        // A path segment keeps only the file name and the line.
+        let window = EditorWindow::parse(
+            "Code",
+            "src/api/list.py:7 \u{2014} api-server \u{2014} Visual Studio Code",
+        )
+        .expect("window");
+        assert_eq!(window.file.as_deref(), Some("src/api/list.py"));
+        assert_eq!(window.line, Some(7));
+
+        // Not an editor, or no useful segment.
+        assert!(
+            EditorWindow::parse("Safari", "app.ts \u{2014} my-project \u{2014} Safari").is_none()
+        );
+        assert!(EditorWindow::parse("Code", "Visual Studio Code").is_none());
+    }
+
+    #[test]
+    fn a_windows_drive_letter_is_not_a_line_number() {
+        let (file, line) = split_file_and_line(r"C:\src\app.ts");
+        assert_eq!(file.as_deref(), Some(r"C:\src\app.ts"));
+        assert_eq!(line, None);
+        let (file, line) = split_file_and_line(r"C:\src\app.ts:58");
+        assert_eq!(file.as_deref(), Some(r"C:\src\app.ts"));
+        assert_eq!(line, Some(58));
+        // Too many numeric parts: not a file:line column.
+        assert!(split_file_and_line("12:13:14").0.is_none());
+    }
+
+    #[test]
+    fn recent_folders_resolve_from_sample_editor_state() {
+        let temp = tempfile::TempDir::new().expect("tempdir");
+        let home = temp.path();
+        let project = home.join("Code").join("api-server");
+        fs::create_dir_all(&project).expect("mkdir");
+
+        let storage = format!(
+            r#"{{
+            "windowsState": {{
+                "openedWindows": [
+                    {{"folder": "file://{code}/api-server"}},
+                    {{"folder": "file://{code}/other"}}
+                ],
+                "lastActiveWindow": {{"folder": "file://{code}/api-server"}}
+            }}
+        }}"#,
+            code = home.join("Code").to_string_lossy().replace(' ', "%20")
+        );
+        let entries = parse_vscode_storage(&storage);
+        // The name resolves case-insensitively against the stored path.
+        assert_eq!(
+            resolve_project("API-Server", &entries, &[]),
+            Some(project.clone())
+        );
+
+        let xml = r#"<application>
+          <component name="RecentProjectsManager">
+            <option name="recentPaths">
+              <list>
+                <option value="$USER_HOME$/Code/api-server" />
+              </list>
+            </option>
+          </component>
+        </application>"#;
+        let entries = parse_jetbrains_recent_projects(xml, home);
+        assert_eq!(
+            resolve_project("api-server", &entries, &[]),
+            Some(project),
+            "a JetBrains fixture resolves the same folder"
+        );
     }
 
     #[test]

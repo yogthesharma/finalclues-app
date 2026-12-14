@@ -154,6 +154,10 @@ pub const DESKTOP_EVENTS: &[(&str, &[&str])] = &[
     ("answer_shown", &["latency_bucket", "answer_style"]),
     ("shortcut_used", &["shortcut"]),
     ("project_shared", &["confirmed", "files_bucket"]),
+    ("project_connected", &["source"]),
+    ("coach_note", &["severity", "has_location"]),
+    ("coach_screen_capture", &["trigger"]),
+    ("board_updated", &["ops", "blocks", "boards"]),
     ("update_installed", &["from_version", "to_version"]),
     ("setting_changed", &["setting"]),
     ("telemetry_opted_out", &["kind"]),
@@ -438,6 +442,19 @@ mod tests {
             Some(&["meeting_type", "mode"][..])
         );
         assert!(catalog_props("answer_shown").is_some());
+        assert_eq!(catalog_props("project_connected"), Some(&["source"][..]));
+        assert_eq!(
+            catalog_props("coach_note"),
+            Some(&["severity", "has_location"][..])
+        );
+        assert_eq!(
+            catalog_props("coach_screen_capture"),
+            Some(&["trigger"][..])
+        );
+        assert_eq!(
+            catalog_props("board_updated"),
+            Some(&["ops", "blocks", "boards"][..])
+        );
         assert!(catalog_props("not_an_event").is_none());
     }
 

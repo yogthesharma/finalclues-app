@@ -20,9 +20,11 @@ pub mod action;
 pub mod backend;
 pub mod call_suggestions;
 pub mod cloud;
+pub mod coach;
 pub mod commands;
 pub mod detection;
 pub mod frames;
+pub mod git;
 pub mod layout;
 pub mod logging;
 pub mod mapping;
@@ -200,6 +202,10 @@ pub fn run() {
             commands::share_pick_another,
             commands::workspace_change,
             commands::workspace_stop,
+            commands::project_connect,
+            commands::project_dismiss,
+            commands::board_select,
+            commands::board_focus,
             commands::telemetry_config,
             commands::track,
         ])
@@ -288,6 +294,7 @@ pub fn run() {
                 });
             } else {
                 session::spawn_workspace_loop(Arc::clone(&session));
+                session::spawn_coach_loop(Arc::clone(&session));
                 session::spawn_cloud_loop(Arc::clone(&session));
                 silence::spawn(handle.clone());
                 tauri::async_runtime::spawn(session::watch_credits(Arc::clone(&session)));

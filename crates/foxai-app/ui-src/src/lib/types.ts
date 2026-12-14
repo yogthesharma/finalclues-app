@@ -88,6 +88,19 @@ export interface ShareNotice {
   source: WorkspaceSource;
 }
 
+/** The coach's "Connect <name>? Read-only." prompt (C14 §1). */
+export interface ProjectPrompt {
+  name: string;
+  /** Path shortened with `~`. */
+  path: string;
+  appName: string;
+}
+
+/** A project the coach found but did not connect (the header chip). */
+export interface DetectedProject {
+  name: string;
+}
+
 /** The project folder currently shared, for the Settings row. */
 export interface ProjectStatus {
   active: boolean;
@@ -118,6 +131,8 @@ export interface OverlayState {
   sharePrompt?: SharePrompt;
   shared?: SharedFolder;
   shareNotice?: ShareNotice;
+  projectPrompt?: ProjectPrompt;
+  detectedProject?: DetectedProject;
   connection: Connection;
   listening: boolean;
   speechEngine: string;

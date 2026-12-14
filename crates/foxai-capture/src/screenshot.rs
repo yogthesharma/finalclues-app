@@ -14,6 +14,25 @@ use xcap::Monitor;
 /// Default longest side for a captured screenshot.
 pub const MAX_LONGEST_SIDE: u32 = 1920;
 
+/// Width of the on-device change-detection thumbnail (C14 §6).
+pub const THUMB_WIDTH: u32 = 64;
+/// Height of the on-device change-detection thumbnail (C14 §6).
+pub const THUMB_HEIGHT: u32 = 40;
+
+/// A tiny grayscale frame used only to score screen changes on-device.
+///
+/// The pixels never leave the machine; only the score decides whether a real
+/// screenshot is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thumbnail {
+    /// Row-major luminance bytes (`width * height`).
+    pub pixels: Vec<u8>,
+    /// Thumbnail width.
+    pub width: u32,
+    /// Thumbnail height.
+    pub height: u32,
+}
+
 /// Options for [`capture_screenshot`].
 #[derive(Debug, Clone, Copy)]
 pub struct ScreenshotOptions {
@@ -72,6 +91,47 @@ pub fn capture_screenshot(options: ScreenshotOptions) -> Result<Screenshot, Capt
     let monitor = select_monitor()?;
     let image = monitor.capture_image().map_err(map_capture_error)?;
     encode(image, options.max_longest_side)
+}
+
+/// Capture a 64×40 grayscale thumbnail of the monitor under the mouse (C14 §6).
+///
+/// This is the on-device change detector: the frame is downscaled before it is
+/// ever compared, and it is never sent anywhere.
+pub fn capture_thumbnail() -> Result<Thumbnail, CaptureError> {
+    let monitor = select_monitor()?;
+    let image = monitor.capture_image().map_err(map_capture_error)?;
+    thumbnail_from_image(image)
+}
+
+/// Downscale `image` to [`THUMB_WIDTH`]×[`THUMB_HEIGHT`] grayscale.
+fn thumbnail_from_image(image: RgbaImage) -> Result<Thumbnail, CaptureError> {
+    let dynamic = DynamicImage::ImageRgba8(image).resize_exact(
+        THUMB_WIDTH,
+        THUMB_HEIGHT,
+        FilterType::Triangle,
+    );
+    let luma = dynamic.to_luma8();
+    Ok(Thumbnail {
+        width: luma.width(),
+        height: luma.height(),
+        pixels: luma.into_raw(),
+    })
+}
+
+/// The mean absolute difference of two equally sized grayscale frames.
+///
+/// `0.0` is identical; `255.0` is black against white. Frames of different
+/// sizes score `255.0` so a resolution change always counts as a change.
+pub fn mean_absolute_difference(a: &[u8], b: &[u8]) -> f64 {
+    if a.len() != b.len() || a.is_empty() {
+        return 255.0;
+    }
+    let total: u64 = a
+        .iter()
+        .zip(b)
+        .map(|(left, right)| u64::from(left.abs_diff(*right)))
+        .sum();
+    total as f64 / a.len() as f64
 }
 
 /// The monitor under the mouse cursor, or the primary monitor.
@@ -203,5 +263,29 @@ mod tests {
         assert_eq!(shot.width, 1);
         assert_eq!(shot.height, 1);
         assert!(!shot.png.is_empty());
+    }
+
+    #[test]
+    fn thumbnails_are_tiny_grayscale_frames() {
+        let thumb = thumbnail_from_image(solid(1920, 1080)).expect("thumbnail");
+        assert_eq!(thumb.width, THUMB_WIDTH);
+        assert_eq!(thumb.height, THUMB_HEIGHT);
+        assert_eq!(
+            thumb.pixels.len(),
+            (THUMB_WIDTH * THUMB_HEIGHT) as usize,
+            "one luminance byte per pixel"
+        );
+        // A solid color stays uniform after downscaling.
+        assert!(thumb.pixels.iter().all(|value| *value == thumb.pixels[0]));
+    }
+
+    #[test]
+    fn change_scores_are_mean_absolute_differences() {
+        assert_eq!(mean_absolute_difference(&[], &[]), 255.0);
+        assert_eq!(mean_absolute_difference(&[0, 0], &[0, 0]), 0.0);
+        assert_eq!(mean_absolute_difference(&[0, 0], &[10, 20]), 15.0);
+        assert_eq!(mean_absolute_difference(&[255], &[0]), 255.0);
+        // Different sizes always count as a full change.
+        assert_eq!(mean_absolute_difference(&[1, 2, 3], &[1, 2]), 255.0);
     }
 }

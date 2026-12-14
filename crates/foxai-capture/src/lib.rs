@@ -17,9 +17,10 @@ pub use audio::{
     AudioCapture, AudioError, AudioFrame, AudioOptions, CHANNEL_MIC, CHANNEL_SYSTEM,
     PCM_FRAME_BYTES, ProcessSpawner, SAMPLES_PER_FRAME, SystemSpawner,
 };
-pub use project_detect::{CandidateSource, ProjectCandidate};
+pub use project_detect::{CandidateSource, EditorWindow, ProjectCandidate};
 pub use screenshot::{
-    CaptureError, MAX_LONGEST_SIDE, Screenshot, ScreenshotOptions, capture_screenshot,
+    CaptureError, MAX_LONGEST_SIDE, Screenshot, ScreenshotOptions, THUMB_HEIGHT, THUMB_WIDTH,
+    Thumbnail, capture_screenshot, capture_thumbnail, mean_absolute_difference,
 };
 pub use workspace::{
     MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, SECRET_DIRS, SKIP_DIRS, SOURCE_EXTENSIONS,

@@ -1,18 +1,24 @@
 {
   "backend_to_client": [
     "ack",
+    "board.active",
+    "board.ops",
+    "board.snapshot",
     "chat.answer.delta",
     "chat.answer.done",
     "chat.answer.error",
     "chat.reply.delta",
     "chat.reply.done",
     "chat.reply.error",
+    "coach.note",
+    "coach.resolved",
     "dictation.status",
     "error",
     "job.delta",
     "job.error",
     "job.result",
     "pong",
+    "project.hint",
     "screen.capture",
     "status",
     "transcript.partial",
@@ -27,6 +33,8 @@
     "window.start"
   ],
   "client_to_backend": [
+    "board.focus",
+    "board.select",
     "chat.ask",
     "config.update",
     "dictation.start",
@@ -40,7 +48,9 @@
     "voice.stop",
     "window.close_secondary",
     "window.project_view",
-    "window.undo"
+    "window.undo",
+    "workspace.active_file",
+    "workspace.git"
   ],
   "optional_fields": {
     "voice.start": {
@@ -54,6 +64,9 @@
     },
     "window.done": {
       "confidence": "\"low\" when the model is not confident; the field is omitted when it is confident"
+    },
+    "screenshot.add": {
+      "source": "\"auto_coach\" when the on-device screen change detector triggered the capture (C14 section 6); omitted for question-driven captures"
     }
   }
 }

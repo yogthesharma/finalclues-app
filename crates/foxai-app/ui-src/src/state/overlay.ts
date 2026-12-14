@@ -20,6 +20,23 @@ import type {
   TranscriptPayload,
   WindowPayload,
 } from "../lib/types";
+import {
+  activeBoard,
+  applyActive,
+  applyFocusLocal,
+  applyOps,
+  applySnapshot,
+  EMPTY_BOARD_STATE,
+  type BoardSnapshotPayload,
+  type BoardOpsPayload,
+  type BoardState,
+} from "./board";
+import {
+  applyCoachNote,
+  applyCoachResolved,
+  type CoachNote,
+  type CoachNotePayload,
+} from "./coach";
 import { createStore, useStore } from "./store";
 
 export type TabName = "design" | "code" | "notes";
@@ -102,6 +119,10 @@ export interface OverlayStoreState {
   say: SayState;
   sayError: string | null;
   pendingFocus: string;
+  /** The design board (C13); the server is the source of truth. */
+  board: BoardState;
+  /** Coach notes for the Code tab (C14), newest first. */
+  coachNotes: CoachNote[];
   memoryUsed: MemoryUsed | null;
   /** Sources from `memory-used` frames, keyed by backend turn id. */
   memoryByTurn: Record<string, AnswerSource>;
@@ -169,6 +190,8 @@ export const overlayStore = createStore<OverlayStoreState>({
   say: { final: "", buffer: "", live: false, turnId: "", source: null, lowConfidence: false },
   sayError: null,
   pendingFocus: "",
+  board: EMPTY_BOARD_STATE,
+  coachNotes: [],
   memoryUsed: null,
   memoryByTurn: {},
   modeToast: null,
@@ -209,6 +232,13 @@ export function modeLabel(mode: "notes" | "assist"): string {
 
 export function tabText(tab: TabState): string {
   return tab.streamed || tab.content;
+}
+
+/** True when a tab has something to show, including the board and coach notes. */
+export function tabHasContent(state: OverlayStoreState, name: TabName): boolean {
+  if (name === "design" && state.board.boards.length > 0) return true;
+  if (name === "code" && state.coachNotes.length > 0) return true;
+  return tabText(state.tabs[name]).trim().length > 0;
 }
 
 /** The current activity line shown in the connection tooltip. */
@@ -391,9 +421,28 @@ export function setActiveTab(name: TabName): void {
   set((state) => ({ ...state, activeTab: name }));
 }
 
+/** The user picked a design-board tab (C13 `board.select`). */
+export function boardSelect(id: string): void {
+  set((state) => ({ ...state, board: applyActive(state.board, id) }));
+  void invoke("board_select", { board: id }).catch((error) =>
+    console.warn("[overlay] board.select failed", error),
+  );
+}
+
+/** The user clicked a design board block (C13 `board.focus`; empty clears). */
+export function boardFocus(block: string): void {
+  const state = overlayStore.peek();
+  const board = activeBoard(state.board);
+  if (!board) return;
+  set((current) => ({ ...current, board: applyFocusLocal(current.board, board.id, block) }));
+  void invoke("board_focus", { block }).catch((error) =>
+    console.warn("[overlay] board.focus failed", error),
+  );
+}
+
 export function cycleTab(): void {
   const state = overlayStore.peek();
-  const withContent = TABS.filter((name) => tabText(state.tabs[name]).trim().length > 0);
+  const withContent = TABS.filter((name) => tabHasContent(state, name));
   if (!withContent.length) return;
   const at = withContent.indexOf(state.activeTab);
   setActiveTab(withContent[(at + 1) % withContent.length]);
@@ -550,6 +599,18 @@ export function sharePickAnother(): void {
 /** Dismiss the offered folder for this call. */
 export function shareDismiss(): void {
   void invoke("share_dismiss").catch(() => {});
+}
+
+/** Accept the coach's "Connect <name>? Read-only." prompt (C14 §1). */
+export function projectConnect(): void {
+  void invoke("project_connect").catch((error) =>
+    console.warn("[overlay] project connect failed", error),
+  );
+}
+
+/** Decline the coach's prompt for this meeting (the header chip stays). */
+export function projectDismiss(): void {
+  void invoke("project_dismiss").catch(() => {});
 }
 
 /** Stop sharing the project folder. */
@@ -750,6 +811,8 @@ export function resetSession(): void {
     modeRatesLoaded: false,
     tabs: emptyTabs(),
     pendingFocus: "",
+    board: EMPTY_BOARD_STATE,
+    coachNotes: [],
     memoryUsed: null,
     memoryByTurn: {},
     modeToast: null,
@@ -1052,6 +1115,24 @@ export function initOverlay(): () => void {
   add("overlay-cycle-tab", () => cycleTab());
   add("overlay-command", (payload: { name?: string }) => runCommand(payload?.name));
   add("memory-used", (payload: MemoryUsedPayload) => applyMemoryUsed(payload));
+  add("board-snapshot", (payload: BoardSnapshotPayload) => {
+    set((state) => ({ ...state, board: applySnapshot(state.board, payload) }));
+  });
+  add("board-ops", (payload: BoardOpsPayload) => {
+    set((state) => ({ ...state, board: applyOps(state.board, payload) }));
+  });
+  add("board-active", (payload: { board?: string }) => {
+    set((state) => ({ ...state, board: applyActive(state.board, String(payload?.board ?? "")) }));
+  });
+  add("coach-note", (payload: CoachNotePayload) => {
+    set((state) => ({ ...state, coachNotes: applyCoachNote(state.coachNotes, payload) }));
+  });
+  add("coach-resolved", (payload: { id?: string }) => {
+    set((state) => ({
+      ...state,
+      coachNotes: applyCoachResolved(state.coachNotes, String(payload?.id ?? "")),
+    }));
+  });
   add("meeting-mode", (payload: { mode?: string }) => {
     const state = overlayStore.peek();
     if (!payload?.mode || !state.overlay.meeting) return;

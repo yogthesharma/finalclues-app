@@ -116,6 +116,59 @@ impl FrameRouter {
                 // session, which has the capture backend; the window router has
                 // nothing to render for the request itself.
             }
+            ServerFrame::BoardSnapshot(frame) => {
+                // C13: the server is the source of truth; the page replaces its
+                // local boards with the snapshot.
+                emitter.emit(
+                    WindowTarget::Overlay,
+                    "board-snapshot",
+                    json!({ "boards": frame.boards, "active": frame.active }),
+                );
+            }
+            ServerFrame::BoardOps(frame) => {
+                emitter.emit(
+                    WindowTarget::Overlay,
+                    "board-ops",
+                    json!({
+                        "board": frame.board,
+                        "turn_id": frame.turn_id,
+                        "ops": frame.ops,
+                    }),
+                );
+            }
+            ServerFrame::BoardActive(frame) => {
+                emitter.emit(
+                    WindowTarget::Overlay,
+                    "board-active",
+                    json!({ "board": frame.board }),
+                );
+            }
+            ServerFrame::ProjectHint(_) => {
+                // A hint is a project-detection candidate for the session, not
+                // something the page renders.
+            }
+            ServerFrame::CoachNote(frame) => {
+                emitter.emit(
+                    WindowTarget::Overlay,
+                    "coach-note",
+                    json!({
+                        "id": frame.id,
+                        "turn_id": frame.turn_id,
+                        "severity": frame.severity,
+                        "title": frame.title,
+                        "path": frame.path,
+                        "line": frame.line,
+                        "markdown": frame.markdown,
+                    }),
+                );
+            }
+            ServerFrame::CoachResolved(frame) => {
+                emitter.emit(
+                    WindowTarget::Overlay,
+                    "coach-resolved",
+                    json!({ "id": frame.id }),
+                );
+            }
             ServerFrame::DictationStatus(frame) => self.dictation_status(frame, emitter),
             ServerFrame::TranscriptSegment(frame) => {
                 emitter.emit(
@@ -1120,6 +1173,69 @@ mod tests {
         assert_eq!(events[0].2["count"], 2);
         assert_eq!(events[0].2["titles"][0], "Weekly sync");
         assert_eq!(events[0].2["dates"][1], "2026-12-04");
+        assert!(emitter.reveals().is_empty());
+    }
+
+    #[test]
+    fn board_and_coach_frames_reach_the_overlay() {
+        let mut router = FrameRouter::new();
+        let emitter = RecordingEmitter::default();
+
+        route(
+            json!({"type": "board.snapshot",
+                   "boards": [{"id": "b1", "title": "URL shortener"}], "active": "b1"}),
+            &mut router,
+            &emitter,
+        );
+        let snapshot = &emitter.events_named("board-snapshot")[0];
+        assert_eq!(snapshot.0, WindowTarget::Overlay);
+        assert_eq!(snapshot.2["active"], "b1");
+        assert_eq!(snapshot.2["boards"][0]["title"], "URL shortener");
+
+        route(
+            json!({"type": "board.ops", "board": "b1", "turn_id": "t1",
+                   "ops": [{"op": "add_block", "id": "api", "order": 1}]}),
+            &mut router,
+            &emitter,
+        );
+        let ops = &emitter.events_named("board-ops")[0];
+        assert_eq!(ops.2["board"], "b1");
+        assert_eq!(ops.2["turn_id"], "t1");
+        assert_eq!(ops.2["ops"][0]["op"], "add_block");
+
+        route(
+            json!({"type": "board.active", "board": "b2"}),
+            &mut router,
+            &emitter,
+        );
+        assert_eq!(emitter.events_named("board-active")[0].2["board"], "b2");
+
+        route(
+            json!({"type": "coach.note", "id": "n7", "severity": "bug",
+                   "title": "Off-by-one", "path": "src/list.py", "line": 58,
+                   "markdown": "Fix it."}),
+            &mut router,
+            &emitter,
+        );
+        let note = &emitter.events_named("coach-note")[0];
+        assert_eq!(note.0, WindowTarget::Overlay);
+        assert_eq!(note.2["severity"], "bug");
+        assert_eq!(note.2["path"], "src/list.py");
+        assert_eq!(note.2["line"], 58);
+
+        route(
+            json!({"type": "coach.resolved", "id": "n7"}),
+            &mut router,
+            &emitter,
+        );
+        assert_eq!(emitter.events_named("coach-resolved")[0].2["id"], "n7");
+
+        // A project hint is for the session, not the page.
+        route(
+            json!({"type": "project.hint", "name": "api-server"}),
+            &mut router,
+            &emitter,
+        );
         assert!(emitter.reveals().is_empty());
     }
 

@@ -144,6 +144,8 @@ the file only contains some of them.
 | `voice.auto_screenshot` | bool | `true` | allow screenshots when a question refers to the screen |
 | `voice.stt_keyterms` | list of string | `[]` | terms to bias speech recognition towards |
 | `project.workspace_dir` | string | `""` | folder shared as project mode; empty disables it |
+| `coach.enabled` | bool | `true` | watch the connected project and screen for proactive code-coach notes |
+| `coach.excluded_apps` | list of string | `[]` | window owner names (e.g. `1Password`) that are never captured automatically |
 | `profile.resume_path` | string | `""` | résumé file to attach |
 | `profile.profile_path` | string | `""` | profile file to attach |
 | `shortcuts.screenshot` | string | `"Ctrl+Alt+S"` | screenshot accelerator |
@@ -221,6 +223,11 @@ booleans, versions and ids only; the event catalog is
 reports replace the home folder with `~`, drop breadcrumbs from the meeting,
 overlay, screenshot, project, workspace and capture modules, and never attach
 local variables or request bodies.
+
+Project access is read-only: while a project is connected, its source files,
+`git status` and the working-tree diff (capped at 60 KB) are sent to fox-realtime.
+The code coach's screen change detector keeps a 64×40 grayscale thumbnail on this
+machine and never uploads it; it only decides when to take a normal screenshot.
 
 Native crash/minidump capture is not enabled; see `docs/telemetry.md`.
 

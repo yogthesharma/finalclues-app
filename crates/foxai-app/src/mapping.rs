@@ -152,6 +152,20 @@ pub fn screenshot_add_frame(
     prompt: Option<&str>,
     turn_id: Option<&str>,
 ) -> Value {
+    screenshot_add_frame_with_source(mode, png, prompt, turn_id, None)
+}
+
+/// Build a `screenshot.add` frame with an optional `source` marker.
+///
+/// `source: "auto_coach"` (C14 §6) tells the server the capture came from the
+/// on-device change detector, so it does not treat it as a question.
+pub fn screenshot_add_frame_with_source(
+    mode: &str,
+    png: &[u8],
+    prompt: Option<&str>,
+    turn_id: Option<&str>,
+    source: Option<&str>,
+) -> Value {
     let mut frame = json!({
         "type": "screenshot.add",
         "id": next_id("shot"),
@@ -167,8 +181,66 @@ pub fn screenshot_add_frame(
         if let Some(turn_id) = turn_id {
             object.insert("turn_id".to_owned(), Value::from(turn_id));
         }
+        if let Some(source) = source {
+            object.insert("source".to_owned(), Value::from(source));
+        }
     }
     frame
+}
+
+/// `board.select`: the user picked a board tab (C13).
+pub fn board_select_frame(id: &str, board: &str) -> Value {
+    json!({ "type": "board.select", "id": id, "board": board })
+}
+
+/// `board.focus`: the user clicked a block (C13); an empty block clears it.
+pub fn board_focus_frame(id: &str, block: &str) -> Value {
+    json!({ "type": "board.focus", "id": id, "block": block })
+}
+
+/// `workspace.active_file`: the file the editor shows (C14 §3).
+///
+/// `line` is only included when the window title named one.
+pub fn workspace_active_file_frame(id: &str, path: &str, line: Option<u32>) -> Value {
+    let mut frame = json!({
+        "type": "workspace.active_file",
+        "id": id,
+        "path": path,
+    });
+    if let Some(line) = line {
+        frame["line"] = Value::from(line);
+    }
+    frame
+}
+
+/// `workspace.git`: the connected folder's git state (C14 §3).
+///
+/// `status` is the parsed `git status --porcelain=v2` file list; `diff` is the
+/// unified diff against HEAD, already capped by the caller.
+pub fn workspace_git_frame(
+    id: &str,
+    branch: &str,
+    head: &str,
+    status: &[crate::git::GitStatusEntry],
+    diff: &str,
+) -> Value {
+    let status: Vec<Value> = status
+        .iter()
+        .map(|entry| {
+            json!({
+                "path": entry.path,
+                "state": entry.state,
+            })
+        })
+        .collect();
+    json!({
+        "type": "workspace.git",
+        "id": id,
+        "branch": branch,
+        "head": head,
+        "status": status,
+        "diff": diff,
+    })
 }
 
 /// Build an `error.capture` frame from PNG bytes.
@@ -712,6 +784,48 @@ mod tests {
         assert_eq!(manual["mode"], "continue");
         assert!(manual.get("prompt").is_none());
         assert!(manual.get("turn_id").is_none());
+    }
+
+    #[test]
+    fn auto_coach_captures_and_board_frames_have_the_expected_shapes() {
+        let auto = screenshot_add_frame_with_source("new", b"png", None, None, Some("auto_coach"));
+        assert_eq!(auto["type"], "screenshot.add");
+        assert_eq!(auto["source"], "auto_coach");
+        assert_eq!(auto["mode"], "new");
+        assert!(auto.get("prompt").is_none());
+
+        let select = board_select_frame("board-select-1", "b2");
+        assert_eq!(select["type"], "board.select");
+        assert_eq!(select["id"], "board-select-1");
+        assert_eq!(select["board"], "b2");
+
+        let focus = board_focus_frame("board-focus-1", "api");
+        assert_eq!(focus["type"], "board.focus");
+        assert_eq!(focus["block"], "api");
+        // An empty block clears the focus.
+        assert_eq!(board_focus_frame("id", "")["block"], "");
+
+        let active = workspace_active_file_frame("a1", "src/app.py", Some(42));
+        assert_eq!(active["type"], "workspace.active_file");
+        assert_eq!(active["path"], "src/app.py");
+        assert_eq!(active["line"], 42);
+        assert!(
+            workspace_active_file_frame("a2", "src/app.py", None)
+                .get("line")
+                .is_none()
+        );
+
+        let status = vec![crate::git::GitStatusEntry {
+            path: "src/app.py".to_owned(),
+            state: "modified".to_owned(),
+        }];
+        let git = workspace_git_frame("g1", "main", "a1b2c3d", &status, "diff --git a b");
+        assert_eq!(git["type"], "workspace.git");
+        assert_eq!(git["branch"], "main");
+        assert_eq!(git["head"], "a1b2c3d");
+        assert_eq!(git["status"][0]["path"], "src/app.py");
+        assert_eq!(git["status"][0]["state"], "modified");
+        assert_eq!(git["diff"], "diff --git a b");
     }
 
     #[test]
