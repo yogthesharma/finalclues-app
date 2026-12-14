@@ -20,6 +20,8 @@ export interface ProjectTreeState {
   root: string;
   /** Every synced relative path. */
   files: string[];
+  /** Paths that changed after the meeting's baseline scan, most recent first. */
+  changed: string[];
   /** The collapsible tree built from `files`. */
   tree: ProjectTreeNode[];
   /** File the editor shows, relative to the folder. */
@@ -39,6 +41,7 @@ const EMPTY: ProjectTreeState = {
   name: "",
   root: "",
   files: [],
+  changed: [],
   tree: [],
   activeFile: "",
   activeLine: 0,
@@ -69,12 +72,14 @@ export function applyProjectFiles(payload: unknown): void {
     return;
   }
   const files = strings(record.files);
+  const changed = strings(record.changed);
   projectStore.set((state) => ({
     ...state,
     active: true,
     name: String(record.name ?? ""),
     root: String(record.root ?? state.root),
     files,
+    changed,
     tree: buildProjectTree(files),
     activeFile:
       typeof record.activeFile === "string" ? record.activeFile : state.activeFile,
@@ -109,6 +114,7 @@ export function loadProjectTree(): Promise<void> {
         name: String(tree.name ?? ""),
         root: String(tree.root ?? ""),
         files,
+        changed: strings(tree.changed),
         tree: buildProjectTree(files),
         activeFile: String(tree.activeFile ?? ""),
         activeLine: Number(tree.activeLine) > 0 ? Number(tree.activeLine) : 0,

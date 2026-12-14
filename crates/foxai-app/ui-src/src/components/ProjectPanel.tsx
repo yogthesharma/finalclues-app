@@ -1,192 +1,42 @@
-import {
-  Check,
-  ChevronRight,
-  Copy,
-  ExternalLink,
-  FileCode2,
-  Folder,
-  FolderOpen,
-  FolderTree,
-  Terminal,
-} from "lucide-react";
+import { Check, Copy, FolderTree, PanelLeftClose, PanelLeftOpen, Terminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { copyToClipboard } from "../lib/bridge";
+import {
+  autoSelectCandidate,
+  autoSelectTarget,
+  coachStatusLine,
+  extractSuggestedChanges,
+  splitCoachNotes,
+  treeStatuses,
+} from "../lib/codeTab";
 import { cn } from "../lib/cn";
 import {
   extractCommands,
-  projectBasename,
   projectHighlights,
-  resolveTreePath,
   type ProjectHighlight,
-  type ProjectTreeNode,
 } from "../lib/project";
 import { track } from "../lib/sentry";
 import {
+  autoSelectFile,
   clearSelectedFile,
   selectFile,
   tabText,
   useOverlay,
 } from "../state/overlay";
-import { loadProjectTree, openProjectFile, useProject } from "../state/project";
+import { loadProjectTree, useProject } from "../state/project";
+import { CodeNotesRail } from "./code/CodeNotesRail";
+import { CodeTree } from "./code/CodeTree";
 import { ProjectFilePreview } from "./ProjectFilePreview";
 
-function indent(depth: number): React.CSSProperties {
-  return { paddingLeft: `${4 + depth * 10}px` };
-}
-
-function TreeBranch({
-  node,
-  depth,
-  collapsed,
-  onToggle,
-  activeFile,
-  activeLine,
-  selectedFile,
-  highlights,
-  onSelect,
-}: {
-  node: ProjectTreeNode;
-  depth: number;
-  collapsed: Set<string>;
-  onToggle: (path: string) => void;
-  activeFile: string;
-  activeLine: number;
-  selectedFile: string;
-  highlights: Record<string, ProjectHighlight>;
-  onSelect: (path: string) => void;
-}): React.ReactElement {
-  if (node.dir) {
-    const closed = collapsed.has(node.path);
-    const Icon = closed ? Folder : FolderOpen;
-    return (
-      <li>
-        <button
-          type="button"
-          aria-expanded={!closed}
-          onClick={() => onToggle(node.path)}
-          style={indent(depth)}
-          className="project-tree-row flex min-h-7 w-full items-center gap-1 rounded-[6px] py-0.5 text-left text-xs text-muted-foreground hover:bg-foreground/6 hover:text-foreground"
-        >
-          <ChevronRight
-            size={11}
-            strokeWidth={1.75}
-            aria-hidden="true"
-            className={cn(
-              "shrink-0 transition-transform",
-              !closed && "rotate-90",
-            )}
-          />
-          <Icon
-            size={12}
-            strokeWidth={1.75}
-            aria-hidden="true"
-            className="shrink-0"
-          />
-          <span className="truncate font-medium">{node.name}</span>
-        </button>
-        {!closed && (
-          <ul role="group" className="m-0 list-none p-0">
-            {node.children.map((child) => (
-              <TreeBranch
-                key={child.path}
-                node={child}
-                depth={depth + 1}
-                collapsed={collapsed}
-                onToggle={onToggle}
-                activeFile={activeFile}
-                activeLine={activeLine}
-                selectedFile={selectedFile}
-                highlights={highlights}
-                onSelect={onSelect}
-              />
-            ))}
-          </ul>
-        )}
-      </li>
-    );
-  }
-
-  const highlight = highlights[node.path];
-  const active = activeFile !== "" && activeFile === node.path;
-  const selected = selectedFile === node.path;
-  return (
-    <li>
-      <div
-        style={indent(depth)}
-        className={cn(
-          "project-tree-row flex min-h-7 items-start gap-1 rounded-[6px]",
-          selected && "surface-primary",
-        )}
-      >
-        <button
-          type="button"
-          aria-pressed={selected}
-          aria-label={`${node.path}${highlight ? `: ${highlight.reason}` : ""}`}
-          data-tooltip={
-            highlight
-              ? `${node.path}${highlight.line ? `:${highlight.line}` : ""} — ${highlight.reason}`
-              : node.path
-          }
-          onClick={() => onSelect(node.path)}
-          className={cn(
-            "project-file flex min-h-7 min-w-0 flex-1 flex-col justify-center rounded-[6px] py-0.5 text-left text-xs text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
-            highlight && "project-file-highlight text-foreground",
-          )}
-        >
-          <span className="flex min-w-0 items-center gap-1">
-            <FileCode2
-              size={12}
-              strokeWidth={1.75}
-              aria-hidden="true"
-              className="shrink-0"
-            />
-            <span className="truncate">{projectBasename(node.path)}</span>
-            {active && (
-              <span
-                className="size-1.5 shrink-0 rounded-full bg-primary"
-                aria-label="Open in the editor"
-                data-tooltip="Open in the editor"
-              />
-            )}
-            {highlight && highlight.line > 0 && (
-              <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                L{highlight.line}
-              </span>
-            )}
-          </span>
-          {highlight && highlight.reason && (
-            <span className="block max-w-full truncate pl-[16px] text-[10px] text-muted-foreground">
-              {highlight.reason}
-            </span>
-          )}
-        </button>
-        {(highlight || active || selected) && (
-          <button
-            type="button"
-            aria-label={`Open ${node.path} in the editor`}
-            data-tooltip="Open in the editor"
-            onClick={() =>
-              openProjectFile(
-                node.path,
-                highlight?.line ?? (active ? activeLine : 0),
-              )
-            }
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-foreground/6 hover:text-foreground"
-          >
-            <ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
-          </button>
-        )}
-      </div>
-    </li>
-  );
-}
-
 /**
- * The Code tab's project view (C15 §3): the folder tree from the synced file
- * list, highlights for files named in notes and the answer, an editor Open
- * action and the commands strip. Nothing is ever written; Open only asks the
- * detected editor to show a file.
+ * The Code tab's project workspace (C15 §3), only while a folder is shared.
+ *
+ * A compact IDE: the file tree on the left (changed / coach-named / open-note
+ * markers), the selected file filling the rest, and the commands and coach
+ * status on a single strip above. Notes that name a file live inline under
+ * their line; only the pathless ones and the resolved "Done" group sit at the
+ * bottom. The answer prose is not rendered here: the Say panel already has it.
  */
 export function ProjectPanel(): React.ReactElement | null {
   const shared = useOverlay((s) => s.overlay.shared);
@@ -195,9 +45,12 @@ export function ProjectPanel(): React.ReactElement | null {
   const codeText = useOverlay((s) => tabText(s.tabs.code));
   const sayText = useOverlay((s) => (s.say.live ? s.say.buffer : s.say.final));
   const selectedFile = useOverlay((s) => s.selectedFile);
+  const selectedFileAt = useOverlay((s) => s.selectedFileAt);
+  const coachReviewAt = useOverlay((s) => s.coachReviewAt);
   const project = useProject();
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [copied, setCopied] = useState("");
+  const [now, setNow] = useState(() => Date.now());
   const reported = useRef("");
   const loadedProject = useRef("");
 
@@ -215,6 +68,21 @@ export function ProjectPanel(): React.ReactElement | null {
     track("project_tree_opened");
   }, [project.active, project.root]);
 
+  // A file that the last scan no longer shares must not stay in the viewer.
+  useEffect(() => {
+    if (!project.loaded || !selectedFile) return;
+    if (project.files.includes(selectedFile)) return;
+    clearSelectedFile();
+  }, [project.loaded, project.files, selectedFile]);
+
+  // Keep "last review 12 s ago" live without re-rendering for nothing.
+  useEffect(() => {
+    if (!coachReviewAt) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [coachReviewAt]);
+
   const highlights = useMemo(
     () =>
       projectHighlights(
@@ -225,8 +93,26 @@ export function ProjectPanel(): React.ReactElement | null {
           title: note.title,
         })),
         `${codeText}\n${sayText}`,
-      ),
+      ) as Record<string, ProjectHighlight>,
     [project.files, notes, codeText, sayText],
+  );
+
+  const statuses = useMemo(
+    () => treeStatuses(project.files, project.changed, highlights, notes),
+    [project.files, project.changed, highlights, notes],
+  );
+
+  const split = useMemo(
+    () => splitCoachNotes(notes, project.files),
+    [notes, project.files],
+  );
+
+  const suggestions = useMemo(
+    () =>
+      project.files.length
+        ? extractSuggestedChanges(codeText, project.files)
+        : [],
+    [codeText, project.files],
   );
 
   const commands = useMemo(() => {
@@ -238,36 +124,44 @@ export function ProjectPanel(): React.ReactElement | null {
       { text: codeText, source: "answer" as const },
       { text: sayText, source: "answer" as const },
     ];
-    return extractCommands(sources).slice(0, 12);
+    return extractCommands(sources).slice(0, 6);
   }, [notes, codeText, sayText]);
 
-  // The lines the preview marks: every note line for the file plus the
+  // The lines the viewer marks: every open note line for the file plus the
   // answer/note highlight's line, deduped and ascending.
   const previewLines = useMemo(() => {
     if (!selectedFile) return [];
-    const found = notes
-      .filter(
-        (note) =>
-          note.path &&
-          resolveTreePath(note.path, project.files) === selectedFile,
-      )
+    const found = (split.byFile[selectedFile] ?? [])
       .map((note) => note.line)
       .filter((line) => line > 0);
     const highlightLine = highlights[selectedFile]?.line ?? 0;
     if (highlightLine > 0) found.push(highlightLine);
     return Array.from(new Set(found)).sort((left, right) => left - right);
-  }, [notes, selectedFile, highlights, project.files]);
+  }, [selectedFile, split.byFile, highlights]);
+
+  const fileSuggestions = useMemo(
+    () => suggestions.filter((change) => change.path === selectedFile),
+    [suggestions, selectedFile],
+  );
+
+  // Auto-open the file the coach just pointed at, unless the reader picked
+  // one in the last 20 s. With nothing selected, the newest note or the most
+  // recently changed file opens first.
+  const candidate = useMemo(
+    () => autoSelectCandidate(notes, project.changed, highlights, project.files),
+    [notes, project.changed, highlights, project.files],
+  );
+  useEffect(() => {
+    const target = autoSelectTarget({
+      candidate,
+      selectedFile,
+      selectedAt: selectedFileAt,
+      now: Date.now(),
+    });
+    if (target) autoSelectFile(target);
+  }, [candidate, selectedFile, selectedFileAt]);
 
   if (!shared) return null;
-
-  const toggle = (path: string) => {
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
-  };
 
   const copy = (command: string) => {
     void copyToClipboard(command).then((ok) => {
@@ -280,98 +174,167 @@ export function ProjectPanel(): React.ReactElement | null {
     });
   };
 
+  const status = coachStatusLine({
+    watching: true,
+    changedCount: project.changed.length,
+    lastReviewAt: coachReviewAt,
+    now,
+  });
+
   return (
     <section
-      aria-label="Project"
-      className="project-panel flex min-w-0 flex-col gap-2 rounded-[10px] border border-border p-2"
+      aria-label="Code workspace"
+      data-no-drag
+      className="project-panel code-tab flex min-w-0 flex-col gap-2 p-2"
     >
-      <div className="flex items-center gap-1 text-[11px] font-semibold tracking-[0.04em] uppercase text-muted-foreground">
-        <FolderTree size={13} strokeWidth={1.75} aria-hidden="true" />
-        <span className="truncate">{project.name || shared.name}</span>
-        <span className="ml-auto shrink-0 text-[10px] font-normal normal-case">
-          {project.files.length} {project.files.length === 1 ? "file" : "files"}
-        </span>
-      </div>
-
-      {!project.loaded ? (
-        <p className="m-0 text-xs text-muted-foreground">
-          Reading the project…
-        </p>
-      ) : project.files.length === 0 ? (
-        <p className="m-0 text-xs text-muted-foreground">
-          No source files are shared yet. They appear after the next scan.
-        </p>
-      ) : (
-        <ul
-          role="tree"
-          aria-label="Project files"
-          className="m-0 max-h-[168px] list-none overflow-y-auto p-0"
-        >
-          {project.tree.map((node) => (
-            <TreeBranch
-              key={node.path}
-              node={node}
-              depth={0}
-              collapsed={collapsed}
-              onToggle={toggle}
-              activeFile={project.activeFile}
-              activeLine={project.activeLine}
-              selectedFile={selectedFile}
-              highlights={highlights}
-              onSelect={selectFile}
+      <div className="code-strip flex min-h-7 min-w-0 items-center gap-2">
+        {commands.length > 0 && (
+          <div
+            data-scroll
+            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+          >
+            <Terminal
+              size={12}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="shrink-0 text-muted-foreground"
             />
-          ))}
-        </ul>
-      )}
-
-      {selectedFile && (
-        <ProjectFilePreview
-          path={selectedFile}
-          lines={previewLines}
-          revision={project.revision}
-          onClose={clearSelectedFile}
-        />
-      )}
-
-      {commands.length > 0 && !selectedFile && (
-        <div className="flex flex-col gap-1 border-t border-border pt-1.5">
-          <p className="m-0 flex items-center gap-1 text-[11px] font-semibold tracking-[0.04em] uppercase text-muted-foreground">
-            <Terminal size={12} strokeWidth={1.75} aria-hidden="true" />
-            Commands
-          </p>
-          {commands.map((item) => (
-            <div
-              key={item.command}
-              className="command-row flex min-h-7 items-center gap-1 rounded-[6px] px-1"
-            >
-              <code
-                className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground"
-                data-tooltip={item.command}
-              >
-                {item.command}
-              </code>
+            {commands.map((item) => (
               <button
+                key={item.command}
                 type="button"
                 aria-label={`Copy ${item.command}`}
-                data-tooltip="Copy"
+                data-tooltip={item.command}
                 onClick={() => copy(item.command)}
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-foreground/6 hover:text-foreground"
+                className="command-chip inline-flex min-h-7 min-w-0 shrink-0 items-center gap-1 rounded-[6px] border border-border px-2 font-mono text-sm text-foreground hover:bg-foreground/6"
               >
+                <span className="max-w-[180px] truncate">{item.command}</span>
                 {copied === item.command ? (
                   <Check
                     size={12}
                     strokeWidth={1.75}
                     aria-hidden="true"
-                    className="text-primary"
+                    className="shrink-0 text-primary"
                   />
                 ) : (
-                  <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+                  <Copy
+                    size={12}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    className="shrink-0 text-muted-foreground"
+                  />
                 )}
               </button>
+            ))}
+          </div>
+        )}
+        <p
+          className={cn(
+            "m-0 truncate text-base text-muted-foreground",
+            commands.length > 0 ? "max-w-[55%] shrink-0" : "min-w-0 flex-1",
+          )}
+        >
+          {status}
+        </p>
+      </div>
+
+      <div className="flex min-h-0 flex-1 gap-2">
+        <div
+          className={cn(
+            "code-sidebar flex shrink-0 flex-col overflow-hidden rounded-[6px] border border-border",
+            sidebarOpen ? "w-[200px]" : "w-8",
+          )}
+        >
+          <div
+            className={cn(
+              "flex min-h-8 shrink-0 items-center gap-1 border-b border-border",
+              sidebarOpen ? "px-1.5" : "justify-center p-0",
+            )}
+          >
+            {sidebarOpen && (
+              <>
+                <FolderTree
+                  size={12}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="shrink-0 text-muted-foreground"
+                />
+                <span className="min-w-0 flex-1 truncate text-base font-medium text-foreground">
+                  {project.name || shared.name}
+                </span>
+                <span
+                  className="shrink-0 text-sm text-muted-foreground"
+                  data-tooltip={`${project.files.length} file${project.files.length === 1 ? "" : "s"}`}
+                  aria-label={`${project.files.length} file${project.files.length === 1 ? "" : "s"}`}
+                >
+                  {project.files.length}
+                </span>
+              </>
+            )}
+            <button
+              type="button"
+              aria-label={sidebarOpen ? "Collapse the file tree" : "Expand the file tree"}
+              aria-expanded={sidebarOpen}
+              data-tooltip={sidebarOpen ? "Collapse" : "Expand"}
+              onClick={() => setSidebarOpen((open) => !open)}
+              className={cn(
+                "inline-flex size-7 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground hover:bg-foreground/6 hover:text-foreground",
+                sidebarOpen && "ml-auto",
+              )}
+            >
+              {sidebarOpen ? (
+                <PanelLeftClose size={13} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <PanelLeftOpen size={13} strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+          </div>
+          {sidebarOpen && (
+            <div className="flex min-h-0 flex-1 flex-col p-1">
+              {!project.loaded ? (
+                <p className="m-0 px-1 py-1 text-base text-muted-foreground">
+                  Reading the project…
+                </p>
+              ) : project.files.length === 0 ? (
+                <p className="m-0 px-1 py-1 text-base text-muted-foreground">
+                  No source files are shared yet. They appear after the next scan.
+                </p>
+              ) : (
+                <CodeTree
+                  tree={project.tree}
+                  changed={project.changed}
+                  highlights={highlights}
+                  statuses={statuses}
+                  selectedFile={selectedFile}
+                  onSelect={selectFile}
+                />
+              )}
             </div>
-          ))}
+          )}
         </div>
-      )}
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+          {selectedFile ? (
+            <ProjectFilePreview
+              path={selectedFile}
+              lines={previewLines}
+              revision={project.revision}
+              notes={split.byFile[selectedFile] ?? []}
+              suggestions={fileSuggestions}
+            />
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 rounded-[6px] border border-dashed border-border p-4 text-center">
+              <p className="m-0 text-base font-medium text-foreground">
+                Select a file
+              </p>
+              <p className="m-0 text-sm text-muted-foreground">
+                Changed and highlighted files open on their own.
+              </p>
+            </div>
+          )}
+          <CodeNotesRail split={split} />
+        </div>
+      </div>
     </section>
   );
 }

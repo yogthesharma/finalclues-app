@@ -72,7 +72,7 @@ needs Node.
 | `board_focus` | **new** (C13 design board) | `state/overlay.ts` `boardFocus`; `DesignBoard.tsx` block cards |
 | `panel_restore` | **new** (C15 panel history) | `state/overlay.ts` `restorePanel`; `PanelHistory.tsx` Earlier menu (`panel.restore`) |
 | `camera_capture` | **new** (C15 camera) | `state/overlay.ts` `cameraCapture`; `StatusBar.tsx` camera button (`screenshot.add`, mode `new`) |
-| `project_tree` | **new** (C15 project tree) | `state/project.ts` `loadProjectTree`; `ProjectPanel.tsx` (the scanner's synced file list, never a rescan) |
+| `project_tree` | **new** (C15 project tree) | `state/project.ts` `loadProjectTree`; `ProjectPanel.tsx` (the scanner's synced file list and changed paths, never a rescan) |
 | `open_project_file` | **new** (C15 project tree) | `state/project.ts` `openProjectFile`; `ProjectPanel.tsx` Open (editor URL, no writes) |
 | `project_file_text` | **new** (C15 project tree preview) | `lib/project.ts` `projectFileText`; `ProjectFilePreview.tsx` (read-only text from the scanner's in-memory copy, no disk reads) |
 | `telemetry_config` | **new** (C11 telemetry) | `lib/sentry.ts` `initWebSentry` (Sentry in the webview) |
@@ -95,7 +95,7 @@ needs Node.
 | `panel-history` | **new** (C15 panel history) | `state/overlay.ts` + `state/panel.ts` `applyPanelHistory`; `PanelHistory.tsx` Earlier menu |
 | `panel-clear` | **new** (C15 panel history) | `state/overlay.ts` (clears tabs/notes, shows the "New topic" empty state; keeps the archive) |
 | `camera-state` | **new** (C15 camera) | `state/overlay.ts` (spinner and short error toast); `StatusBar.tsx`, `CameraToast.tsx` |
-| `project-files` | **new** (C15 project tree) | `state/overlay.ts` → `state/project.ts` `applyProjectFiles`; `ProjectPanel.tsx` |
+| `project-files` | **new** (C15 project tree) | `state/overlay.ts` → `state/project.ts` `applyProjectFiles` (files + `changed`); `ProjectPanel.tsx` |
 | `project-active-file` | **new** (C15 project tree) | `state/overlay.ts` → `state/project.ts` `applyProjectActiveFile`; `ProjectPanel.tsx` |
 | `meeting-mode` | overlay.js | `state/overlay.ts` |
 | `mode-notes` | overlay.js `showModeToast` | `state/overlay.ts` `showModeToast` |
@@ -174,9 +174,10 @@ needs Node.
 | Shared-folder chip + Stop sharing | **new** (project sharing) | `StatusBar.tsx` (the `shared` overlay state) |
 | Automatic-share notice + Stop sharing | **new** (project sharing) | `ShareNotice.tsx` (the `shareNotice` overlay state) |
 | Design board (tabs, group frames, block cards, arrows, detail diagrams, focus) | overlays `workflow` Mermaid document | `DesignBoard.tsx` + `lib/boardLayout.ts` (`@dagrejs/dagre`) + `state/board.ts`; replaces the diagram in the Design tab when boards arrive |
-| Coach notes stack (severity, path:line, resolved collapsed) | **new** (C14 code coach) | `CoachNotes.tsx` + `state/coach.ts`, shown at the top of the Code tab; the Say panel is untouched |
-| Project view (tree, active-file mark, mention highlights, Open, Commands strip) | **new** (C15 project tree) | `ProjectPanel.tsx` + `state/project.ts` + `lib/project.ts`; the tree comes from the scanner's `workspace.sync` list and nothing is written |
-| Project file preview (line numbers, highlighting, marked agent lines, Open, close) | **new** (C15 project tree preview) | `ProjectFilePreview.tsx` + `lib/highlight.ts` (`highlightCode`, `highlightedLines`) + `project_file_text`; text from the scanner's in-memory copy, refreshed on `project-files` |
+| Coach notes stack (severity, path:line, resolved collapsed) | **new** (C14 code coach) | `CoachNotes.tsx` + `state/coach.ts` for the no-project Code tab; with a project, `code/NoteCallout.tsx` + `code/CodeNotesRail.tsx` show file notes inline and fold resolved ones into "Done" |
+| Project view (tree, active-file mark, mention highlights, Open, Commands strip) | **new** (C15 project tree) | `ProjectPanel.tsx` + `lib/codeTab.ts` + `state/project.ts`; the compact IDE: 200 px collapsible tree, changed / coach-named / open-note markers, auto-expanding folders, keyboard rows, commands strip and a one-line coach status |
+| Project file preview (line numbers, highlighting, marked agent lines, Open, close) | **new** (C15 project tree preview) | `ProjectFilePreview.tsx` + `lib/highlight.ts` (`highlightCode`, `highlightedLines`) + `project_file_text`; fills the viewer height, path breadcrumb, Open in editor, inline note callouts per line and collapsed "Suggested change" fences |
+| Code tab project mode (auto-select, no answer prose, suggested changes) | **new** (C15 project tree polish) | `lib/codeTab.ts` (`autoSelectTarget`, `extractSuggestedChanges`, `codeTabMode`) + `ProjectPanel.tsx`; a coach note or change opens its file unless the reader picked one in the last 20 s, and the answer markdown is not rendered (the Say panel keeps it) |
 | Tab focus requests (new board, restored board, new answer selects its tab) | overlay.js (a tab was shown only when the current one was empty) | `state/focus.ts` + `state/overlay.ts` `focusTab`; the effect in `MeetingRoute.tsx` selects it once per request |
 | Panel history ("New topic" empty state, "Earlier" menu, restore) | **new** (C15 panel history) | `state/panel.ts` + `PanelHistory.tsx` + `state/overlay.ts`; the header row in `MeetingRoute.tsx` |
 | Camera button (spinner, error toast, shortcut tooltip) | **new** (C15 camera) | `StatusBar.tsx` + `state/overlay.ts` + `CameraToast.tsx`; runs the screenshot shortcut's `screenshot.add` path |

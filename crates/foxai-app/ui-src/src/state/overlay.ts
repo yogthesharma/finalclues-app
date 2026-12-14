@@ -1,4 +1,5 @@
 import { invoke, invokeLogged, listen } from "../lib/bridge";
+import { cueForMeetingChange, playCue } from "../lib/sounds";
 import { minutesLeftLabel, creditsRateLabel, rateLabel } from "../lib/format";
 import { mermaidNodeMatches } from "../lib/focus";
 import { normalizeWhitespace, stripUnsureMarker } from "../lib/settled";
@@ -143,6 +144,10 @@ export interface OverlayStoreState {
   focusTab: FocusRequest | null;
   /** The project file the notes are filtered to (empty for all). */
   selectedFile: string;
+  /** When the user last picked `selectedFile`, 0 for an automatic pick. */
+  selectedFileAt: number;
+  /** When the last coach note or resolved frame arrived, 0 for none. */
+  coachReviewAt: number;
   /** True while the camera button's screenshot is in flight (C15 §2). */
   cameraBusy: boolean;
   /** A short camera error, shown as a toast and auto-dismissed. */
@@ -228,6 +233,8 @@ export const overlayStore = createStore<OverlayStoreState>({
   panelCleared: false,
   focusTab: null,
   selectedFile: "",
+  selectedFileAt: 0,
+  coachReviewAt: 0,
   cameraBusy: false,
   cameraError: null,
   memoryUsed: null,
@@ -525,8 +532,22 @@ export function restorePanel(item: PanelHistoryItem): void {
 
 /** Filter the Code tab's notes to one project file; the same file clears it. */
 export function selectFile(path: string): void {
-  const next = path === overlayStore.peek().selectedFile ? "" : path;
-  set((state) => ({ ...state, selectedFile: next }));
+  if (!path) return;
+  set((state) => ({
+    ...state,
+    selectedFile: path,
+    selectedFileAt: Date.now(),
+  }));
+}
+
+/** Open a file the coach pointed at, without counting as a manual pick. */
+export function autoSelectFile(path: string): void {
+  if (!path) return;
+  set((state) => ({
+    ...state,
+    selectedFile: path,
+    selectedFileAt: 0,
+  }));
 }
 
 /** Clear the camera error toast (also its auto-dismiss timer). */
@@ -536,7 +557,11 @@ export function hideCameraError(): void {
 
 /** Show every note again. */
 export function clearSelectedFile(): void {
-  set((state) => (state.selectedFile ? { ...state, selectedFile: "" } : state));
+  set((state) =>
+    state.selectedFile
+      ? { ...state, selectedFile: "", selectedFileAt: 0 }
+      : state,
+  );
 }
 
 /** Take the screenshot-shortcut capture from the header's camera button. */
@@ -971,6 +996,8 @@ export function resetSession(): void {
     panelCleared: false,
     focusTab: null,
     selectedFile: "",
+    selectedFileAt: 0,
+    coachReviewAt: 0,
     cameraBusy: false,
     cameraError: null,
     memoryUsed: null,
@@ -1142,7 +1169,23 @@ function scrollCurrent(message: ScrollPayload | undefined): void {
 
 // ── Overlay state ──────────────────────────────────────────────────────────
 
+/** The live (not read-only) meeting the overlay showed last, for the cues. */
+let cueMeetingId = "";
+
+function liveMeetingId(state: OverlayState | undefined): string {
+  if (!state || state.route !== "meeting") return "";
+  const meeting = state.meeting;
+  if (!meeting || meeting.readOnly) return "";
+  return String(meeting.id ?? "");
+}
+
 function applyState(state: OverlayState): void {
+  const wasBooted = overlayStore.peek().booted;
+  const nextMeeting = liveMeetingId(state);
+  const cue = cueForMeetingChange(cueMeetingId, nextMeeting);
+  cueMeetingId = nextMeeting;
+  // The first state after the page loads is a reload, not a meeting start.
+  if (cue && wasBooted) playCue(cue);
   set((s) => ({ ...s, overlay: state ?? INITIAL_OVERLAY, booted: true }));
   const route = String(state?.route ?? "home");
   if (route !== overlayStore.peek().route) {
@@ -1282,6 +1325,7 @@ export function applyCoachNoteFrame(payload: CoachNotePayload): void {
   set((state) => ({
     ...state,
     coachNotes: applyCoachNote(state.coachNotes, payload),
+    coachReviewAt: Date.now(),
   }));
 }
 
@@ -1491,6 +1535,7 @@ export function initOverlay(): () => void {
         state.coachNotes,
         String(payload?.id ?? ""),
       ),
+      coachReviewAt: Date.now(),
     }));
   });
   add("panel-history", (payload: { items?: unknown }) => {
@@ -1509,6 +1554,8 @@ export function initOverlay(): () => void {
       tabs: emptyTabs(),
       coachNotes: [],
       selectedFile: "",
+      selectedFileAt: 0,
+      coachReviewAt: 0,
       panelCleared: true,
       focusTab: null,
       pendingFocus: "",

@@ -107,6 +107,9 @@ pub struct WorkspaceScanner {
     /// The text last read for each shared file, so the Code tab's read-only
     /// preview can show a file without touching the disk again.
     texts: BTreeMap<String, String>,
+    /// Paths that appeared or changed after the first scan of this folder,
+    /// most recent last. The Code tab's tree marks these.
+    changed: Vec<String>,
     first: bool,
 }
 
@@ -117,6 +120,7 @@ impl WorkspaceScanner {
             root: root.into(),
             seen: BTreeMap::new(),
             texts: BTreeMap::new(),
+            changed: Vec::new(),
             first: true,
         }
     }
@@ -137,6 +141,17 @@ impl WorkspaceScanner {
     /// sent, so the tree never rescans the folder on its own.
     pub fn paths(&self) -> Vec<String> {
         self.seen.keys().cloned().collect()
+    }
+
+    /// The paths that changed after the first scan of this folder, most recent
+    /// first (the Code tab opens the first one when nothing is selected).
+    ///
+    /// The first scan is the baseline (the files as they were when the folder
+    /// was shared), so a file that was already there and is untouched stays out
+    /// of this list. Deleted files drop out; a file that disappears and comes
+    /// back is marked again on its return.
+    pub fn changed_paths(&self) -> Vec<String> {
+        self.changed.iter().rev().cloned().collect()
     }
 
     /// The text kept for `relative` by the last scan, if it is shared.
@@ -205,11 +220,25 @@ impl WorkspaceScanner {
             .collect();
 
         let full = self.first;
+        let mut changed = std::mem::take(&mut self.changed);
+        if full {
+            // The first scan is the baseline; nothing has changed yet.
+            changed.clear();
+        } else {
+            for file in &upsert {
+                if let Some(position) = changed.iter().position(|path| path == &file.path) {
+                    changed.remove(position);
+                }
+                changed.push(file.path.clone());
+            }
+            changed.retain(|path| !delete.contains(path));
+        }
         self.seen = selected
             .into_iter()
             .map(|(path, _, stamp)| (path, stamp))
             .collect();
         self.texts = texts;
+        self.changed = changed;
         self.first = false;
 
         Ok(WorkspaceDelta {
@@ -617,6 +646,48 @@ mod tests {
         write(temp.path(), "a.py", &[0xff, 0xfe, 0x00, 0x01]);
         scanner.scan().expect("third");
         assert_eq!(scanner.file_text("a.py"), None);
+    }
+
+    #[test]
+    fn changed_paths_start_empty_and_track_later_edits() {
+        let temp = TempDir::new().expect("tempdir");
+        write(temp.path(), "a.py", b"one");
+        write(temp.path(), "b.py", b"two");
+        let mut scanner = WorkspaceScanner::new(temp.path());
+        scanner.scan().expect("first");
+
+        // The baseline is not "changed".
+        assert!(scanner.changed_paths().is_empty());
+
+        write(temp.path(), "a.py", b"one changed");
+        write(temp.path(), "c.py", b"three");
+        fs::remove_file(temp.path().join("b.py")).expect("remove");
+        scanner.scan().expect("second");
+
+        assert_eq!(
+            scanner.changed_paths(),
+            vec!["c.py".to_owned(), "a.py".to_owned()]
+        );
+
+        // A deleted path drops out; an unchanged rescan keeps the rest.
+        fs::remove_file(temp.path().join("c.py")).expect("remove");
+        scanner.scan().expect("third");
+        assert_eq!(scanner.changed_paths(), vec!["a.py".to_owned()]);
+    }
+
+    #[test]
+    fn a_file_that_returns_is_marked_changed_again() {
+        let temp = TempDir::new().expect("tempdir");
+        write(temp.path(), "a.py", b"one");
+        let mut scanner = WorkspaceScanner::new(temp.path());
+        scanner.scan().expect("first");
+        fs::remove_file(temp.path().join("a.py")).expect("remove");
+        scanner.scan().expect("second");
+        assert!(scanner.changed_paths().is_empty());
+
+        write(temp.path(), "a.py", b"back");
+        scanner.scan().expect("third");
+        assert_eq!(scanner.changed_paths(), vec!["a.py".to_owned()]);
     }
 
     #[test]

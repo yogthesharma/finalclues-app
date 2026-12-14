@@ -363,6 +363,9 @@
     --inner-alpha: calc(var(--panel-surface-alpha) * 0.45);
     --inner-strong-alpha: calc(var(--panel-surface-alpha) * 0.65);
     --code-alpha: max(35%, calc(var(--panel-surface-alpha) * 0.55));
+    /* The Code tab's dense viewer keeps enough depth for body text to stay
+       readable (≥ 7:1) while still fading with the panel alpha chain. */
+    --code-strong-alpha: max(80%, calc(var(--panel-surface-alpha) * 0.9));
     --inner-surface: color-mix(in srgb, var(--card) var(--inner-alpha), transparent);
     --inner-surface-strong: color-mix(
       in srgb,
@@ -458,6 +461,143 @@
   }
   .project-preview-gutter {
     min-width: 2.2em;
+  }
+
+  /* ── Code workspace (C15 §3, the IDE view) ────────────────────────────── */
+  .project-tab {
+    height: clamp(260px, calc(var(--max-height, 720px) * 0.5), 520px);
+  }
+  .code-tab {
+    height: 100%;
+  }
+  .code-sidebar {
+    background: var(--inner-surface);
+  }
+  .code-sidebar .code-tree-row,
+  .command-chip {
+    transition:
+      background-color 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      color 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      border-color 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .code-sidebar .code-tree-row:hover,
+  .command-chip:hover {
+    transition-duration: 150ms;
+  }
+  .code-tree-row-selected {
+    background: color-mix(in srgb, var(--primary) 12%, var(--inner-surface-strong));
+    box-shadow: inset 2px 0 0 var(--primary);
+  }
+  .code-tree-badge {
+    min-width: 1.1em;
+    text-align: center;
+    font-weight: 500;
+  }
+  .code-viewer {
+    --panel-foreground: var(--foreground);
+    --foreground: var(--code-foreground);
+    --muted-foreground: color-mix(in srgb, var(--code-foreground) 76%, transparent);
+    background: color-mix(
+      in srgb,
+      var(--code-background) var(--code-strong-alpha, 85%),
+      transparent
+    );
+    color: var(--code-foreground);
+  }
+  .code-viewer-header {
+    background: color-mix(
+      in srgb,
+      var(--code-background) var(--code-strong-alpha, 85%),
+      transparent
+    );
+  }
+  .code-open-button {
+    border: 1px solid color-mix(in srgb, var(--code-foreground) 24%, transparent);
+    color: var(--code-foreground);
+    background: transparent;
+    transition:
+      background-color 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      border-color 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .code-open-button:hover {
+    background: color-mix(in srgb, var(--code-foreground) 10%, transparent);
+    border-color: color-mix(in srgb, var(--code-foreground) 36%, transparent);
+    transition-duration: 150ms;
+  }
+  .code-open-button:active {
+    transform: translateY(1px);
+  }
+  .code-line {
+    min-height: 1.5em;
+    /* Rows off-screen are not laid out; a 4000-line file stays cheap. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 1.5em;
+  }
+  .code-line-focus {
+    background: color-mix(in srgb, var(--primary) 16%, transparent);
+    box-shadow: inset 2px 0 0 var(--primary);
+  }
+  .code-gutter {
+    min-width: 2.2em;
+  }
+  .code-note,
+  .code-suggestion {
+    --foreground: var(--panel-foreground, var(--foreground));
+    --muted-foreground: color-mix(in srgb, var(--foreground) 76%, transparent);
+    background: var(--inner-surface-strong);
+    color: var(--foreground);
+  }
+  /* Inside the dark viewer a note is a darker card with light ink, so its
+     text keeps 7:1 contrast instead of light-on-light. */
+  .code-viewer .code-note,
+  .code-viewer .code-suggestion {
+    --foreground: var(--code-foreground);
+    --muted-foreground: color-mix(in srgb, var(--code-foreground) 80%, transparent);
+    background: color-mix(in srgb, var(--code-foreground) 9%, var(--code-background));
+    border-color: color-mix(in srgb, var(--code-foreground) 18%, transparent);
+    color: var(--code-foreground);
+  }
+  .code-note summary {
+    transition: background-color 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .code-note summary:hover {
+    background: color-mix(in srgb, var(--foreground) 6%, transparent);
+    transition-duration: 150ms;
+  }
+  .code-note .markdown strong,
+  .code-note .markdown b,
+  .code-note .markdown th {
+    font-weight: 500;
+  }
+  .code-suggestion-code {
+    background: color-mix(
+      in srgb,
+      var(--code-background) var(--code-strong-alpha, 85%),
+      transparent
+    );
+    color: var(--code-foreground);
+  }
+  .code-suggestion-code .tok-comment {
+    color: var(--code-comment);
+    font-style: italic;
+  }
+  .code-suggestion-code .tok-string {
+    color: var(--code-string);
+  }
+  .code-suggestion-code .tok-number {
+    color: var(--code-number);
+  }
+  .code-suggestion-code .tok-keyword {
+    color: var(--code-keyword);
+    font-weight: 500;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .code-tree-row,
+    .command-chip,
+    .code-open-button,
+    .code-note summary {
+      transition: none;
+    }
   }
   .menu-surface {
     background: var(--popover-surface, var(--popover));
@@ -601,6 +741,14 @@
     font-family: var(--font-mono);
     font-size: 0.92em;
   }
+  /* Code inside the IDE viewer is a full line, not an inline chip. */
+  .markdown .code-viewer code,
+  .markdown .code-suggestion-code code {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    font-size: inherit;
+  }
   .markdown pre {
     position: relative;
     margin: var(--space-2) 0;
@@ -663,22 +811,26 @@
     color: var(--primary);
   }
   .markdown .tok-comment,
-  .project-preview .tok-comment {
+  .project-preview .tok-comment,
+  .code-viewer .tok-comment {
     color: var(--code-comment);
     font-style: italic;
   }
   .markdown .tok-string,
-  .project-preview .tok-string {
+  .project-preview .tok-string,
+  .code-viewer .tok-string {
     color: var(--code-string);
   }
   .markdown .tok-number,
-  .project-preview .tok-number {
+  .project-preview .tok-number,
+  .code-viewer .tok-number {
     color: var(--code-number);
   }
   .markdown .tok-keyword,
-  .project-preview .tok-keyword {
+  .project-preview .tok-keyword,
+  .code-viewer .tok-keyword {
     color: var(--code-keyword);
-    font-weight: 600;
+    font-weight: 500;
   }
   .markdown .math {
     font-family: var(--font-serif);

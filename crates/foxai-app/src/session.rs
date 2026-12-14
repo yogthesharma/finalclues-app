@@ -156,6 +156,8 @@ pub struct WorkspaceTree {
     pub root: String,
     /// The synced file paths, relative and POSIX.
     pub files: Vec<String>,
+    /// Paths that changed after the meeting's baseline scan, most recent first.
+    pub changed: Vec<String>,
     /// The file the editor shows, relative to the folder (empty when unknown).
     pub active_file: String,
     /// The caret line the editor title named, 0 when unknown.
@@ -1972,6 +1974,7 @@ impl Session {
                         "name": "",
                         "root": "",
                         "files": [],
+                        "changed": [],
                         "activeFile": "",
                         "activeLine": 0,
                     }),
@@ -2021,6 +2024,11 @@ impl Session {
                         .as_ref()
                         .map(WorkspaceScanner::paths)
                         .unwrap_or_default();
+                    let changed_files = state
+                        .scanner
+                        .as_ref()
+                        .map(WorkspaceScanner::changed_paths)
+                        .unwrap_or_default();
                     self.emitter.emit(
                         WindowTarget::Overlay,
                         "project-files",
@@ -2029,6 +2037,7 @@ impl Session {
                             "name": &state.root_name,
                             "root": &dir,
                             "files": files,
+                            "changed": changed_files,
                         }),
                     );
                 }
@@ -2472,6 +2481,11 @@ impl Session {
             .as_ref()
             .map(WorkspaceScanner::paths)
             .unwrap_or_default();
+        let changed = state
+            .scanner
+            .as_ref()
+            .map(WorkspaceScanner::changed_paths)
+            .unwrap_or_default();
         drop(state);
         let coach = self.coach.lock().expect("coach mutex is not poisoned");
         let (active_file, active_line) = coach
@@ -2484,6 +2498,7 @@ impl Session {
             name: effective.name,
             root: effective.path,
             files,
+            changed,
             active_file,
             active_line,
             editor: mapping::editor_kind(&coach.editor_app).to_owned(),
@@ -4409,6 +4424,24 @@ mod tests {
             recorder.frames().is_empty(),
             "superseded clears are not replayed"
         );
+    }
+
+    #[test]
+    fn project_tree_payload_carries_the_changed_paths() {
+        let tree = WorkspaceTree {
+            active: true,
+            name: "demo".to_owned(),
+            root: "/demo".to_owned(),
+            files: vec!["a.py".to_owned(), "b.py".to_owned()],
+            changed: vec!["a.py".to_owned()],
+            active_file: "b.py".to_owned(),
+            active_line: 3,
+            editor: "vscode".to_owned(),
+        };
+        let value = serde_json::to_value(&tree).expect("serialize");
+        assert_eq!(value["changed"], serde_json::json!(["a.py"]));
+        assert_eq!(value["activeFile"], "b.py");
+        assert_eq!(value["activeLine"], 3);
     }
 
     fn empty_meeting() -> Meeting {

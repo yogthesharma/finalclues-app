@@ -8,7 +8,10 @@ import {
   applyCoachNoteFrame,
   applyWindowStart,
   applyWindowResponse,
+  autoSelectFile,
+  clearSelectedFile,
   overlayStore,
+  selectFile,
 } from "./overlay";
 
 // The overlay store batches renders on an animation frame; in Node there is no
@@ -140,5 +143,30 @@ describe("tab focus requests", () => {
 
     expect(overlayStore.peek().coachNotes).toHaveLength(1);
     expect(overlayStore.peek().focusTab).toEqual(before);
+  });
+});
+
+describe("project file selection", () => {
+  beforeEach(() => {
+    overlayStore.set(() => structuredClone(INITIAL));
+  });
+
+  it("stamps a manual pick and leaves automatic picks unstamped", () => {
+    const before = Date.now();
+    selectFile("src/app.py");
+    expect(overlayStore.peek().selectedFile).toBe("src/app.py");
+    expect(overlayStore.peek().selectedFileAt).toBeGreaterThanOrEqual(before);
+
+    autoSelectFile("src/api/list.py");
+    expect(overlayStore.peek().selectedFile).toBe("src/api/list.py");
+    expect(overlayStore.peek().selectedFileAt).toBe(0);
+
+    clearSelectedFile();
+    expect(overlayStore.peek().selectedFile).toBe("");
+  });
+
+  it("stamps the latest coach review time", () => {
+    applyCoachNoteFrame({ id: "n1", severity: "tip", title: "Looks good" });
+    expect(overlayStore.peek().coachReviewAt).toBeGreaterThan(0);
   });
 });

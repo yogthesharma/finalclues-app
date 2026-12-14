@@ -130,22 +130,28 @@ Top to bottom:
    deleted. The app announces the `panel_history` hello feature, so servers that
    do not know it keep the old `window.close` behaviour.
 
-   **Project view (C15).** While a project is connected, the Code tab shows the
-   coach notes next to a **Project** view: the folder tree built from the same
-   file list `workspace.sync` sent (`project_tree` / `project-files`), the
-   editor's active file marked (`project-active-file`), and highlights for files
-   named in notes or the answer (full relative paths and unique basenames, with
-   the line and a short reason from the note title). Clicking a file filters the
-   notes to it and shows a read-only preview under the tree: the text the
-   scanner already shared (`project_file_text`, never a fresh disk read), with
-   line numbers, the overlay's code highlighting, and the lines the notes or the
-   answer name marked and scrolled into view. The preview refreshes on every
-   `project-files` frame; **Open in editor** asks the detected editor
-   (`vscode://`, `cursor://`, `windsurf://`, `idea://`, `zed://`) to show the
-   file, and the close button clears the selection. Nothing is ever written.
-   The **Commands** strip lists shell commands from fenced
-   `bash`/`sh`/`shell`/`zsh` blocks and `$ ` lines, newest first, each with a
-   copy button (hidden while the preview is open).
+   **Project view (C15).** While a project is connected, the Code tab is a
+   compact IDE instead of an answer panel: a 200 px collapsible file tree on the
+   left, the selected file filling the rest, and the commands strip plus a
+   one-line coach status above. The tree is built from the same file list
+   `workspace.sync` sent (`project_tree` / `project-files`, which also carries
+   the paths changed after the meeting's baseline scan), marks files changed,
+   named by a coach note or the answer, and their count of open notes, and opens
+   the folders a newly changed/highlighted file lives in. Arrow keys and Enter
+   move through it.
+
+   The viewer shows the text the scanner already shared (`project_file_text`,
+   never a fresh disk read) with line numbers and the overlay's highlighting.
+   Open coach notes sit inline under their line as small callouts; the ones that
+   name no file, and the resolved notes folded under "Done", sit at the bottom.
+   Fences in the code-window answer that name a file appear as collapsed
+   "Suggested change" blocks with a copy button; the rest of that answer is not
+   rendered, because the Say panel already carries it. A note or change opens
+   its file automatically unless the reader picked one in the last 20 s.
+   **Open in editor** asks the detected editor (`vscode://`, `cursor://`,
+   `windsurf://`, `idea://`, `zed://`) to show the file. Nothing is ever written.
+   With no project (a LeetCode screenshot, say), the Code tab keeps rendering
+   the solution answer as before.
 
 ### Notes and Assist
 
