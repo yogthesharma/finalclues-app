@@ -171,6 +171,8 @@ pub fn run() {
             commands::close_window,
             commands::overlay_focus,
             commands::overlay_fit,
+            commands::overlay_geometry,
+            commands::overlay_size,
             commands::overlay_regions,
             commands::overlay_drag,
             commands::overlay_page,

@@ -16,8 +16,6 @@ import type {
   ProjectStatus,
   Route,
   ScrollPayload,
-  StoredAnswer,
-  StoredMeeting,
   TranscriptPayload,
   WindowPayload,
 } from "../lib/types";
@@ -308,26 +306,18 @@ export function activityText(state: OverlayStoreState): string {
   return "";
 }
 
-/** The per-mode rate hint for the mode button, or "". */
+/** The meeting's rate hint (one rate for every meeting), or "". */
 export function currentRateHint(state: OverlayStoreState): string {
   const rates = state.modeRates;
   if (!rates) return "";
-  const notes = meetingMode(state) === "notes";
-  const credits = creditsRateLabel(
-    notes ? rates.notesCreditsPerMinute : rates.assistCreditsPerMinute,
-  );
-  const cents = rateLabel(
-    notes ? rates.notesCentsPerMinute : rates.assistCentsPerMinute,
-  );
-  const rate = credits || cents;
-  const left = minutesLeftLabel(
-    notes ? rates.minsLeftNotes : rates.minsLeftAssist,
-  );
-  if (!rate && !left) return "";
+  const rate =
+    creditsRateLabel(rates.assistCreditsPerMinute) ||
+    rateLabel(rates.assistCentsPerMinute);
+  const left = minutesLeftLabel(rates.minsLeftAssist);
   const parts: string[] = [];
   if (rate) parts.push(`≈ ${rate}`);
   if (left) parts.push(left);
-  return `${modeLabel(meetingMode(state))} ${parts.join(" · ")}`;
+  return parts.join(" · ");
 }
 
 /** The meeting name: the user's title when meaningful, else the AI topic. */
@@ -462,6 +452,38 @@ export function overlayPage(next: boolean): void {
 
 export function overlayFit(height: number): void {
   void invoke("overlay_fit", { height }).catch(() => {});
+}
+
+/** The panel sizes for the display under the cursor (see `FluidPanel`). */
+export interface OverlayGeometry {
+  /** The compact home start card's width. */
+  compact: number;
+  /** The live meeting's reading width. */
+  wide: number;
+  /** The tallest the window may get. */
+  maxHeight: number;
+}
+
+/**
+ * The sizes the page animates the panel between, or `null` when the bridge is
+ * unavailable (a plain browser during development).
+ */
+export function overlayGeometry(): Promise<OverlayGeometry | null> {
+  return invoke<OverlayGeometry>("overlay_geometry")
+    .then((value) =>
+      value && Number(value.compact) > 0 && Number(value.wide) > 0
+        ? value
+        : null,
+    )
+    .catch(() => null);
+}
+
+/**
+ * Resize the native window to an explicit logical size. The page calls this to
+ * grow the window before it animates the panel and to shrink it afterwards.
+ */
+export function overlaySize(width: number, height: number): void {
+  void invoke("overlay_size", { width, height }).catch(() => {});
 }
 
 export function overlayRegions(regions: number[][]): void {
@@ -679,7 +701,6 @@ export async function startMeeting(
   sourceApp?: string,
   title?: string,
 ): Promise<void> {
-  closeFolderPicker();
   resetSession();
   try {
     await invoke("meeting_start", {
@@ -712,22 +733,6 @@ export async function endMeeting(): Promise<void> {
     }));
   } catch (error) {
     setHomeError(`Could not end the meeting: ${error}`);
-  }
-}
-
-export async function openMeeting(id: string): Promise<void> {
-  try {
-    const meeting = await invoke<StoredMeeting>("meeting_open", { id });
-    renderStoredMeeting(meeting);
-    set((state) => ({
-      ...state,
-      route: "meeting",
-      meetingReadOnly: true,
-      routeStack: [...state.routeStack, state.route],
-      currentSection: null,
-    }));
-  } catch (error) {
-    setHomeError(`Could not open the meeting: ${error}`);
   }
 }
 
@@ -822,29 +827,6 @@ export function continueCall(folderId: string): void {
   void startMeeting(folderId, call?.app ?? "", call?.title ?? "");
 }
 
-export function pickCallFolder(): void {
-  const state = overlayStore.peek();
-  if (state.route !== "home") {
-    void invoke("overlay_navigate", { route: "home", section: null }).catch(
-      () => {},
-    );
-  }
-  openFolderPicker();
-}
-
-// Folder picker visibility lives in a tiny separate store to keep it local.
-export const folderPickerStore = createStore<{ open: boolean }>({
-  open: false,
-});
-export function openFolderPicker(): void {
-  folderPickerStore.set(() => ({ open: true }));
-  const state = overlayStore.peek();
-  if (!state.meetingsLoaded) void loadMeetings();
-}
-export function closeFolderPicker(): void {
-  folderPickerStore.set(() => ({ open: false }));
-}
-
 // "Save as folder" panel visibility (the live meeting route).
 export const saveFolderStore = createStore<{ open: boolean }>({ open: false });
 export function openSaveFolder(): void {
@@ -865,14 +847,6 @@ export function saveAsFolder(name: string): Promise<void> {
   return saveMeetingAsFolder(meeting.id, name).then(() => closeSaveFolder());
 }
 
-export function createFolder(name: string): void {
-  const value = name.trim();
-  if (!value) return;
-  void invoke<MeetingsView>("folder_create", { name: value })
-    .then((view) => set((state) => ({ ...state, meetings: view })))
-    .catch((error) => setHomeError(`Could not create the folder: ${error}`));
-}
-
 export function createFolderAndStart(name: string): void {
   const value = name.trim();
   if (!value) return;
@@ -881,43 +855,13 @@ export function createFolderAndStart(name: string): void {
       set((state) => ({ ...state, meetings: view }));
       const folder = (view.folders ?? []).find((entry) => entry.name === value);
       if (!folder) {
-        setHomeError("Could not find the new folder.");
+        setHomeError("Could not find the new Series.");
         return;
       }
       const call = overlayStore.peek().overlay.call;
       void startMeeting(folder.id, call?.app ?? "", call?.title ?? "");
     })
-    .catch((error) => setHomeError(`Could not create the folder: ${error}`));
-}
-
-export function renameMeeting(id: string, title: string): void {
-  void invoke<MeetingsView>("meeting_rename", { id, title })
-    .then((view) => set((state) => ({ ...state, meetings: view })))
-    .catch((error) => setHomeError(String(error)));
-}
-
-export function renameFolder(id: string, to: string): void {
-  void invoke<MeetingsView>("folder_rename", { id, to })
-    .then((view) => set((state) => ({ ...state, meetings: view })))
-    .catch((error) => setHomeError(String(error)));
-}
-
-export function deleteFolder(id: string): void {
-  void invoke<MeetingsView>("folder_delete", { id })
-    .then((view) => set((state) => ({ ...state, meetings: view })))
-    .catch((error) => setHomeError(String(error)));
-}
-
-export function deleteMeeting(id: string): void {
-  void invoke<MeetingsView>("meeting_delete", { id })
-    .then((view) => set((state) => ({ ...state, meetings: view })))
-    .catch((error) => setHomeError(String(error)));
-}
-
-export function moveMeeting(id: string, folder: string | null): void {
-  void invoke<MeetingsView>("meeting_move", { id, folder })
-    .then((view) => set((state) => ({ ...state, meetings: view })))
-    .catch((error) => setHomeError(String(error)));
+    .catch((error) => setHomeError(`Could not create the Series: ${error}`));
 }
 
 export function saveMeetingAsFolder(id: string, name: string): Promise<void> {
@@ -1009,20 +953,6 @@ export function resetSession(): void {
   clearFocusClasses();
 }
 
-/** The persisted source of a saved answer, or `null` for a general answer. */
-function sourceFromStored(
-  answer: StoredAnswer | undefined,
-): AnswerSource | null {
-  const meetings = (Array.isArray(answer?.sources) ? answer!.sources : [])
-    .map((entry) => ({
-      title: String(entry?.title ?? ""),
-      date: String(entry?.date ?? ""),
-    }))
-    .filter((meeting) => meeting.title || meeting.date);
-  if (!meetings.length) return null;
-  return { meetings, count: meetings.length };
-}
-
 /** Re-exported so callers keep importing it from the state layer. */
 export { stripUnsureMarker } from "../lib/settled";
 
@@ -1032,63 +962,6 @@ export { stripUnsureMarker } from "../lib/settled";
  */
 function isLowConfidence(confidence: unknown, markerLow: boolean): boolean {
   return String(confidence ?? "").toLowerCase() === "low" || markerLow;
-}
-
-function renderStoredMeeting(meeting: StoredMeeting): void {
-  resetSession();
-  const turns = Array.isArray(meeting.transcript) ? meeting.transcript : [];
-  const heard: HeardTurn[] = turns.slice(-MAX_HEARD_TURNS).map((turn) => ({
-    id: String(turn.turnId ?? turn.at ?? ""),
-    text: turn.text,
-    partial: false,
-  }));
-  const topics = Array.isArray(meeting.topics) ? meeting.topics : [];
-  const meetingTopic = topics.length ? String(topics[topics.length - 1]) : "";
-  const tabs = emptyTabs();
-  let sayFinal = "";
-  let saySource: AnswerSource | null = null;
-  let sayLow = false;
-  (Array.isArray(meeting.answers) ? meeting.answers : []).forEach((answer) => {
-    const stripped = stripUnsureMarker(String(answer.text ?? ""));
-    const text = stripped.text;
-    if (!text.trim()) return;
-    const source = sourceFromStored(answer);
-    const low = isLowConfidence(answer.confidence, stripped.low);
-    if (String(answer.view) === "say") {
-      sayFinal = text;
-      saySource = source;
-      sayLow = low;
-      return;
-    }
-    const name = tabFromView(answer.view);
-    tabs[name].content = tabs[name].content
-      ? `${tabs[name].content}\n\n---\n\n${text}`
-      : text;
-    tabs[name].turnId = String(answer.turnId ?? "");
-    tabs[name].source = source;
-    tabs[name].lowConfidence = low;
-  });
-  const first = TABS.find((name) => tabText(tabs[name]).trim().length > 0);
-  set((state) => ({
-    ...state,
-    heard,
-    meetingTopic,
-    topicText: meetingTopic,
-    say: {
-      final: sayFinal,
-      buffer: "",
-      live: false,
-      turnId: "",
-      source: saySource,
-      lowConfidence: sayLow,
-    },
-    tabs,
-    activeTab: first ?? "notes",
-  }));
-}
-
-function tabFromView(view: unknown): TabName {
-  return windowFocusTab(view, "");
 }
 
 // ── Diagram focus ──────────────────────────────────────────────────────────

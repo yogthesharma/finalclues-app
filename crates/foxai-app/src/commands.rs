@@ -782,6 +782,22 @@ pub fn overlay_fit(app: tauri::AppHandle, height: f64) {
     windows::fit_overlay(&app, height);
 }
 
+/// The panel sizes for the display under the cursor (compact, wide, tallest).
+///
+/// The page animates the panel between them and needs both widths up front: it
+/// grows the transparent window to the new width before the animation and only
+/// shrinks it after.
+#[tauri::command]
+pub fn overlay_geometry(app: tauri::AppHandle) -> windows::OverlayGeometry {
+    windows::overlay_geometry(&app)
+}
+
+/// Resize the overlay window to an explicit logical size (grow first, shrink last).
+#[tauri::command]
+pub fn overlay_size(app: tauri::AppHandle, width: f64, height: f64) {
+    windows::set_overlay_size(&app, width, height);
+}
+
 /// Hide the calling window (the overlay's hide button).
 #[tauri::command]
 pub fn close_window(window: tauri::WebviewWindow) {

@@ -26,7 +26,7 @@ needs Node.
 | `overlay_regions` | overlay.js `reportRegions` | `App.tsx` region reporter |
 | `overlay_drag` | overlay.js statusbar `mousedown` | `App.tsx` statusbar `mousedown` |
 | `overlay_page` | overlay.js `renderSections` | `MeetingRoute.tsx` sections |
-| `overlay_navigate` | overlay.js `goBack`, `startMeeting`, `pickCallFolder`, `runCommand` | `state/overlay.ts` `goBack`, `startMeeting`, `pickCallFolder`, `runCommand` |
+| `overlay_navigate` | overlay.js `goBack`, `startMeeting`, `pickCallFolder`, `runCommand` | `state/overlay.ts` `goBack`, `startMeeting`, `runCommand` |
 | `copy_text` | overlay.js `runCommand("copy")` | `state/overlay.ts` `copyText` |
 | `permissions_check` | overlay.js + settings-view.js | `Cards.tsx` `PermissionsChecklist`, `state/settings.ts` `checkPermissions` |
 | `settings_options` | settings-view.js `loadOptionsAndConfig` | `state/settings.ts` `loadOptionsAndConfig` |
@@ -35,15 +35,15 @@ needs Node.
 | `meeting_end` | overlay.js `endMeeting` | `state/overlay.ts` `endMeeting` |
 | `meeting_set_mode` | overlay.js `switchMode` | `state/overlay.ts` `switchMode` |
 | `meeting_ask` | overlay.js `submitQuestion` | `state/overlay.ts` `submitQuestion` |
-| `meeting_open` | overlay.js `openMeeting` | `state/overlay.ts` `openMeeting` |
-| `meeting_delete` | overlay.js `meetingRow` | `state/overlay.ts` `deleteMeeting` |
-| `meeting_rename` | overlay.js `renameMeeting` | `state/overlay.ts` `renameMeeting` |
-| `meeting_move` | overlay.js `meetingRow` | `state/overlay.ts` `moveMeeting` |
+| `meeting_open` | overlay.js `openMeeting` | removed: the app no longer opens past meetings; history is on the website |
+| `meeting_delete` | overlay.js `meetingRow` | removed: meetings are managed on the website |
+| `meeting_rename` | overlay.js `renameMeeting` | removed: meetings are managed on the website |
+| `meeting_move` | overlay.js `meetingRow` | removed: meetings are managed on the website |
 | `meeting_dismiss_prompt` | overlay.js `dismissCallPrompt` | `state/overlay.ts` `dismissCallPrompt` |
 | `meeting_save_as_folder` | overlay.js `saveMeetingAsFolder`, `saveAsFolder` | `state/overlay.ts` `saveMeetingAsFolder`, `saveAsFolder` |
-| `folder_create` | overlay.js `createFolder`, `createFolderAndStart` | `state/overlay.ts` `createFolder`, `createFolderAndStart` |
-| `folder_rename` | overlay.js `renameFolder` | `state/overlay.ts` `renameFolder` |
-| `folder_delete` | overlay.js `groupSection` | `state/overlay.ts` `deleteFolder` |
+| `folder_create` | overlay.js `createFolder`, `createFolderAndStart` | `state/overlay.ts` `createFolderAndStart` (`StartCard.tsx` step 2) |
+| `folder_rename` | overlay.js `renameFolder` | removed: Series are managed on the website |
+| `folder_delete` | overlay.js `groupSection` | removed: Series are managed on the website |
 | `folder_set_memory` | settings-view.js `fieldFolderMemory` | `state/settings.ts` `setFolderMemory` |
 | `memory_notice_accept` | overlay.js `memory-notice` card | `state/overlay.ts` `memoryNoticeAccept` |
 | `mode_rates` | overlay.js `loadModeRates` | `state/overlay.ts` `loadModeRates` |
@@ -135,7 +135,8 @@ needs Node.
 | Hidden from screen share | `windows.rs` `content_protected` | unchanged (Rust) |
 | Focus targets (`overlay_focus`) | overlay.js ask/save-folder | `state/overlay.ts` |
 | Keyboard shortcuts (global → events) | `shortcuts.rs` → events | `state/overlay.ts` `runCommand`/`cycleTab`/`scrollCurrent`/`focusLLMNode` |
-| Call prompt keys (N/C/F/Esc) | overlay.js `handleCallPromptKey` | `CallPrompt.tsx` |
+| Start card keys (N/C/S/F/Esc on step 1, arrows and Enter on step 2) | overlay.js `handleCallPromptKey` | `StartCard.tsx` + `lib/startCard.ts` `startKeyCommand` |
+| Silence prompt keys (E/K/Esc) | overlay.js `handleCallPromptKey` | `CallPrompt.tsx` |
 | Markdown rendering (raw HTML escaped) | overlay.js `renderMarkdown` | `lib/markdown.tsx` |
 | Mermaid diagrams | overlay.js + `vendor/mermaid.min.js` | `lib/mermaid.ts` (lazy `public/vendor/mermaid.min.js`) |
 | Code highlighting | `markdown.js` `highlightCode` | `lib/highlight.ts` |
@@ -148,17 +149,16 @@ needs Node.
 | Screenshot toast | overlay.js `toast` | `StatusBar.tsx` camera badge |
 | Sign-in flow (device code) | overlay.js `buildSignIn`, settings-view.js | `SignInPanel.tsx`, `SignedOutScreen.tsx`; the Settings account section in `SettingsRoute.tsx` `AccountSection` |
 | Signed-out window | overlay.js sign-in card | `SignedOutScreen.tsx` — the only thing shown while signed out, gated in `App.tsx` |
-| Signed-in shell + sidebar | **new** | `AppShell.tsx` + `ui/DrillSidebar.tsx`; pages in `shell/{HomePage,SeriesPage,MeetingsPage}.tsx` |
-| Drill-in sidebar navigation | **new** | `ui/DrillSidebar.tsx` (a stack of panels, no nested sidebar) |
-| Home, Series and Meetings pages | overlay.js `renderMeetings` | `AppShell.tsx` distributes the old `HomeRoute` content into `shell/HomePage.tsx`, `shell/SeriesPage.tsx` and `shell/MeetingsPage.tsx`; rows in `MeetingList.tsx` |
+| Home start card (continue / quick / Series, then the Series list) | overlay.js `renderMeetings` + `renderFolderPicker` | `StartCard.tsx` (steps 1 and 2, in one card) + `lib/startCard.ts` (title, Series order, filter, keys) |
+| Meeting history and Series management | overlay.js `renderMeetings`, `meetingRow`, `groupSection` | moved out of the app: the Dashboard link in the start card's footer opens `<account.site_url>/account/` |
 | Edge-state cards | overlay.js `buildCard`/`buildActions` | `Cards.tsx` |
 | Permission checklist | overlay.js `buildPermissions` | `Cards.tsx` `PermissionsChecklist` |
-| Series picker dialog | overlay.js `renderFolderPicker` | `MeetingList.tsx` `SeriesPickerDialog` |
+| Series picker (search, create-and-start in the same card) | overlay.js `renderFolderPicker` | `StartCard.tsx` step 2 (`filterSeries`, `createFolderAndStart`) |
 | Save-as-folder panel | overlay.js `openSaveFolder` | `MeetingRoute.tsx` `SaveFolderPanel` |
 | Help / shortcut list | overlay.js `showHelp` | `MeetingRoute.tsx` `HelpPanel` |
 | Answer detail tabs + sections | overlay.js `renderTab`/`renderSections` | `MeetingRoute.tsx` + `ui/Tabs.tsx` + `ui/SegmentedControl.tsx` |
 | Detail auto-fit font size | overlay.js `fitDetails` | `MeetingRoute.tsx` `useFitDetails` |
-| Settings sections | settings-view.js `buildSkeleton` | `SettingsRoute.tsx` (form) + `AppShell.tsx` `SETTINGS_SECTIONS` (the drill-in sidebar) |
+| Settings sections | settings-view.js `buildSkeleton` | `SettingsRoute.tsx` (form + `SETTINGS_SECTIONS` in `ui/Sidebar.tsx`, Back returns to the start card) |
 | Settings fields (toggle/select/path/text/slider) | settings-view.js | `SettingsRoute.tsx` |
 | Folder memory switches | settings-view.js `fieldFolderMemory` | `SettingsRoute.tsx` `FolderMemory` |
 | Account card (email, credits, add credits, sign out) | settings-view.js `renderAccount` | `SettingsRoute.tsx` `AccountSection` + `CreditsSummary` |
@@ -197,11 +197,20 @@ needs Node.
 - **Naming**: the UI calls a meeting group a **Series** everywhere (a recurring
   meeting that remembers earlier meetings). The data and field names are
   unchanged (`folder`, `folderId`, `folderAuto`), only the text the user sees.
-- **Shell**: while signed out the window is only the sign-in screen
-  (`SignedOutScreen.tsx`). Once signed in, browsing (Home, Series, Meetings and
-  Settings) is the `AppShell` sidebar; the live meeting keeps the full-width
-  `MeetingRoute`. Settings is still the real `settings` route, so the CLI, the
-  tray and `reveal-section` reach it unchanged.
+- **Home is one card**: while signed out the window is only the sign-in screen
+  (`SignedOutScreen.tsx`). Once signed in, the `home` route is the compact
+  `StartCard` — continue the suggested Series, start a quick meeting, or pick
+  (or name) a Series in the card's second step. Meeting history and Series
+  management are on the website; the card's footer links to the Dashboard
+  (`<account.site_url>/account/`, from `account_status.buyUrl`). The live
+  meeting keeps the full-width `MeetingRoute`, and Settings is still the real
+  `settings` route (with its own section sidebar and a Back control), so the
+  CLI, the tray and `reveal-section` reach it unchanged.
+- **Window width**: `crates/foxai-app/src/layout.rs` gives the overlay its
+  reading width (55% of the work area, 560–960 px) except on the home route,
+  where `OverlayStore::is_compact()` picks `OVERLAY_COMPACT_WIDTH` (460 px).
+  The window stays centred near the top; only its width changes, and the height
+  is still fitted to the page via `overlay_fit`.
 - `finalclues`-style wording (the `fclues` command hint) is unchanged.
 - **Project sharing**: the overlay gains a once-per-call "Share <folder>?" card
   (`SharePrompt.tsx`), a compact `<name> · N files` chip with Stop sharing in
@@ -210,12 +219,12 @@ needs Node.
   (`sharePrompt`, `shared`, `shareNotice`); no new `listen` event is involved.
   Settings shows the effective folder (`ProjectFolderField`) above the manual
   `project.workspace_dir` field, which still works with `fclues config`.
-- **Manual listen chooser**: the call-prompt card (`CallPrompt.tsx`, the
-  `meeting_dismiss_prompt` command and the `call` overlay state) is reused when
-  a listen request (`fclues listen`, the `toggle_voice` shortcut, the tray or
-  the microphone button) arrives with no active meeting. The Rust `CallPrompt`
-  gains a `source` field (`"detected"` or `"manual"`); a manual prompt is titled
-  "Start listening" and omits the "never starts listening on its own" line. No
-  new Tauri command or event is involved. `meeting.ask_on_listen` (default
-  `true`) turns the chooser off; the second press on the chooser starts a quick
-  meeting.
+- **Manual listen chooser**: when a listen request (`fclues listen`, the
+  `toggle_voice` shortcut, the tray or the microphone button) arrives with no
+  active meeting, the Rust side sets the `call` overlay state with
+  `source: "manual"`, and the `home` route's `StartCard` is titled "Start
+  listening" (a `"detected"` call is titled after the app). Neither prompt
+  starts anything on its own. No new Tauri command or event is involved;
+  `meeting.ask_on_listen` (default `true`) turns the chooser off, and the second
+  press starts a quick meeting. `CallPrompt.tsx` now renders only the
+  `"silence"` prompt (on the meeting route).

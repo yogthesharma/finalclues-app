@@ -11,7 +11,7 @@ import {
   Mic,
   MicOff,
   NotebookText,
-  PencilLine,
+  MoreHorizontal,
   Settings,
   Trash2,
   Wallet,
@@ -33,20 +33,16 @@ import {
   goBack,
   liveMeeting,
   meetingDisplayName,
-  meetingMode,
-  modeLabel,
   openBuyPage,
   openSaveFolder,
   openSettings,
   projectConnect,
   shareStop,
-  switchMode,
   workspaceChange,
   toggleVoice,
   useOverlay,
 } from "../state/overlay";
 import { Badge } from "./ui/Badge";
-import { AiMark } from "./ui/AiMark";
 import { IconButton } from "./ui/IconButton";
 import { Menu } from "./ui/Menu";
 import { VisuallyHidden } from "./VisuallyHidden";
@@ -88,8 +84,6 @@ export function StatusBar(): React.ReactElement {
   const inMeeting = route === "meeting";
   const live = liveMeeting(state);
   const readOnly = inMeeting && meetingReadOnly;
-  const mode = meetingMode(state);
-  const notes = mode === "notes";
   const cameraBusy = state.cameraBusy;
   const cameraTip = overlay.screenshotShortcut
     ? `Screenshot — ${prettyKeys(overlay.screenshotShortcut)}`
@@ -100,11 +94,11 @@ export function StatusBar(): React.ReactElement {
   const view = connectionView(connection, inMeeting, listening);
   const label = CONNECTION_LABELS[connection] ?? "Connecting…";
 
-  const stateParts = [label];
+  // A healthy connection is the normal state: only name it when it is not.
+  const stateParts = [connection === "connected" ? "" : label];
   if (readOnly) stateParts.push("Read-only");
   else if (listening) stateParts.push("Listening");
   else if (inMeeting) stateParts.push("Paused");
-  if (inMeeting && !readOnly) stateParts.push(`${modeLabel(mode)} mode`);
   const stateTitle = stateParts.filter(Boolean).join(" · ");
 
   const tooltip = stateParts.slice();
@@ -218,35 +212,11 @@ export function StatusBar(): React.ReactElement {
       <div className="status ml-auto flex shrink-0 items-center gap-1">
         {live && (
           <Menu
-            label={`${modeLabel(mode)} mode. Switch to ${modeLabel(notes ? "assist" : "notes")}.`}
-            tooltip={
-              currentRateHint(state)
-                ? `Notes — transcribing only · Assist — live answers · ${currentRateHint(state)}`
-                : "Notes — transcribing only · Assist — live answers"
-            }
-            triggerClassName={cn(
-              "size-7",
-              notes ? "text-primary" : "text-foreground",
-              notes && "surface-primary ring-1 ring-primary/40",
-            )}
-            trigger={
-              notes ? (
-                <PencilLine size={14} strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <AiMark size={14} />
-              )
-            }
+            label="Meeting options"
+            tooltip={currentRateHint(state) || "Meeting options"}
+            triggerClassName="size-7 text-foreground"
+            trigger={<MoreHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />}
             items={[
-              {
-                label: "Assist — live answers",
-                icon: <AiMark size={14} />,
-                onSelect: () => switchMode("assist"),
-              },
-              {
-                label: "Notes — transcribing only",
-                icon: <PencilLine size={14} strokeWidth={1.75} aria-hidden="true" />,
-                onSelect: () => switchMode("notes"),
-              },
               {
                 label: "Clear session",
                 icon: <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />,

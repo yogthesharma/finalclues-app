@@ -1,16 +1,13 @@
 import {
   AlignLeft,
-  Eye,
-  Keyboard,
   List,
   Mic,
   Monitor,
   Moon,
   ShieldCheck,
   Sun,
-  User,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../lib/cn";
 import {
@@ -18,7 +15,6 @@ import {
   formatShortDate,
   minutesLeftLabel,
 } from "../lib/format";
-import { Markdown } from "../lib/markdown";
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from "../lib/theme";
 import { playCue, setSoundsEnabled, useSoundsEnabled } from "../lib/sounds";
 import type { PermissionState } from "../lib/types";
@@ -33,13 +29,11 @@ import {
   workspaceChange,
 } from "../state/overlay";
 import {
-  acceptNotice,
   cancelSignIn,
   checkPermissions,
   configValue,
   languageLabel,
   loadSettings,
-  modeName,
   saveKey,
   setActiveSection,
   setFolderMemory,
@@ -54,95 +48,21 @@ import { Input } from "./ui/Input";
 import { Select } from "./ui/Select";
 import { Switch } from "./ui/Switch";
 
-export interface SettingsSectionDef {
-  id: string;
-  label: string;
-  icon: ReactNode;
-}
+/** The settings sections, in the order the expanded overlay shows them. */
+export const SETTINGS_ORDER = [
+  "meeting",
+  "about",
+  "overlay",
+  "shortcuts",
+  "permissions",
+  "privacy",
+  "account",
+] as const;
 
-/** The Settings sections, in the order the drill-in sidebar shows them. */
-export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
-  {
-    id: "meeting",
-    label: "Meeting",
-    icon: <Mic size={18} strokeWidth={1.75} />,
-  },
-  {
-    id: "about",
-    label: "About you",
-    icon: <User size={18} strokeWidth={1.75} />,
-  },
-  {
-    id: "overlay",
-    label: "Overlay",
-    icon: <Eye size={18} strokeWidth={1.75} />,
-  },
-  {
-    id: "shortcuts",
-    label: "Shortcuts",
-    icon: <Keyboard size={18} strokeWidth={1.75} />,
-  },
-  {
-    id: "permissions",
-    label: "Permissions",
-    icon: <ShieldCheck size={18} strokeWidth={1.75} />,
-  },
-  {
-    id: "privacy",
-    label: "Privacy",
-    icon: <ShieldCheck size={18} strokeWidth={1.75} />,
-  },
-  {
-    id: "account",
-    label: "Account",
-    icon: <User size={18} strokeWidth={1.75} />,
-  },
-];
 
 /**
- * The rows inside each Settings section, as the drill-in sidebar lists them.
- * Selecting one scrolls the form to that field.
+ * Each Settings section's heading and hint, shown at the top of its card.
  */
-export const SETTINGS_FIELDS: Record<string, { id: string; label: string }[]> =
-  {
-    meeting: [
-      { id: "meeting.folder_mode", label: "Series meeting mode" },
-      { id: "meeting.quick_mode", label: "Quick meeting mode" },
-      { id: "voice.programming_language", label: "Answer language" },
-      { id: "voice.answer_style", label: "Answer style" },
-      { id: "voice.capture_mic", label: "Capture my microphone" },
-      { id: "voice.auto_screenshot", label: "Automatic screenshots" },
-      { id: "ui.detect_calls", label: "Detect calls and ask me" },
-      { id: "ui.suggest_folders", label: "Suggest series" },
-      { id: "voice.stt_keyterms", label: "Words to recognise" },
-      { id: "folders.memory", label: "Remember a series' meetings" },
-    ],
-    about: [
-      { id: "profile.resume_path", label: "Résumé file" },
-      { id: "profile.profile_path", label: "Profile file" },
-      { id: "project.workspace_dir", label: "Project folder" },
-    ],
-    overlay: [
-      { id: "ui.opacity", label: "Panel opacity" },
-      { id: "ui.click_through", label: "Stealth mode" },
-      { id: "ui.theme", label: "Theme" },
-    ],
-    shortcuts: [{ id: "shortcuts", label: "Keyboard shortcuts" }],
-    permissions: [
-      { id: "permissions.microphone", label: "Microphone" },
-      { id: "permissions.systemAudio", label: "System audio" },
-      { id: "permissions.screen", label: "Screen recording" },
-    ],
-    privacy: [
-      { id: "telemetry.crash_reports", label: "Send crash reports" },
-      { id: "telemetry.usage_analytics", label: "Send usage analytics" },
-    ],
-    account: [
-      { id: "account.summary", label: "Email & credits" },
-      { id: "account.notice", label: "Privacy & usage notice" },
-    ],
-  };
-
 const SECTION_META: Record<string, { title: string; hint: string }> = {
   meeting: {
     title: "Meeting",
@@ -667,7 +587,6 @@ function CreditsSummary({
   }
   const unlimited = credits.creditsUnlimited === true;
   const assist = minutesLeftLabel(credits.minsLeftAssist);
-  const notes = minutesLeftLabel(credits.minsLeftNotes);
   const reset = formatShortDate(credits.planPeriodEnd);
   return (
     <div className="flex flex-col gap-1.5">
@@ -698,12 +617,8 @@ function CreditsSummary({
           </div>
         </>
       )}
-      {(assist || notes) && (
-        <p className="text-xs text-muted-foreground">
-          {[assist && `Assist ${assist}`, notes && `Notes ${notes}`]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
+      {assist && (
+        <p className="text-xs text-muted-foreground">{assist}</p>
       )}
     </div>
   );
@@ -804,28 +719,18 @@ function AccountSection({
           <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />
           Privacy &amp; usage notice
         </h3>
-        <div className="notice-content max-h-40 overflow-y-auto rounded-[10px] border border-border bg-muted p-3 text-sm leading-relaxed">
-          {!notice ? (
-            "Loading…"
-          ) : notice.markdown && notice.markdown.trim() ? (
-            <Markdown text={notice.markdown} />
-          ) : notice.url ? (
-            `Could not download the notice text. Read it at ${notice.url}`
-          ) : (
-            "No notice available."
-          )}
-        </div>
+        <p className="text-sm text-muted-foreground">
+          The notice is read and accepted on the website. When a new version
+          needs your OK, FinalClues sends you there and carries on by itself
+          once you accept.
+        </p>
         <div className="flex flex-wrap gap-2">
-          <Button
-            variant="primary"
-            disabled={!notice || typeof notice.version !== "number"}
-            onClick={acceptNotice}
-          >
-            Accept
+          <Button variant="secondary" onClick={openBuyPage}>
+            Review in browser
           </Button>
           {notice?.url && (
-            <Button variant="secondary" onClick={() => openUrl(notice.url)}>
-              Open the notice page
+            <Button variant="ghost" onClick={() => openUrl(notice.url)}>
+              Read the notice
             </Button>
           )}
         </div>
@@ -949,7 +854,14 @@ function ProjectFolderField(): React.ReactElement {
   );
 }
 
-/** The settings route: a sidebar of sections and their content cards. */
+/**
+ * The settings, inline: every section stacked in one scroll.
+ *
+ * It lives inside the home overlay (its expanded state) rather than on a route
+ * of its own, so it has no back control, header or sidebar. `currentSection`
+ * (`openSettings(section)`, the tray, the settings shortcut or `reveal-section`)
+ * only scrolls the matching section into view.
+ */
 export function SettingsRoute(): React.ReactElement {
   const state = useSettings((s) => s);
   const currentSection = useOverlay((s) => s.currentSection);
@@ -984,230 +896,220 @@ export function SettingsRoute(): React.ReactElement {
     ? state.options.languages
     : ["python", "cpp", "java", "javascript", "typescript", "rust", "c"];
 
-  return (
-    <section aria-label="Settings" className="shell-page flex flex-col gap-4">
-      <div ref={rootRef} className="flex min-w-0 flex-col gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="font-heading text-xl leading-tight font-medium">
-            Settings
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Everything here is stored in your local configuration file.
-          </p>
-        </div>
-
-        {state.activeSection === "meeting" && (
+  const section = (id: string): ReactNode => {
+    switch (id) {
+      case "meeting":
+        return (
           <SectionCard id="meeting">
-            <SelectField
-              state={state}
-              keyName="meeting.folder_mode"
-              label="Default mode for Series meetings"
-              help="Notes transcribes only; Assist answers live. Switch any meeting with the mode shortcut (see Shortcuts)."
-              values={["notes", "assist"]}
-              labels={modeName}
-            />
-            <SelectField
-              state={state}
-              keyName="meeting.quick_mode"
-              label="Default mode for Quick meetings"
-              help="Quick meetings start in Assist unless you change this."
-              values={["notes", "assist"]}
-              labels={modeName}
-            />
-            <SelectField
-              state={state}
-              keyName="voice.programming_language"
-              label="Answer language"
-              help="Language used for code samples and technical answers."
-              values={languages}
-              labels={languageLabel}
-            />
-            <ChoiceField
-              state={state}
-              keyName="voice.answer_style"
-              label="Answer style"
-              help="How the suggested answer is shown during a call."
-              options={[
-                {
-                  value: "bullets",
-                  label: "Bullet points",
-                  icon: (
-                    <List size={14} strokeWidth={1.75} aria-hidden="true" />
-                  ),
-                },
-                {
-                  value: "paragraph",
-                  label: "Paragraph",
-                  icon: (
-                    <AlignLeft
-                      size={14}
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                  ),
-                },
-              ]}
-            />
-            <ToggleField
-              state={state}
-              keyName="voice.capture_mic"
-              label="Capture my microphone"
-              help="Include your own voice alongside the call audio."
-            />
-            <ToggleField
-              state={state}
-              keyName="voice.auto_screenshot"
-              label="Automatic screenshots"
-              help="Let FinalClues look at your screen when a question refers to it."
-            />
-            <ToggleField
-              state={state}
-              keyName="ui.detect_calls"
-              label="Detect calls and ask me"
-              help="Offer to start a meeting when Zoom, Teams, Meet or another call is active. The app never records automatically."
-            />
-            <ToggleField
-              state={state}
-              keyName="ui.suggest_folders"
-              label="Suggest series"
-              help="When a call starts, offer the series you last used for that app first."
-            />
-            <DraftField
-              state={state}
-              keyName="voice.stt_keyterms"
-              label="Words to recognise"
-              help="Names, products or jargon, separated by commas."
-            />
-            <div
-              id="settings-field-folders.memory"
-              className="flex flex-col gap-2 border-b border-border py-3 last:border-b-0"
-            >
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Remember this series' meetings: transcripts, answers and
-                summaries are stored in your account.
-              </p>
-              <FolderMemory state={state} onError={setError} />
-            </div>
-          </SectionCard>
-        )}
-
-        {state.activeSection === "about" && (
-          <SectionCard id="about">
-            <DraftField
-              state={state}
-              keyName="profile.resume_path"
-              label="Résumé file"
-              help="Full path to a PDF, Markdown or text file, attached when relevant."
-              placeholder="/Users/you/Documents/resume.pdf"
-            />
-            <DraftField
-              state={state}
-              keyName="profile.profile_path"
-              label="Profile file"
-              help="Full path to a short bio or notes about you."
-              placeholder="/Users/you/Documents/profile.md"
-            />
-            <ProjectFolderField />
-            <DraftField
-              state={state}
-              keyName="project.workspace_dir"
-              label="Project folder"
-              help="Folder shared for code answers. Leave empty to turn project mode off."
-              placeholder="/Users/you/Code/project"
-            />
-          </SectionCard>
-        )}
-
-        {state.activeSection === "overlay" && (
-          <SectionCard id="overlay">
-            <SliderField
-              state={state}
-              keyName="ui.opacity"
-              label="Panel opacity"
-              help="Lower values are more see-through over the app behind the panel."
-            />
-            <ToggleField
-              state={state}
-              keyName="ui.click_through"
-              label="Stealth mode"
-              help="Clicks pass through the panel; use the shortcuts to drive it."
-            />
-            <ThemeField />
-            <SoundsField />
-          </SectionCard>
-        )}
-
-        {state.activeSection === "shortcuts" && (
-          <SectionCard id="shortcuts">
-            {state.options.shortcuts?.length ? (
-              state.options.shortcuts.map((entry) => (
-                <ShortcutField key={entry.key} entry={entry} />
-              ))
-            ) : (
-              <p className="py-3 text-xs text-muted-foreground">
-                No shortcuts are configured.
-              </p>
-            )}
-          </SectionCard>
-        )}
-
-        {state.activeSection === "permissions" && (
-          <SectionCard id="permissions">
-            <PermissionsSection state={state} />
-          </SectionCard>
-        )}
-
-        {state.activeSection === "privacy" && (
-          <SectionCard id="privacy">
-            <ToggleField
-              state={state}
-              keyName="telemetry.crash_reports"
-              label="Send crash reports"
-              help="Send crash reports — no meeting content is ever included"
-            />
-            <ToggleField
-              state={state}
-              keyName="telemetry.usage_analytics"
-              label="Send usage analytics"
-              help="Send usage analytics — counts and timings only"
-            />
-            <div className="py-3">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => openUrl("https://finalclues.com/privacy")}
+              <SelectField
+                state={state}
+                keyName="voice.programming_language"
+                label="Answer language"
+                help="Language used for code samples and technical answers."
+                values={languages}
+                labels={languageLabel}
+              />
+              <ChoiceField
+                state={state}
+                keyName="voice.answer_style"
+                label="Answer style"
+                help="How the suggested answer is shown during a call."
+                options={[
+                  {
+                    value: "bullets",
+                    label: "Bullet points",
+                    icon: (
+                      <List size={14} strokeWidth={1.75} aria-hidden="true" />
+                    ),
+                  },
+                  {
+                    value: "paragraph",
+                    label: "Paragraph",
+                    icon: (
+                      <AlignLeft
+                        size={14}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                    ),
+                  },
+                ]}
+              />
+              <ToggleField
+                state={state}
+                keyName="voice.capture_mic"
+                label="Capture my microphone"
+                help="Include your own voice alongside the call audio."
+              />
+              <ToggleField
+                state={state}
+                keyName="voice.auto_screenshot"
+                label="Automatic screenshots"
+                help="Let FinalClues look at your screen when a question refers to it."
+              />
+              <ToggleField
+                state={state}
+                keyName="ui.detect_calls"
+                label="Detect calls and ask me"
+                help="Offer to start a meeting when Zoom, Teams, Meet or another call is active. The app never records automatically."
+              />
+              <ToggleField
+                state={state}
+                keyName="ui.suggest_folders"
+                label="Suggest series"
+                help="When a call starts, offer the series you last used for that app first."
+              />
+              <DraftField
+                state={state}
+                keyName="voice.stt_keyterms"
+                label="Words to recognise"
+                help="Names, products or jargon, separated by commas."
+              />
+              <div
+                id="settings-field-folders.memory"
+                className="flex flex-col gap-2 border-b border-border py-3 last:border-b-0"
               >
-                Read the privacy policy
-              </Button>
-            </div>
-          </SectionCard>
-        )}
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Remember this series' meetings: transcripts, answers and
+                  summaries are stored in your account.
+                </p>
+                <FolderMemory state={state} onError={setError} />
+              </div>
+            </SectionCard>
+        );
+      case "about":
+        return (
+            <SectionCard id="about">
+              <DraftField
+                state={state}
+                keyName="profile.resume_path"
+                label="Résumé file"
+                help="Full path to a PDF, Markdown or text file, attached when relevant."
+                placeholder="/Users/you/Documents/resume.pdf"
+              />
+              <DraftField
+                state={state}
+                keyName="profile.profile_path"
+                label="Profile file"
+                help="Full path to a short bio or notes about you."
+                placeholder="/Users/you/Documents/profile.md"
+              />
+              <ProjectFolderField />
+              <DraftField
+                state={state}
+                keyName="project.workspace_dir"
+                label="Project folder"
+                help="Folder shared for code answers. Leave empty to turn project mode off."
+                placeholder="/Users/you/Code/project"
+              />
+            </SectionCard>
+        );
+      case "overlay":
+        return (
+            <SectionCard id="overlay">
+              <SliderField
+                state={state}
+                keyName="ui.opacity"
+                label="Panel opacity"
+                help="Lower values are more see-through over the app behind the panel."
+              />
+              <ToggleField
+                state={state}
+                keyName="ui.click_through"
+                label="Stealth mode"
+                help="Clicks pass through the panel; use the shortcuts to drive it."
+              />
+              <ThemeField />
+              <SoundsField />
+            </SectionCard>
+        );
+      case "shortcuts":
+        return (
+            <SectionCard id="shortcuts">
+              {state.options.shortcuts?.length ? (
+                state.options.shortcuts
+                  // One meeting mode now: the old Notes/Assist toggle is hidden.
+                  .filter((entry) => !/(^|\.)toggle_mode$/.test(entry.key))
+                  .map((entry) => <ShortcutField key={entry.key} entry={entry} />)
+              ) : (
+                <p className="py-3 text-xs text-muted-foreground">
+                  No shortcuts are configured.
+                </p>
+              )}
+            </SectionCard>
+        );
+      case "permissions":
+        return (
+            <SectionCard id="permissions">
+              <PermissionsSection state={state} />
+            </SectionCard>
+        );
+      case "privacy":
+        return (
+            <SectionCard id="privacy">
+              <ToggleField
+                state={state}
+                keyName="telemetry.crash_reports"
+                label="Send crash reports"
+                help="Send crash reports — no meeting content is ever included"
+              />
+              <ToggleField
+                state={state}
+                keyName="telemetry.usage_analytics"
+                label="Send usage analytics"
+                help="Send usage analytics — counts and timings only"
+              />
+              <div className="py-3">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => openUrl("https://finalclues.com/privacy")}
+                >
+                  Read the privacy policy
+                </Button>
+              </div>
+            </SectionCard>
+        );
+      case "account":
+        return (
+            <SectionCard id="account">
+              <AccountSection state={state} />
+            </SectionCard>
+        );
+      default:
+        return null;
+    }
+  };
 
-        {state.activeSection === "account" && (
-          <SectionCard id="account">
-            <AccountSection state={state} />
-          </SectionCard>
-        )}
+  return (
+    <div
+      ref={rootRef}
+      role="group"
+      aria-label="Settings"
+      className="flex min-w-0 flex-col gap-4"
+    >
+      {SETTINGS_ORDER.map((id) => (
+        <Fragment key={id}>{section(id)}</Fragment>
+      ))}
 
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
 
-        <div className="sticky bottom-0 border-t border-border bg-background/92 pt-2">
-          <p
-            className={cn(
-              "min-h-4 text-sm",
-              state.status.ok === true && "text-success-foreground",
-              state.status.ok === false && "text-destructive",
-              state.status.ok === null && "text-muted-foreground",
-            )}
-          >
-            {state.status.text}
-          </p>
-        </div>
+      <div className="sticky bottom-0 border-t border-border bg-background/92 pt-2">
+        <p
+          className={cn(
+            "min-h-4 text-sm",
+            state.status.ok === true && "text-success-foreground",
+            state.status.ok === false && "text-destructive",
+            state.status.ok === null && "text-muted-foreground",
+          )}
+        >
+          {state.status.text}
+        </p>
       </div>
-    </section>
+    </div>
   );
 }

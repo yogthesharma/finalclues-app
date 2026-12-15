@@ -177,6 +177,14 @@ impl AuthManager {
         AuthError::SessionExpired
     }
 
+    /// Drop the cached access token so the next connection fetches a fresh
+    /// one. Used when the server says the privacy notice is outdated: once it
+    /// is accepted on the website, only a newly issued token carries the new
+    /// version, so a still-valid cached token must not be reused.
+    pub fn forget_access_token(&self) {
+        self.clear_access_token();
+    }
+
     /// Return a valid access token, refreshing when needed.
     pub async fn access_token(&self) -> Result<String, AuthError> {
         if let Some(token) = self.cached_access_token() {

@@ -29,9 +29,9 @@ pub const SIGNED_OUT_MESSAGE: &str = "Sign in to start a session.";
 pub const SIGNED_OUT_HINT: &str =
     "Or run `fclues login` in a terminal — the app picks it up automatically.";
 /// The one-sentence message of the privacy notice card (C5).
-pub const NOTICE_MESSAGE: &str = "Accept the privacy and usage notice to start.";
+pub const NOTICE_MESSAGE: &str = "Accept the updated privacy notice in your browser to continue.";
 /// The hint under the privacy notice card.
-pub const NOTICE_HINT: &str = "You can also read it in full in Settings.";
+pub const NOTICE_HINT: &str = "FinalClues carries on by itself once you accept it.";
 /// The one-sentence message of the first-run cloud-memory notice.
 pub const MEMORY_NOTICE_MESSAGE: &str = "Series meetings are stored in your FinalClues account.";
 /// What the first-run cloud-memory notice explains.
@@ -192,7 +192,7 @@ impl SignInInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Route {
-    /// The meetings list ("New meeting" and past meetings).
+    /// The home start card (continue, a quick meeting, or a Series).
     #[default]
     Home,
     /// The live overlay content for the active (or a past) meeting.
@@ -777,6 +777,15 @@ impl OverlayStore {
                 .meeting
                 .as_ref()
                 .is_none_or(|meeting| !meeting.read_only)
+    }
+
+    /// True when the window shows the narrow home start card.
+    ///
+    /// The meeting route keeps the wider reading layout. Home, and the settings
+    /// view that renders inline in the home overlay, are one column, so the
+    /// window shrinks to them (see `layout`).
+    pub fn is_compact(&self) -> bool {
+        self.lock().route != Route::Meeting
     }
 
     /// Switch the visible route (home, live meeting, settings).
@@ -1418,6 +1427,21 @@ mod tests {
         assert!(!store.is_live_meeting(), "a saved meeting is solid");
         store.set_route(Route::Settings);
         assert!(!store.is_live_meeting(), "settings is solid");
+    }
+
+    #[test]
+    fn everything_but_the_meeting_is_the_compact_column() {
+        let store = OverlayStore::new(true, "", "Alt+R", false);
+        assert!(store.is_compact(), "home shows the start card");
+        store.set_route(Route::Meeting);
+        assert!(!store.is_compact(), "the meeting keeps the wide layout");
+        store.set_route(Route::Settings);
+        assert!(
+            store.is_compact(),
+            "settings renders inside the compact home overlay"
+        );
+        store.set_route(Route::Home);
+        assert!(store.is_compact());
     }
 
     #[test]

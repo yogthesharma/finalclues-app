@@ -76,15 +76,16 @@ pub fn spawn(app: AppHandle) {
             let stealth = app
                 .try_state::<std::sync::Arc<OverlayStore>>()
                 .is_some_and(|store| store.click_through());
-            // Only the live meeting is click-through-except-controls and fades
-            // with activity. Home, Settings and a saved meeting are solid, take
-            // the whole mouse and never change opacity.
+            // Only the live meeting fades with activity.
             let live = app
                 .try_state::<std::sync::Arc<OverlayStore>>()
                 .is_some_and(|store| store.is_live_meeting());
-            let wanted = if !live {
-                false
-            } else if stealth {
+            // Stealth mode hands the live panel back to the app behind it.
+            // Otherwise the mouse is taken only over the regions the page
+            // marked: the panel's own bounds are one of them, so its blank
+            // space still drags, while the transparent margin the window keeps
+            // around an animating panel stays click-through.
+            let wanted = if live && stealth {
                 true
             } else {
                 !cursor_over_control(&app).unwrap_or(false)

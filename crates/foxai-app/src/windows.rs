@@ -1,7 +1,7 @@
 //! The single Tauri window (`overlay`), its stealth flags, and the production
 //! [`WindowEmitter`] that delivers router events to it.
 //!
-//! There is ONE overlay window with three routes: the meetings list, the live
+//! There is ONE overlay window with three routes: the home start card, the live
 //! meeting overlay and settings. Settings used to be a second window; it is a
 //! view now, and the window becomes focusable only while it is open. Placement
 //! and sizing come from [`crate::layout`]: horizontally centred, near the top of
@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use foxai_core::config::Config;
+use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{
     AppHandle, Emitter as _, LogicalPosition, LogicalSize, Manager as _, WebviewUrl, WebviewWindow,
@@ -36,6 +37,76 @@ fn fitted_height(max: f64) -> f64 {
     match CONTENT_HEIGHT.load(Ordering::Relaxed) {
         0 => max.min(160.0),
         height => f64::from(height).min(max),
+    }
+}
+
+/// The panel sizes the page animates between, in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayGeometry {
+    /// Width of the home start card: one column of buttons and rows.
+    pub compact: f64,
+    /// Reading width for the live meeting (`layout::OVERLAY_WIDTH_RATIO`).
+    pub wide: f64,
+    /// The tallest the overlay window may get on this display.
+    pub max_height: f64,
+}
+
+/// The panel sizes for the display under the cursor.
+///
+/// The page owns the size animation: it needs both widths up front so it can
+/// grow the transparent window to the new one before the panel animates, and
+/// shrink the window only afterwards.
+pub fn overlay_geometry(app: &AppHandle) -> OverlayGeometry {
+    let area = active_work_area(app);
+    let wide = layout::round_bounds(layout::overlay_bounds(area, false));
+    let compact = layout::round_bounds(layout::overlay_bounds(area, true));
+    OverlayGeometry {
+        compact: compact.width,
+        wide: wide.width,
+        max_height: wide.height,
+    }
+}
+
+/// Resize the overlay window to an explicit logical size.
+///
+/// This is the page's grow-first / shrink-after step: the window is never
+/// allowed to be smaller than the panel while it animates, and both axes are
+/// clamped to the layout so a stale page value can never push the window
+/// outside the display. The height is remembered for the next show.
+pub fn set_overlay_size(app: &AppHandle, width: f64, height: f64) {
+    if !width.is_finite() || !height.is_finite() || width < 1.0 || height < 1.0 {
+        return;
+    }
+    CONTENT_HEIGHT.store(height.ceil() as u32, Ordering::Relaxed);
+    // Clamp to the widest layout (not the current route's), so growing from the
+    // compact home to the meeting width is never capped mid-transition.
+    let bounds = layout::round_bounds(layout::overlay_bounds(active_work_area(app), false));
+    if bounds.width < 1.0 || bounds.height < 1.0 {
+        return;
+    }
+    if let Some(window) = app.get_webview_window(OVERLAY) {
+        let w = width.ceil().min(bounds.width);
+        let h = height.ceil().min(bounds.height);
+        // Keep the window's own centre (it may have been dragged), so the panel
+        // grows and shrinks around its middle instead of from the left edge.
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let current = window
+            .outer_position()
+            .ok()
+            .zip(window.outer_size().ok())
+            .map(|(pos, size)| {
+                let pos = pos.to_logical::<f64>(scale);
+                let size = size.to_logical::<f64>(scale);
+                (pos.x, pos.y, size.width)
+            });
+        let _ = window.set_size(LogicalSize::new(w, h));
+        if let Some((x, y, old_width)) = current
+            && (old_width - w).abs() >= 1.0
+        {
+            let x = (x + (old_width - w) / 2.0).round();
+            let _ = window.set_position(LogicalPosition::new(x, y));
+        }
     }
 }
 
@@ -87,8 +158,12 @@ pub fn active_work_area(app: &AppHandle) -> layout::Rect {
 }
 
 /// The overlay bounds: centred near the top of the display under the cursor.
+///
+/// The home start card is a single column, so it gets the compact width; the
+/// meeting and settings routes keep the wide reading width.
 pub fn overlay_bounds(app: &AppHandle) -> layout::Rect {
-    layout::round_bounds(layout::overlay_bounds(active_work_area(app)))
+    let compact = store(app).is_some_and(|store| store.is_compact());
+    layout::round_bounds(layout::overlay_bounds(active_work_area(app), compact))
 }
 
 /// Recompute the overlay bounds from the monitor under the cursor.
@@ -96,6 +171,12 @@ pub fn overlay_bounds(app: &AppHandle) -> layout::Rect {
 /// Legacy `showOnCurrentDesktop` re-applied the fixed panel layout on every
 /// show, so the overlay follows the active display and recovers if its
 /// previous monitor was disconnected. Called from every show path.
+///
+/// While the overlay is already up the page owns its size: it grows the window
+/// before animating the panel and shrinks it once the animation ends, so a
+/// resize here would either clip the panel or cut the animation short. Only the
+/// position is re-applied then; showing it (hidden → visible) still applies the
+/// layout size.
 pub fn reposition_overlay(app: &AppHandle) {
     let area = active_work_area(app);
     if area.width <= 0.0 || area.height <= 0.0 {
@@ -105,7 +186,9 @@ pub fn reposition_overlay(app: &AppHandle) {
     }
     let bounds = overlay_bounds(app);
     if let Some(window) = app.get_webview_window(OVERLAY) {
-        let _ = window.set_size(LogicalSize::new(bounds.width, fitted_height(bounds.height)));
+        if !window.is_visible().unwrap_or(false) {
+            let _ = window.set_size(LogicalSize::new(bounds.width, fitted_height(bounds.height)));
+        }
         if !crate::pointer::was_dragged() {
             let _ = window.set_position(LogicalPosition::new(bounds.x, bounds.y));
         }
@@ -142,7 +225,7 @@ pub fn create_overlay(app: &AppHandle, config: &Config) -> tauri::Result<Webview
         // No native blur material: it reads as a solid slab. The page paints a
         // light tint, so what is behind the window stays visible.
         .theme(Some(tauri::Theme::Dark))
-        // The meetings list and settings take the keyboard; the live meeting
+        // The start card and settings take the keyboard; the live meeting
         // view is non-focusable so shortcuts keep driving it.
         .focusable(true)
         .resizable(false)
@@ -258,7 +341,7 @@ pub fn toggle_overlay(app: &AppHandle) {
 
 /// Switch the overlay to `route` and show it.
 ///
-/// Settings, Home (the folder picker) and a saved (read-only) meeting become
+/// Settings, Home (the start card) and a saved (read-only) meeting become
 /// focusable so their fields and rows take the keyboard; they do not steal
 /// focus merely by being shown. The live meeting is non-focusable so shortcuts
 /// keep driving it (the page asks for focus while naming a folder). Every
@@ -281,7 +364,7 @@ pub fn navigate(app: &AppHandle, route: Route, section: Option<&str>) {
             let _ = window.show();
             let _ = window.set_focus();
         } else if !live {
-            // The meetings list and a saved (read-only) meeting need the
+            // The start card and a saved (read-only) meeting need the
             // keyboard (Tab between rows, naming a folder) but do not steal
             // focus when they are merely shown.
             let _ = window.set_focusable(true);

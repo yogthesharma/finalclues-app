@@ -25,7 +25,6 @@ import type {
   PermissionState,
 } from "../lib/types";
 import {
-  acceptNotice,
   dismissOverlay,
   isNotesMode,
   memoryNoticeAccept,
@@ -286,18 +285,8 @@ function CardActions({
     case "notice":
       return (
         <div className={row}>
-          <Button
-            variant="primary"
-            onClick={() => {
-              void acceptNotice().catch((error) =>
-                onError(`Could not accept the notice: ${error}`),
-              );
-            }}
-          >
-            Accept notice
-          </Button>
-          <Button variant="secondary" onClick={() => openSettings("notice")}>
-            Read in settings
+          <Button variant="primary" onClick={openBuyPage}>
+            Open in browser
           </Button>
         </div>
       );

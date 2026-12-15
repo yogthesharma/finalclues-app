@@ -448,11 +448,13 @@ pub(crate) struct ModeDefaults {
 }
 
 impl ModeDefaults {
-    /// Read the `[meeting]` defaults, tolerating unknown strings.
-    pub(crate) fn from_config(config: &Config) -> Self {
+    /// Every meeting is an Assist meeting: live answers plus the transcript and
+    /// digest, at one price. The old `[meeting]` mode keys are still read and
+    /// kept in the file for older builds, but they no longer change anything.
+    pub(crate) fn from_config(_config: &Config) -> Self {
         Self {
-            quick: MeetingMode::parse(&config.meeting.quick_mode),
-            folder: MeetingMode::parse(&config.meeting.folder_mode),
+            quick: MeetingMode::Assist,
+            folder: MeetingMode::Assist,
         }
     }
 }
@@ -1587,12 +1589,17 @@ impl Session {
         Ok(mode)
     }
 
-    /// Toggle the active meeting between Notes and Assist.
+    /// The old Notes/Assist toggle. There is one mode now, so this only brings
+    /// a meeting that is somehow in Notes (an older server default) back to
+    /// Assist; it never switches a meeting to Notes.
     pub fn toggle_mode(&self) -> Result<MeetingMode, String> {
         let current = self
             .active_mode()
             .ok_or_else(|| "Start a meeting before switching modes.".to_owned())?;
-        self.request_mode(current.toggled())
+        if current == MeetingMode::Assist {
+            return Ok(current);
+        }
+        self.request_mode(MeetingMode::Assist)
     }
 
     /// True while the live meeting should not ask the server for answers.
@@ -3489,8 +3496,11 @@ impl Session {
     fn on_fatal(&self, reason: foxai_realtime::FatalReason, attempt_generation: u64) -> Outcome {
         match overlay::fatal_outcome(&reason) {
             FatalOutcome::Notice { message } => {
-                // C5: the notice is accepted in the overlay (or in Settings);
-                // the settings window is not opened on the user's behalf.
+                // C5: the notice is read and accepted on the website. The card
+                // opens it in the browser; the cached token is dropped so the
+                // next reconnect fetches a fresh one, which carries the new
+                // version as soon as the user accepts, and the card clears.
+                self.auth.forget_access_token();
                 self.overlay.set_notice_pending(true);
                 windows::show_overlay(&self.app);
                 self.publish_state();
@@ -4509,7 +4519,7 @@ mod tests {
     }
 
     #[test]
-    fn mode_defaults_come_from_the_config() {
+    fn every_meeting_is_assist_whatever_the_config_says() {
         let mut config = Config::default();
         assert_eq!(
             ModeDefaults::from_config(&config),
@@ -4518,10 +4528,11 @@ mod tests {
                 folder: MeetingMode::Assist
             }
         );
+        // The old keys no longer pick Notes: every meeting is Assist.
         config.meeting.quick_mode = "notes".to_owned();
-        config.meeting.folder_mode = "assist".to_owned();
+        config.meeting.folder_mode = "notes".to_owned();
         let defaults = ModeDefaults::from_config(&config);
-        assert_eq!(defaults.quick, MeetingMode::Notes);
+        assert_eq!(defaults.quick, MeetingMode::Assist);
         assert_eq!(defaults.folder, MeetingMode::Assist);
         // Unknown values are safe and fall back to Assist.
         config.meeting.quick_mode = "live".to_owned();

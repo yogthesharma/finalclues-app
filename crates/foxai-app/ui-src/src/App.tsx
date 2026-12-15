@@ -1,25 +1,26 @@
-import { motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef } from "react";
 
 import { cn } from "./lib/cn";
+import { crossfade } from "./lib/fluid";
 import { loadThemeFromConfig } from "./lib/theme";
-import { AppShell } from "./components/AppShell";
 import { BrandMark } from "./components/BrandMark";
 import { CallPrompt } from "./components/CallPrompt";
 import { CameraToast } from "./components/CameraToast";
 import { Cards } from "./components/Cards";
 import { ConnectPrompt } from "./components/ConnectPrompt";
+import { FluidPanel } from "./components/FluidPanel";
 import { MeetingRoute } from "./components/MeetingRoute";
 import { ModeToast } from "./components/ModeToast";
 import { ShareNotice } from "./components/ShareNotice";
 import { SharePrompt } from "./components/SharePrompt";
 import { SignedOutScreen } from "./components/SignedOutScreen";
+import { StartCard } from "./components/StartCard";
 import { StatusBar } from "./components/StatusBar";
 import {
   bootOverlay,
   liveMeeting,
   overlayDrag,
-  overlayFit,
   overlayRegions,
   overlayStore,
   useOverlay,
@@ -59,12 +60,14 @@ function pressingScrollbar(target: HTMLElement, event: MouseEvent): boolean {
  * (`overlay_state`) and then follows `overlay-state` events, so nothing emitted
  * while the page was still loading is lost.
  *
- * Three shapes, in order: a short splash until the first state arrives, the
- * sign-in screen while signed out, and the signed-in UI (the live meeting, or
- * the browsing shell).
+ * Four shapes, in order: a short splash until the first state arrives, the
+ * sign-in screen while signed out, the live meeting, and the home start screen
+ * (which grows into the links row and the settings in place). The home and
+ * settings routes share the one `StartCard`; only the meeting route takes the
+ * wide reading width.
  */
 export function App(): React.ReactElement {
-  const reduced = useReducedMotion();
+  const reduced = Boolean(useReducedMotion());
   const route = useOverlay((s) => s.route);
   const active = useOverlay((s) => s.active);
   const stealth = useOverlay((s) => s.overlay.stealth);
@@ -73,7 +76,9 @@ export function App(): React.ReactElement {
   const signedIn = useOverlay((s) => Boolean(s.overlay.signedIn));
   const connection = useOverlay((s) => s.overlay.connection);
   const booted = useOverlay((s) => s.booted);
-  const panelRef = useRef<HTMLDivElement>(null);
+  // Settings renders inside the home overlay now, so only a meeting is wide.
+  const compact = route !== "meeting";
+  const refreshRegions = useRef<() => void>(() => {});
 
   // Boot: wire the events and load the initial state + theme.
   useEffect(() => {
@@ -101,28 +106,19 @@ export function App(): React.ReactElement {
     document.documentElement.style.setProperty("--panel-alpha", `${percent}%`);
   }, [opacity]);
 
-  // The native window follows the panel's height (see windows::fit_overlay).
-  useEffect(() => {
-    const panel = panelRef.current;
-    if (!panel) return;
-    let fitted = 0;
-    const observer = new ResizeObserver(() => {
-      const height = Math.ceil(panel.getBoundingClientRect().height);
-      if (height === fitted) return;
-      fitted = height;
-      overlayFit(height);
-    });
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, []);
-
-  // Only controls and the shell take the mouse; the rest clicks through.
+  // Only controls and the panel take the mouse; the rest clicks through.
   //
   // The regions are re-sent on a short interval and, crucially, immediately
   // (next animation frame) after any store change that can move or resize a
-  // control: tab switches, board changes, panel clear/restore and notes. A
-  // click-through window that only updated on a timer would swallow the first
-  // click after such a change, so every region is padded by a few pixels too.
+  // control: tab switches, board changes, panel clear/restore and notes, and
+  // once the panel finished growing or shrinking. A click-through window that
+  // only updated on a timer would swallow the first click after such a change,
+  // so every region is padded by a few pixels too.
+  //
+  // The panel's own bounds are a region while it is not a live meeting: its
+  // blank space is the drag handle. During a resize the window is briefly
+  // larger than the panel; the transparent margin around it is not a region,
+  // so clicks there still reach the app behind the overlay.
   useEffect(() => {
     const PAD = 6;
     let sent = "";
@@ -147,6 +143,14 @@ export function App(): React.ReactElement {
           box.width + PAD * 2,
           box.height + PAD * 2,
         ]);
+      if (!liveMeeting(overlayStore.peek())) {
+        const panel = document
+          .getElementById("panel")
+          ?.getBoundingClientRect();
+        if (panel && panel.width > 0 && panel.height > 0) {
+          regions.unshift([panel.x, panel.y, panel.width, panel.height]);
+        }
+      }
       const next = JSON.stringify(regions);
       if (next === sent) return;
       sent = next;
@@ -157,6 +161,7 @@ export function App(): React.ReactElement {
       queued = true;
       requestAnimationFrame(report);
     };
+    refreshRegions.current = soon;
     const timer = window.setInterval(report, 100);
     const unsubscribeOverlay = overlayStore.subscribe(soon);
     const unsubscribeProject = projectStore.subscribe(soon);
@@ -227,54 +232,58 @@ export function App(): React.ReactElement {
     };
   }, []);
 
+  const fade = crossfade(reduced);
+  const view = !booted
+    ? "boot"
+    : !signedIn && connection !== "reconnecting"
+      ? "signed-out"
+      : route === "meeting"
+        ? "meeting"
+        : "home";
+
   return (
-    <div
-      id="panel"
-      ref={panelRef}
-      role="region"
-      aria-label="FinalClues"
-      className={cn(
-        "panel flex w-screen flex-col gap-2 overflow-hidden rounded-[16px] border border-border p-3 px-4 shadow-md",
-        active && "is-active",
-        stealth && live && "is-stealth",
-      )}
-      style={{ maxHeight: "var(--max-height, 720px)" }}
+    <FluidPanel
+      compact={compact}
+      className={cn(active && "is-active", stealth && live && "is-stealth")}
+      onSettled={() => refreshRegions.current()}
     >
-      {!booted ? (
-        <div className="flex min-h-[160px] flex-1 items-center justify-center text-primary">
-          <BrandMark className="h-8 w-10" />
-        </div>
-      ) : !signedIn && connection !== "reconnecting" ? (
-        <SignedOutScreen />
-      ) : route === "meeting" ? (
-        <>
-          <StatusBar />
-          <Cards />
-          <ModeToast />
-          <CameraToast />
-          <ShareNotice />
-          <CallPrompt />
-          <SharePrompt />
-          <ConnectPrompt />
-          <MeetingRoute />
-        </>
-      ) : (
-        <motion.div
-          key="shell"
-          initial={reduced ? false : { opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={reduced ? { duration: 0 } : { duration: 0.2, ease: "easeOut" }}
-          className="flex min-h-0 flex-col gap-2"
-        >
-          <Cards />
-          <ModeToast />
-          <ShareNotice />
-          <CallPrompt />
-          <SharePrompt />
-          <ConnectPrompt />
-          <AppShell />
-        </motion.div>
-      )}
-    </div>
+      <AnimatePresence initial={false} mode="popLayout">
+        {view === "boot" ? (
+          <motion.div
+            key="boot"
+            {...fade}
+            className="flex min-h-[160px] items-center justify-center text-primary"
+          >
+            <BrandMark className="h-8 w-10" />
+          </motion.div>
+        ) : view === "signed-out" ? (
+          <motion.div key="signed-out" {...fade}>
+            <SignedOutScreen />
+          </motion.div>
+        ) : view === "meeting" ? (
+          <motion.div key="meeting" {...fade} className="flex flex-col gap-2">
+            <StatusBar />
+            <Cards />
+            <ModeToast />
+            <CameraToast />
+            <ShareNotice />
+            <CallPrompt />
+            <SharePrompt />
+            <ConnectPrompt />
+            <MeetingRoute />
+          </motion.div>
+        ) : (
+          <motion.div key="home" {...fade} className="flex flex-col gap-2">
+            <Cards />
+            <ModeToast />
+            <ShareNotice />
+            <CallPrompt />
+            <SharePrompt />
+            <ConnectPrompt />
+            <StartCard />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </FluidPanel>
   );
 }

@@ -890,7 +890,6 @@
 
   .route-home,
   .folder-picker-list,
-  .settings-body,
   .shell-scroll,
   .drill-body {
     scrollbar-width: thin !important;
@@ -898,7 +897,6 @@
   }
   .route-home::-webkit-scrollbar,
   .folder-picker-list::-webkit-scrollbar,
-  .settings-body::-webkit-scrollbar,
   .shell-scroll::-webkit-scrollbar,
   .drill-body::-webkit-scrollbar {
     display: block;
@@ -906,7 +904,6 @@
   }
   .route-home::-webkit-scrollbar-thumb,
   .folder-picker-list::-webkit-scrollbar-thumb,
-  .settings-body::-webkit-scrollbar-thumb,
   .shell-scroll::-webkit-scrollbar-thumb,
   .drill-body::-webkit-scrollbar-thumb {
     border-radius: 999px;
@@ -914,10 +911,6 @@
   }
 
   /* ── Settings ──────────────────────────────────────────────────────────── */
-  .settings-body {
-    max-height: calc(var(--max-height, 720px) - 96px);
-    overflow-y: auto;
-  }
   .group-title {
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -1074,9 +1067,6 @@
   .tab-panel::-webkit-scrollbar {
     display: block;
     width: 8px;
-  }
-  .route-home {
-    max-height: calc(var(--max-height, 720px) - 96px);
   }
 }
 
