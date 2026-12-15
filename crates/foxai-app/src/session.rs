@@ -3613,16 +3613,29 @@ fn relative_to_folder(folder: &str, file: &str) -> String {
     }
     if !folder.is_empty()
         && let Some(rest) = file.strip_prefix(folder)
+        // Only at a path boundary: `/code/api2/x` is not inside `/code/api`.
+        && rest.starts_with('/')
     {
         let rest = rest.trim_start_matches('/');
         if !rest.is_empty() {
             return rest.to_owned();
         }
     }
-    if Path::new(&file).is_absolute() {
+    if looks_absolute(&file) {
         return file.rsplit('/').next().unwrap_or(file.as_str()).to_owned();
     }
     file
+}
+
+/// Whether a `/`-separated path is absolute on any OS (`/x`, `C:/x`, `//host/x`),
+/// so a file outside the project never leaks its directory on either platform.
+fn looks_absolute(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with('/')
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'/')
 }
 
 /// Replace the user's home prefix with `~` for display.
@@ -4905,6 +4918,19 @@ mod tests {
         assert_eq!(
             relative_to_folder("/Users/me/api", "/Users/me/secret/keys.txt"),
             "keys.txt"
+        );
+        // Outside the project on Windows too, and a sibling folder is outside.
+        assert_eq!(
+            relative_to_folder("C:/code/api", "D:\\keys\\id.txt"),
+            "id.txt"
+        );
+        assert_eq!(
+            relative_to_folder("/Users/me/api", "/Users/me/api2/x.py"),
+            "x.py"
+        );
+        assert_eq!(
+            relative_to_folder("/Users/me/api", "//host/share/a.txt"),
+            "a.txt"
         );
         // Windows separators are normalised.
         assert_eq!(
