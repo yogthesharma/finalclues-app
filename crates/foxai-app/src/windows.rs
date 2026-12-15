@@ -212,7 +212,7 @@ pub fn create_overlay(app: &AppHandle, config: &Config) -> tauri::Result<Webview
     }
     let bounds = overlay_bounds(app);
     let opacity = config.ui.opacity.clamp(0.1, 1.0);
-    let mut builder = WebviewWindowBuilder::new(app, OVERLAY, webview_url("overlay.html"))
+    let builder = WebviewWindowBuilder::new(app, OVERLAY, webview_url("overlay.html"))
         .title("FinalClues")
         .inner_size(bounds.width, bounds.height)
         .position(bounds.x, bounds.y)
@@ -243,9 +243,7 @@ pub fn create_overlay(app: &AppHandle, config: &Config) -> tauri::Result<Webview
     // otherwise swallows it to activate the window. Windows has no equivalent
     // and the wry API is macOS-only in effect, so it is gated here.
     #[cfg(target_os = "macos")]
-    {
-        builder = builder.accept_first_mouse(true);
-    }
+    let builder = builder.accept_first_mouse(true);
     let window = builder.build()?;
     // The pointer loop takes the mouse back over the controls.
     window.set_ignore_cursor_events(true)?;
