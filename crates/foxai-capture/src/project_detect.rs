@@ -461,7 +461,14 @@ pub fn decode_file_uri(uri: &str) -> Option<PathBuf> {
         let slash = rest.find('/')?;
         rest[slash..].to_owned()
     };
-    Some(PathBuf::from(percent_decode(&path)))
+    let decoded = percent_decode(&path);
+    // Windows: VS Code writes `file:///c%3A/Users/...`, which decodes to
+    // `/c:/Users/...`; the drive letter starts the real path.
+    let bytes = decoded.as_bytes();
+    if bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
+        return Some(PathBuf::from(&decoded[1..]));
+    }
+    Some(PathBuf::from(decoded))
 }
 
 /// Decode `%XX` escapes (invalid escapes are left as-is).
@@ -1320,6 +1327,26 @@ mod tests {
         assert!(split_file_and_line("12:13:14").0.is_none());
     }
 
+    /// The path part of a `file://` URI as VS Code writes it: forward slashes,
+    /// a leading `/` before a Windows drive, `:` and spaces escaped.
+    fn uri_path(path: &Path) -> String {
+        let text = path.to_string_lossy().replace('\\', "/");
+        let text = if text.starts_with('/') {
+            text
+        } else {
+            format!("/{text}")
+        };
+        text.replace(' ', "%20").replace(':', "%3A")
+    }
+
+    #[test]
+    fn a_vscode_windows_uri_keeps_its_drive_letter() {
+        assert_eq!(
+            decode_file_uri("file:///c%3A/Users/me/My%20Project"),
+            Some(PathBuf::from("c:/Users/me/My Project"))
+        );
+    }
+
     #[test]
     fn recent_folders_resolve_from_sample_editor_state() {
         let temp = tempfile::TempDir::new().expect("tempdir");
@@ -1337,7 +1364,7 @@ mod tests {
                 "lastActiveWindow": {{"folder": "file://{code}/api-server"}}
             }}
         }}"#,
-            code = home.join("Code").to_string_lossy().replace(' ', "%20")
+            code = uri_path(&home.join("Code"))
         );
         let entries = parse_vscode_storage(&storage);
         // The name resolves case-insensitively against the stored path.
