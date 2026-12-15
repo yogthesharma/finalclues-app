@@ -1,8 +1,8 @@
-# C11 — Telemetry: error reports (Sentry) and usage analytics (PostHog) (v2)
+# C11 — Telemetry: error reports (Sentry) and usage analytics (PostHog) (v3)
 
 Written 2026-12-14. v2 2026-12-15: `$ai_generation` from fox-api, `feature` on every
 `$ai_generation`, `project_tree_opened`, kill-switch flags (§7), desktop crash
-reporting (§8). Plans: `dev/plans/observability.md` and
+reporting (§8). v3 2026-12-15: launch additions (§9). Plans: `dev/plans/observability.md` and
 `dev/plans/observability-launch.md` in the workspace root.
 
 Every project sends **error reports to Sentry** and **usage events to PostHog**.
@@ -182,3 +182,51 @@ network call per request). The desktop app and the website never call PostHog fo
   sent to the same `fox-app` project. Both follow the `crash_reports` switch.
 - Release builds can be checked with `FOXAI_TEST_CRASH=panic` or `FOXAI_TEST_CRASH=native`
   at launch, honoured only when `crash_reports` is on.
+
+## 9. Launch additions (v3)
+
+Plan: `dev/plans/observability-launch.md` items 8–11. Everything below follows §1–§4:
+catalogued keys only, enums instead of free text, no content, no ids other than the
+account UUID.
+
+### 9.1 Sign-up source
+- `SOURCE` enum: `producthunt` `reddit` `x` `hn` `youtube` `newsletter` `other`.
+- fox-site reads `utm_source` on any page, lower-cases it, maps it to the enum (unknown
+  non-empty values → `other`; `twitter` → `x`; `hackernews`, `ycombinator` → `hn`) and
+  keeps it in `sessionStorage` (`fc_source`) for the visit. Nothing is written before
+  that tab is opened with a `utm_source`; no cookie.
+- When sign-in starts (email code request and the social-login start), fox-site sends it
+  as `source`: a JSON field on the email request, a `source` query parameter on the
+  social-login start URL.
+- fox-api accepts that optional `source`, keeps it only if it is in `SOURCE`, stores it in
+  the Django session, and puts it on `account_created` as `source` (absent when unknown).
+  It is never stored on the user.
+
+### 9.2 New events
+| Event | Sent by | Properties |
+|---|---|---|
+| `account_created` | fox-api | adds `source` (`SOURCE`, optional) |
+| `credits_exhausted` | fox-realtime | `feature` (`meeting`) — a session or turn refused because no credits are left |
+| `credits_exhausted` | fox-api | `feature` (`agent` \| `documents`) — only if fox-api refuses a request for lack of credits; otherwise not sent |
+| `checkout_failed` | fox-api | `provider` (`creem` \| `dodo`), `reason` (`payment_failed` \| `expired` \| `cancelled` \| `other`) — from the webhook path |
+| `upgrade_prompt_shown` | fox-app, fox-site | `surface` (app: `credits_card` \| `settings`; site: `dashboard_banner` \| `billing` \| `agent_quota` \| `pricing`) — once per surface per page load / app run |
+| `upgrade_clicked` | fox-app, fox-site | `surface` (same values) |
+| `onboarding_step` | fox-app | `step` (`signed_in` \| `permissions_granted` \| `first_meeting`) — each step at most once per install (remembered in config state) |
+| `stt_session` | fox-realtime | adds `cost_usd` (number, 4 decimals) = `duration_s` / 60 × `FOXAI_STT_PRICE_PER_MIN` (default 0.0) |
+
+### 9.3 Website analytics
+- posthog-js runs in **cookieless mode** (`cookieless_mode: "always"`), still
+  `persistence: "memory"`: the browser stores nothing, PostHog derives the daily anonymous
+  id on its server. After sign-in, `identify` with the account UUID as before.
+- Session replay sample rate 20 % and minimum duration 5 s for launch (pages as §6).
+- Events go through **`https://finalclues.com/ingest`**, a same-origin proxy in the site's
+  Cloudflare Worker that forwards `/ingest/static/*` to `us-assets.i.posthog.com` and the
+  rest of `/ingest/*` to `us.i.posthog.com`, passing the body through, dropping the
+  `cookie` header and adding no client IP header. posthog-js uses `api_host: "/ingest"`
+  and `ui_host: "https://us.posthog.com"`.
+
+### 9.4 Realtime traces per turn
+- No session-long Sentry transaction. One transaction `ws.turn` per answered turn (op
+  `ws.turn`), tagged with the session id, with child spans when the step happens:
+  `stt.final`, `retrieval`, `judge`, `llm.first_token`, `llm.done`.
+- Launch-week traces sample rate 0.05 (`FOXAI_SENTRY_TRACES_SAMPLE_RATE` default).
