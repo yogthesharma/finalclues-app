@@ -122,9 +122,14 @@ pub fn run() {
     // `tracing` layer (so `logging::init` can feed it), analytics the flush
     // loop below. Both are off when the build-time keys are empty.
     let startup_config = load_config();
+    // Native crashes (C11 §8) are captured by an out-of-process minidump
+    // reporter that `init_sentry` starts: it re-runs this executable, and that
+    // copy never returns from `init_sentry`. Code above runs in both processes.
     let _sentry_guard = telemetry::init_sentry(&startup_config);
     let _log_guard = logging::init();
     let telemetry = telemetry::init(&startup_config);
+    // Release-build check only; a normal launch has no `FOXAI_TEST_CRASH`.
+    telemetry::maybe_test_crash(&startup_config);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {

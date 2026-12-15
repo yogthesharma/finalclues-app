@@ -41,6 +41,8 @@ static SENTRY_ENABLED: AtomicBool = AtomicBool::new(false);
 static SENTRY_CLIENT: OnceLock<Option<Arc<sentry::Client>>> = OnceLock::new();
 /// Whether crash reports are currently on (checked by `before_send`).
 static CRASH_REPORTS: AtomicBool = AtomicBool::new(false);
+/// Scope tag that carries the crash-reports switch to the minidump reporter.
+const CRASH_REPORTS_TAG: &str = "foxai.crash_reports";
 
 /// Whether a Sentry client is installed.
 pub fn sentry_enabled() -> bool {
@@ -72,7 +74,28 @@ pub fn init_sentry(config: &Config) -> Option<sentry::ClientInitGuard> {
         .send_default_pii(false)
         .attach_stacktrace(true)
         .traces_sample_rate(0.0)
-        .before_send(|event| Some(scrub_event(event)));
+        // Release health (C11 §8): one application session per run, so Sentry
+        // can report crash-free users per `foxai-app@<version>`. Unbinding the
+        // client in `set_crash_reports(false)` stops session updates with it.
+        .auto_session_tracking(true)
+        .session_mode(sentry::SessionMode::Application)
+        .before_send(|event| {
+            // The crash reporter process can't see the app's switch: the app
+            // syncs it as this scope tag (see `set_crash_reports`).
+            if event.tags.get(CRASH_REPORTS_TAG).map(String::as_str) == Some("off") {
+                return None;
+            }
+            Some(scrub_event(event))
+        });
+    // Native crashes (C11 §8): a minidump reporter in a second process, started
+    // inside `sentry::init`. That process re-runs this executable and never
+    // returns from `sentry::init`. Only when crash reports are on at launch;
+    // turning them off later is synced to it as a tag (`set_crash_reports`).
+    let options = if config.telemetry.crash_reports {
+        options.add_integration(sentry::integrations::minidump::MinidumpIntegration::new())
+    } else {
+        options
+    };
 
     let guard = sentry::init((dsn, options));
     SENTRY_ENABLED.store(true, Ordering::Release);
@@ -83,9 +106,43 @@ pub fn init_sentry(config: &Config) -> Option<sentry::ClientInitGuard> {
     Some(guard)
 }
 
+/// Honour the release-build crash test trigger (C11 §8).
+///
+/// `FOXAI_TEST_CRASH=panic` panics after Sentry is initialised and
+/// `FOXAI_TEST_CRASH=native` aborts the process so the minidump reporter sees a
+/// real native crash. Both are ignored unless crash reports are on and a Sentry
+/// client is active; any other value is ignored too.
+pub fn maybe_test_crash(config: &Config) {
+    let Ok(kind) = std::env::var("FOXAI_TEST_CRASH") else {
+        return;
+    };
+    if !sentry_enabled() || !config.telemetry.crash_reports {
+        return;
+    }
+    match kind.as_str() {
+        "panic" => panic!("FOXAI_TEST_CRASH=panic (C11 §8 test trigger)"),
+        "native" => {
+            // A real native crash (SIGABRT): the minidump reporter captures it.
+            std::process::abort();
+        }
+        _ => {}
+    }
+}
+
 /// Turn crash reporting on or off immediately, binding or closing the client.
 pub fn set_crash_reports(on: bool) {
     CRASH_REPORTS.store(on, Ordering::Release);
+    // The minidump reporter runs in its own process with its own client: tell
+    // it through the integration's scope sync, so `before_send` there drops
+    // native crash reports while the switch is off.
+    sentry::with_integration(
+        |minidump: &sentry::integrations::minidump::MinidumpIntegration, _| {
+            minidump.set_tag(
+                CRASH_REPORTS_TAG.to_owned(),
+                if on { None } else { Some("off".to_owned()) },
+            );
+        },
+    );
     if let Some(Some(client)) = SENTRY_CLIENT.get() {
         if on {
             sentry::Hub::main().bind_client(Some(Arc::clone(client)));
@@ -100,12 +157,18 @@ pub fn sentry_set_user(id: Option<&str>) {
     if !sentry_enabled() {
         return;
     }
-    sentry::configure_scope(|scope| {
-        scope.set_user(id.map(|id| sentry::protocol::User {
-            id: Some(id.to_owned()),
-            ..Default::default()
-        }));
+    let user = id.map(|id| sentry::protocol::User {
+        id: Some(id.to_owned()),
+        ..Default::default()
     });
+    // The crash reporter process gets the same id, so native crashes count
+    // against the right user too.
+    sentry::with_integration(
+        |minidump: &sentry::integrations::minidump::MinidumpIntegration, _| {
+            minidump.set_user(user.clone());
+        },
+    );
+    sentry::configure_scope(|scope| scope.set_user(user));
 }
 
 /// Flush the Sentry client, best effort (called on quit).
@@ -122,6 +185,9 @@ fn scrub_event(mut event: sentry::protocol::Event<'static>) -> sentry::protocol:
     // locals, but drop a request if one ever appears.
     event.request = None;
     event.tags.clear();
+    // The machine's host name often carries the person's name ("Ana's
+    // MacBook"); Sentry would otherwise fill it in from the OS.
+    event.server_name = None;
 
     let home = core::home_dir()
         .map(|dir| dir.to_string_lossy().into_owned())
@@ -690,6 +756,16 @@ mod tests {
     }
 
     #[test]
+    fn catalog_accepts_project_tree_opened() {
+        // The Code tab emits this event; it carries no properties.
+        let filtered = filter_event("project_tree_opened", &[]).expect("catalog event");
+        assert!(filtered.is_empty());
+        let with_content = filter_event("project_tree_opened", &[("path", json!("/tmp/x"))])
+            .expect("catalog event");
+        assert!(with_content.is_empty());
+    }
+
+    #[test]
     fn empty_queue_cap_keeps_the_newest() {
         let telemetry = Telemetry::for_test("anon");
         for index in 0..(QUEUE_CAP + 75) {
@@ -792,8 +868,10 @@ mod tests {
             .data
             .insert("path".to_owned(), json!("/opt/secret/customer/out.csv"));
         event.breadcrumbs.values.push(breadcrumb);
+        event.server_name = Some("Anas-MacBook-Pro.local".into());
 
         let scrubbed = scrub_event(event);
+        assert!(scrubbed.server_name.is_none(), "the host name is dropped");
         assert_eq!(scrubbed.message.as_deref(), Some("failed to read <path>"));
         assert_eq!(
             scrubbed.exception.values[0].value.as_deref(),

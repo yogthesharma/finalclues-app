@@ -1,6 +1,9 @@
-# C11 — Telemetry: error reports (Sentry) and usage analytics (PostHog) (v1)
+# C11 — Telemetry: error reports (Sentry) and usage analytics (PostHog) (v2)
 
-Written 2026-12-14. Plan: `dev/plans/observability.md` in the workspace root.
+Written 2026-12-14. v2 2026-12-15: `$ai_generation` from fox-api, `feature` on every
+`$ai_generation`, `project_tree_opened`, kill-switch flags (§7), desktop crash
+reporting (§8). Plans: `dev/plans/observability.md` and
+`dev/plans/observability-launch.md` in the workspace root.
 
 Every project sends **error reports to Sentry** and **usage events to PostHog**.
 Both are off when their key is empty (tests, local dev, CI), and nothing is
@@ -99,16 +102,20 @@ latency `"<1s" "1-2s" "2-4s" "4-8s" "8s+"`; counts `"0" "1" "2-5" "6-20" "21-100
 | `refund_issued` | `product` |
 | `dispute_opened` | `product` |
 | `account_deleted` | — (sent before the PostHog person is deleted) |
+| `document_uploaded` | `kind`, `size_kb`, `scope` |
+| `document_deleted` | `scope` |
+| `$ai_generation` | as fox-realtime below, with `feature` (`agent` \| `digest` \| `folder_brief`) and `$ai_trace_id` = the agent request id or the meeting/folder id; no `answer_style` or `mode` |
 
 ### fox-realtime (server)
 | Event | Properties |
 |---|---|
-| `$ai_generation` | `$ai_model`, `$ai_provider` (`openrouter`), `$ai_latency` (seconds), `$ai_input_tokens`, `$ai_output_tokens`, `$ai_total_cost_usd`, `$ai_is_error`, `$ai_trace_id` (session id), `time_to_first_token_ms`, `answer_style`, `mode` |
+| `$ai_generation` | `$ai_model`, `$ai_provider` (`openrouter`), `$ai_latency` (seconds), `$ai_input_tokens`, `$ai_output_tokens`, `$ai_total_cost_usd`, `$ai_is_error`, `$ai_trace_id` (session id), `time_to_first_token_ms`, `answer_style`, `mode`, `feature` (`answer` \| `judge` \| `coach` \| `board` \| `window` \| `router` \| `memory` \| `chat` \| `guard` \| `debug`) |
 | `stt_session` | `model`, `language`, `duration_s`, `reconnects` |
 | `ws_session_ended` | `duration_s`, `close_code`, `answers` |
-| `board_updated` | `ops`, `blocks`, `boards` (counts only, never titles) |
 
-`$ai_generation` never carries `$ai_input` or `$ai_output_choices` (privacy mode).
+`$ai_generation` never carries `$ai_input` or `$ai_output_choices` (privacy mode),
+in any project. fox-realtime also sends `board_updated`, `coach_note`,
+`coach_screen_capture` and `topic_judged` (see its catalog module).
 
 ### fox-app (desktop, sent from Rust)
 | Event | Properties |
@@ -120,14 +127,10 @@ latency `"<1s" "1-2s" "2-4s" "4-8s" "8s+"`; counts `"0" "1" "2-5" "6-20" "21-100
 | `answer_shown` | `latency_bucket`, `answer_style` |
 | `shortcut_used` | `shortcut` |
 | `project_shared` | `confirmed`, `files_bucket` |
-| `project_connected` | `source` (`editor` \| `series` \| `screen` \| `manual`) |
-| `coach_note` | `severity`, `has_location` |
-| `coach_screen_capture` | `trigger` |
-| `manual_capture` | `source` (`camera_button`) |
-| `project_tree_opened` | — |
 | `update_installed` | `from_version`, `to_version` |
 | `setting_changed` | `setting` (key only, never the value) |
 | `telemetry_opted_out` | `kind` (`analytics` — sent once, just before stopping) |
+| `project_tree_opened` | — |
 
 ## 5. Configuration names
 
@@ -147,3 +150,35 @@ On: `/`, `/pricing`, `/download`, `/signin`, `/docs`, `/changelog`, legal pages.
 Off: `/dashboard`, `/settings`, `/account`, `/device`, `/notice` and everything
 under them. All inputs and all text in inputs masked. Sample rate 50%.
 Sentry replay is off everywhere.
+
+## 7. Kill-switch feature flags (PostHog, servers only)
+
+Flags are **off switches** for launch, evaluated only by fox-api and fox-realtime with
+PostHog **local evaluation** (definitions polled every 30 s, evaluated in memory, never a
+network call per request). The desktop app and the website never call PostHog for flags.
+
+| Flag key | Evaluated in | When off |
+|---|---|---|
+| `live-agent` | fox-realtime | the C15 topic judge does not run; sessions behave as before C15 |
+| `code-coach` | fox-realtime | the C14 coach does not start; no coach notes or captures |
+| `design-board` | fox-realtime | no C13 board operations are generated |
+| `memory-digests` | fox-api | digest and folder-brief tasks skip their LLM call (logged, retried by the next sweep) |
+| `answer-model` | fox-realtime | (payload flag) its JSON payload `{"model": "<id>"}` replaces the answer model, but only if that id is already one of the configured answer/fallback models; anything else is ignored |
+
+- Flags are evaluated globally (one fixed distinct id, `"fox-server"`), never with the
+  user's id, and send no `$feature_flag_called` events.
+- **Default on.** Unknown flag, PostHog unreachable, no key configured, or a flag not yet
+  loaded: the feature stays on and `answer-model` keeps the configured model.
+- Config: fox-api `POSTHOG_FEATURE_FLAGS_KEY`, fox-realtime
+  `FOXAI_POSTHOG_FEATURE_FLAGS_KEY` (the PostHog project's "Feature flags secure API key",
+  `phs_…`). Empty = flags off, everything on.
+
+## 8. Desktop crash reporting (fox-app)
+
+- The `sentry` crate is built with `debug-images` (so uploaded dSYM/PDB files match)
+  and `release-health`; `auto_session_tracking` is on with application session mode,
+  giving crash-free users per `foxai-app@<version>`.
+- Native crashes (segfault, abort) are caught by an out-of-process minidump reporter and
+  sent to the same `fox-app` project. Both follow the `crash_reports` switch.
+- Release builds can be checked with `FOXAI_TEST_CRASH=panic` or `FOXAI_TEST_CRASH=native`
+  at launch, honoured only when `crash_reports` is on.
