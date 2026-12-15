@@ -137,7 +137,7 @@ in any project. fox-realtime also sends `board_updated`, `coach_note`,
 | Project | Variables |
 |---|---|
 | fox-api | `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE` (default `0`; prod `0.05`), `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`, `POSTHOG_API_KEY`, `POSTHOG_HOST` (default `https://us.i.posthog.com`), `POSTHOG_PERSONAL_API_KEY` + `POSTHOG_PROJECT_ID` (person deletion) |
-| fox-realtime | `FOXAI_SENTRY_DSN`, `FOXAI_SENTRY_TRACES_SAMPLE_RATE` (default `0`; prod `0.1`), `FOXAI_SENTRY_ENVIRONMENT`, `FOXAI_SENTRY_RELEASE`, `FOXAI_POSTHOG_API_KEY`, `FOXAI_POSTHOG_HOST` |
+| fox-realtime | `FOXAI_SENTRY_DSN`, `FOXAI_SENTRY_TRACES_SAMPLE_RATE` (default `0.05`, §9.4), `FOXAI_SENTRY_ENVIRONMENT`, `FOXAI_SENTRY_RELEASE`, `FOXAI_POSTHOG_API_KEY`, `FOXAI_POSTHOG_HOST` |
 | fox-app | build-time `FOXAI_SENTRY_DSN`, `FOXAI_POSTHOG_API_KEY`, `FOXAI_POSTHOG_HOST` (`option_env!`, empty = off); CI secret `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` for symbol upload |
 | fox-site | build-time `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST`, `NEXT_PUBLIC_SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_ENVIRONMENT`; `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` for source maps |
 

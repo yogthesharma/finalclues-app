@@ -26,6 +26,8 @@ import {
   type StartStep,
 } from "../lib/startCard";
 import type { Connection } from "../lib/types";
+import { track } from "../lib/sentry";
+import { trackUpgradeClicked } from "../lib/upgrade";
 import {
   closeWindow,
   continueCall,
@@ -549,7 +551,10 @@ export function StartCard(): React.ReactElement {
                 variant="ghost"
                 size="sm"
                 className="gap-1 px-1.5 text-muted-foreground hover:text-foreground"
-                onClick={openBuyPage}
+                onClick={() => {
+                  trackUpgradeClicked("settings", track);
+                  openBuyPage();
+                }}
               >
                 <CreditCard size={12} strokeWidth={1.75} aria-hidden="true" />
                 Buy credits

@@ -163,6 +163,9 @@ pub const DESKTOP_EVENTS: &[(&str, &[&str])] = &[
     ("update_installed", &["from_version", "to_version"]),
     ("setting_changed", &["setting"]),
     ("telemetry_opted_out", &["kind"]),
+    ("upgrade_prompt_shown", &["surface"]),
+    ("upgrade_clicked", &["surface"]),
+    ("onboarding_step", &["step"]),
 ];
 
 /// The allowed property keys for a catalog event, or `None` when the event is
@@ -172,6 +175,33 @@ pub fn catalog_props(event: &str) -> Option<&'static [&'static str]> {
         .iter()
         .find(|(name, _)| *name == event)
         .map(|(_, props)| *props)
+}
+
+/// Enum-valued properties (C11 §9.2): event, property and the only values that
+/// may be sent. A value outside the enum (or a missing property) drops the
+/// whole event, so free text can never reach PostHog through one of these keys.
+pub const DESKTOP_ENUM_PROPERTIES: &[(&str, &str, &[&str])] = &[
+    (
+        "upgrade_prompt_shown",
+        "surface",
+        &["credits_card", "settings"],
+    ),
+    ("upgrade_clicked", "surface", &["credits_card", "settings"]),
+    (
+        "onboarding_step",
+        "step",
+        &["signed_in", "permissions_granted", "first_meeting"],
+    ),
+];
+
+/// The enum-valued properties of `event` and their allowed values.
+pub fn enum_properties(
+    event: &str,
+) -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
+    DESKTOP_ENUM_PROPERTIES
+        .iter()
+        .filter(move |(name, _, _)| *name == event)
+        .map(|(_, property, values)| (*property, *values))
 }
 
 /// Duration bucket (C11 §4): `<1m`, `1-5m`, `5-15m`, `15-30m`, `30-60m`, `60m+`.
@@ -459,7 +489,40 @@ mod tests {
         );
         assert_eq!(catalog_props("manual_capture"), Some(&["source"][..]));
         assert_eq!(catalog_props("project_tree_opened"), Some(&[][..]));
+        assert_eq!(
+            catalog_props("upgrade_prompt_shown"),
+            Some(&["surface"][..])
+        );
+        assert_eq!(catalog_props("upgrade_clicked"), Some(&["surface"][..]));
+        assert_eq!(catalog_props("onboarding_step"), Some(&["step"][..]));
         assert!(catalog_props("not_an_event").is_none());
+    }
+
+    #[test]
+    fn enum_properties_match_the_contract() {
+        let surfaces = enum_properties("upgrade_clicked").collect::<Vec<_>>();
+        assert_eq!(
+            surfaces,
+            vec![("surface", &["credits_card", "settings"][..])]
+        );
+        assert_eq!(
+            enum_properties("upgrade_prompt_shown").collect::<Vec<_>>(),
+            vec![("surface", &["credits_card", "settings"][..])]
+        );
+        let steps = enum_properties("onboarding_step").collect::<Vec<_>>();
+        assert_eq!(
+            steps,
+            vec![(
+                "step",
+                &["signed_in", "permissions_granted", "first_meeting"][..]
+            )]
+        );
+        // Every enum-valued property is a catalog property of its event.
+        for (event, property, _) in DESKTOP_ENUM_PROPERTIES {
+            let props = catalog_props(event).expect("the event is in the catalog");
+            assert!(props.contains(property), "{event}.{property}");
+        }
+        assert_eq!(enum_properties("meeting_started").count(), 0);
     }
 
     #[test]

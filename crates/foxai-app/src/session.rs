@@ -986,6 +986,9 @@ impl Session {
                 ("mode", serde_json::json!(plan.mode.as_str())),
             ],
         );
+        // The first meeting ever is an onboarding step (C11 §9.2), sent at
+        // most once per install.
+        crate::telemetry::track_onboarding_step(crate::telemetry::ONBOARDING_FIRST_MEETING);
         Ok(meeting)
     }
 
@@ -3087,7 +3090,11 @@ impl Session {
                 let mic_missing = session.config().voice.capture_mic
                     && permissions::microphone_status(&session.helper_path())
                         != Permission::Granted;
-                if mic_missing || permissions::screen_status() != Permission::Granted {
+                let screen = permissions::screen_status();
+                // Seen granted here for the first time? That is an onboarding
+                // step (C11 §9.2).
+                crate::telemetry::note_screen_permission(screen);
+                if mic_missing || screen != Permission::Granted {
                     session.show_permission_card();
                 }
             });

@@ -481,6 +481,9 @@ pub async fn account_sign_in(
                 // Bind the account id to Sentry and PostHog, then report once.
                 crate::telemetry::sync_identity(Some(&response.access_token));
                 crate::telemetry::track("signed_in", &[]);
+                // The install's first sign-in is also an onboarding step
+                // (C11 §9.2), sent at most once per install.
+                crate::telemetry::track_onboarding_step(crate::telemetry::ONBOARDING_SIGNED_IN);
                 // Keep the live session's in-memory configuration in step so it
                 // connects without waiting for a restart.
                 if let Some(session) = result_app.try_state::<Arc<Session>>() {
@@ -712,9 +715,13 @@ pub async fn permissions_check(
             Some("system-audio") => system_audio = permissions::test_system_audio(&helper),
             _ => {}
         }
+        let screen = permissions::screen_status();
+        // The first granted Screen Recording check is an onboarding step
+        // (C11 §9.2); the store makes every later poll silent.
+        crate::telemetry::note_screen_permission(screen);
         PermissionList {
             microphone: permissions::microphone_status(&helper),
-            screen: permissions::screen_status(),
+            screen,
             system_audio,
             permission_owner: platform::permission_owner_name(),
         }

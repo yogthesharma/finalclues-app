@@ -55,3 +55,17 @@ sign-in one `$identify` carries `$anon_distinct_id` and the person properties
 `app_version` and `os`. Analytics are sent only when the local `usage_analytics`
 switch is on, the build has a key, and the current token's `ua` claim is not
 `false`.
+
+## Launch events (C11 §9.2)
+
+- `upgrade_prompt_shown` / `upgrade_clicked` carry `surface` (`credits_card` or
+  `settings`). The UI calls `track` from `upgrade.ts`; the Rust client reports
+  the first `shown` per surface per app run and drops repeats.
+- `onboarding_step` carries `step` (`signed_in`, `permissions_granted`,
+  `first_meeting`). Steps already sent are remembered in
+  `<data dir>/onboarding.json` (a plain JSON list — never in `config.toml` or
+  the credentials file), so each goes out at most once per install.
+- Values outside a catalogued enum (and a missing enum property) drop the whole
+  event in `telemetry::filter_event`; there is no free-text path into these
+  keys.
+

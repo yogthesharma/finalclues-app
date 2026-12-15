@@ -17,6 +17,8 @@ import {
 } from "../lib/format";
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from "../lib/theme";
 import { playCue, setSoundsEnabled, useSoundsEnabled } from "../lib/sounds";
+import { track } from "../lib/sentry";
+import { trackUpgradeClicked, trackUpgradeShown } from "../lib/upgrade";
 import type { PermissionState } from "../lib/types";
 import {
   loadProjectStatus,
@@ -699,7 +701,10 @@ function AccountSection({
                     ? undefined
                     : "Set account.site_url to add credits"
                 }
-                onClick={openBuyPage}
+                onClick={() => {
+                  trackUpgradeClicked("settings", track);
+                  openBuyPage();
+                }}
               >
                 Add credits
               </Button>
@@ -875,6 +880,12 @@ export function SettingsRoute(): React.ReactElement {
       if (!settingsStore.peek().permissionBusy) void checkPermissions(null);
     }, 3000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  // The settings surface is open: its upgrade prompt is the "Buy credits"
+  // action in the expanded home (C11 §9.2), reported once per app run.
+  useEffect(() => {
+    trackUpgradeShown("settings", track);
   }, []);
 
   useEffect(() => {

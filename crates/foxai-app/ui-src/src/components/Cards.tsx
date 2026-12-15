@@ -18,6 +18,12 @@ import { useEffect, useRef, useState } from "react";
 import { copyToClipboard, invoke } from "../lib/bridge";
 import { cn } from "../lib/cn";
 import { prettyKeys } from "../lib/pretty";
+import { track } from "../lib/sentry";
+import {
+  cardUpgradeSurface,
+  trackUpgradeClicked,
+  trackUpgradeShown,
+} from "../lib/upgrade";
 import type {
   Card as CardData,
   CardKind,
@@ -311,6 +317,7 @@ function CardActions({
           <Button
             variant="primary"
             onClick={() => {
+              trackUpgradeClicked("credits_card", track);
               try {
                 openBuyPage();
               } catch (error) {
@@ -408,6 +415,12 @@ function EdgeCard({ card }: { card: CardData }): React.ReactElement {
   const state = useOverlay((s) => s);
   const meta = CARD_META[card.kind] ?? CARD_META.problem;
   const Icon = meta.icon;
+  // The out-of-credits card is an upgrade prompt (C11 §9.2): report it once per
+  // surface per app run (Rust dedupes across windows too).
+  useEffect(() => {
+    const surface = cardUpgradeSurface(card.kind);
+    if (surface) trackUpgradeShown(surface, track);
+  }, [card.kind]);
   const stealthHint =
     state.overlay.stealth &&
     card.kind !== "idle" &&

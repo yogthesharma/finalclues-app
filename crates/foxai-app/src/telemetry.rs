@@ -15,7 +15,7 @@
 //! Nothing here ever blocks a user action: sends happen in the background and
 //! their errors are logged and forgotten. No user content is ever read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -313,6 +313,89 @@ fn state_path() -> Option<PathBuf> {
         .map(|dir| dir.join("telemetry.json"))
 }
 
+/// The onboarding steps of C11 §9.2, each sent at most once per install.
+pub const ONBOARDING_SIGNED_IN: &str = "signed_in";
+/// The macOS Screen Recording permission was seen granted.
+pub const ONBOARDING_PERMISSIONS_GRANTED: &str = "permissions_granted";
+/// The first meeting started.
+pub const ONBOARDING_FIRST_MEETING: &str = "first_meeting";
+
+/// Path of the onboarding state: a small JSON file in the app data directory,
+/// next to `telemetry.json` — never in `config.toml` or the credentials file.
+fn onboarding_path() -> Option<PathBuf> {
+    foxai_core::paths::data_dir()
+        .ok()
+        .map(|dir| dir.join("onboarding.json"))
+}
+
+/// The on-disk onboarding state: the steps already sent for this install.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct OnboardingState {
+    #[serde(default)]
+    steps: Vec<String>,
+}
+
+/// Remembers which onboarding steps this install already sent (C11 §9.2).
+///
+/// A step is written to the state file when it is first sent; a second process
+/// (the next app run) reads it back and stays quiet. Without a resolvable data
+/// directory the store still dedupes, in memory only.
+#[derive(Debug)]
+pub struct OnboardingStore {
+    path: Option<PathBuf>,
+    /// Steps already sent this run, so the file is read at most once per step.
+    sent: Mutex<BTreeSet<String>>,
+}
+
+impl OnboardingStore {
+    /// A store writing to `path` (in memory only when `None`).
+    pub fn new(path: Option<PathBuf>) -> Self {
+        Self {
+            path,
+            sent: Mutex::new(BTreeSet::new()),
+        }
+    }
+
+    fn load(&self) -> OnboardingState {
+        self.path
+            .as_ref()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, state: &OnboardingState) {
+        let Some(path) = self.path.as_ref() else {
+            return;
+        };
+        if let Some(parent) = path.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            return;
+        }
+        if let Ok(text) = serde_json::to_string(state) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+
+    /// Record `step`. True only the first time this install sends it.
+    pub fn mark_once(&self, step: &str) -> bool {
+        let mut sent = self.sent.lock().expect("onboarding mutex is not poisoned");
+        if sent.contains(step) {
+            return false;
+        }
+        let mut state = self.load();
+        if state.steps.iter().any(|done| done == step) {
+            sent.insert(step.to_owned());
+            return false;
+        }
+        state.steps.push(step.to_owned());
+        self.save(&state);
+        sent.insert(step.to_owned());
+        true
+    }
+}
+
 /// The PostHog client. Cheap when telemetry is off: `capture` is a no-op.
 pub struct Telemetry {
     key: String,
@@ -326,6 +409,11 @@ pub struct Telemetry {
     distinct: Mutex<String>,
     anon_id: String,
     env: &'static str,
+    /// Surfaces whose upgrade prompt was already reported in this app run
+    /// (C11 §9.2: once per surface per run).
+    shown_prompts: Mutex<BTreeSet<String>>,
+    /// The steps already sent for this install.
+    onboarding: OnboardingStore,
 }
 
 impl Telemetry {
@@ -363,11 +451,18 @@ impl Telemetry {
             distinct: Mutex::new(anon_id.clone()),
             anon_id,
             env: core::environment(),
+            shown_prompts: Mutex::new(BTreeSet::new()),
+            onboarding: OnboardingStore::new(onboarding_path()),
         }
     }
 
     #[cfg(test)]
     fn for_test(anon_id: &str) -> Self {
+        Self::for_test_with(anon_id, OnboardingStore::new(None))
+    }
+
+    #[cfg(test)]
+    fn for_test_with(anon_id: &str, onboarding: OnboardingStore) -> Self {
         Self {
             key: "test-key".to_owned(),
             host: core::DEFAULT_POSTHOG_HOST.to_owned(),
@@ -378,6 +473,8 @@ impl Telemetry {
             distinct: Mutex::new(anon_id.to_owned()),
             anon_id: anon_id.to_owned(),
             env: "development",
+            shown_prompts: Mutex::new(BTreeSet::new()),
+            onboarding,
         }
     }
 
@@ -473,7 +570,34 @@ impl Telemetry {
         let Some(props) = filter_event(event, props) else {
             return;
         };
+        if !self.first_time(event, &props) {
+            return;
+        }
         self.enqueue(self.make_event(event, props));
+    }
+
+    /// The repeat limit of the two §9.2 events: `upgrade_prompt_shown` once per
+    /// surface per run, `onboarding_step` once per install. Everything else may
+    /// repeat freely.
+    fn first_time(&self, event: &str, props: &BTreeMap<String, Value>) -> bool {
+        match event {
+            "upgrade_prompt_shown" => {
+                let Some(surface) = props.get("surface").and_then(Value::as_str) else {
+                    return false;
+                };
+                self.shown_prompts
+                    .lock()
+                    .expect("shown-prompt mutex is not poisoned")
+                    .insert(surface.to_owned())
+            }
+            "onboarding_step" => {
+                let Some(step) = props.get("step").and_then(Value::as_str) else {
+                    return false;
+                };
+                self.onboarding.mark_once(step)
+            }
+            _ => true,
+        }
     }
 
     fn make_event(&self, event: &str, props: BTreeMap<String, Value>) -> Value {
@@ -534,7 +658,9 @@ impl Telemetry {
 /// Keep only catalog events with catalog properties.
 ///
 /// Returns `None` for an event outside the catalog; unknown properties are
-/// dropped (a warning in dev, silent in release).
+/// dropped (a warning in dev, silent in release). An enum-valued property with
+/// a value outside its enum — or missing altogether — drops the whole event
+/// (C11 §9.2).
 pub fn filter_event(event: &str, props: &[(&str, Value)]) -> Option<BTreeMap<String, Value>> {
     let allowed = core::catalog_props(event)?;
     let mut out = BTreeMap::new();
@@ -547,6 +673,19 @@ pub fn filter_event(event: &str, props: &[(&str, Value)]) -> Option<BTreeMap<Str
                 property = key,
                 "dropping property outside the C11 catalog"
             );
+        }
+    }
+    for (property, values) in core::enum_properties(event) {
+        let value = out.get(property).and_then(Value::as_str);
+        if !value.is_some_and(|value| values.contains(&value)) {
+            if cfg!(debug_assertions) {
+                tracing::warn!(
+                    event,
+                    property,
+                    "dropping an event with a value outside the C11 enum"
+                );
+            }
+            return None;
         }
     }
     Some(out)
@@ -638,6 +777,22 @@ pub fn track_value(event: &str, props: Option<Value>) {
         .map(|(key, value)| (key.as_str(), value.clone()))
         .collect();
     telemetry.capture(event, &pairs);
+}
+
+/// Record one onboarding step (C11 §9.2), sent at most once per install.
+pub fn track_onboarding_step(step: &str) {
+    track("onboarding_step", &[("step", json!(step))]);
+}
+
+/// Record `permissions_granted` the first time the macOS Screen Recording
+/// permission is seen granted (C11 §9.2).
+///
+/// macOS only: elsewhere there is no capture permission to grant, so the step
+/// would not say anything about the user.
+pub fn note_screen_permission(screen: foxai_capture::permissions::Permission) {
+    if cfg!(target_os = "macos") && screen == foxai_capture::permissions::Permission::Granted {
+        track_onboarding_step(ONBOARDING_PERMISSIONS_GRANTED);
+    }
 }
 
 /// Apply a token's identity to Sentry and PostHog (`None` on sign-out).
@@ -763,6 +918,130 @@ mod tests {
         let with_content = filter_event("project_tree_opened", &[("path", json!("/tmp/x"))])
             .expect("catalog event");
         assert!(with_content.is_empty());
+    }
+
+    #[test]
+    fn catalog_accepts_the_upgrade_and_onboarding_events() {
+        let clicked = filter_event(
+            "upgrade_clicked",
+            &[("surface", json!("credits_card")), ("title", json!("Buy"))],
+        )
+        .expect("catalog event");
+        assert_eq!(clicked.get("surface"), Some(&json!("credits_card")));
+        assert!(!clicked.contains_key("title"));
+
+        let shown = filter_event("upgrade_prompt_shown", &[("surface", json!("settings"))])
+            .expect("catalog event");
+        assert_eq!(shown.get("surface"), Some(&json!("settings")));
+
+        let step = filter_event("onboarding_step", &[("step", json!("first_meeting"))])
+            .expect("catalog event");
+        assert_eq!(step.get("step"), Some(&json!("first_meeting")));
+    }
+
+    #[test]
+    fn catalog_drops_values_outside_an_enum() {
+        // Website-only surfaces are not app surfaces.
+        assert!(filter_event("upgrade_clicked", &[("surface", json!("pricing"))]).is_none());
+        assert!(
+            filter_event(
+                "upgrade_prompt_shown",
+                &[("surface", json!("dashboard_banner"))]
+            )
+            .is_none()
+        );
+        // A value that is not a string, and free text, are refused.
+        assert!(filter_event("onboarding_step", &[("step", json!(3))]).is_none());
+        assert!(filter_event("onboarding_step", &[("step", json!("signed in"))]).is_none());
+        // The enum property is required: without it the event means nothing.
+        assert!(filter_event("upgrade_prompt_shown", &[]).is_none());
+        assert!(filter_event("upgrade_clicked", &[]).is_none());
+        assert!(filter_event("onboarding_step", &[]).is_none());
+    }
+
+    #[test]
+    fn upgrade_prompt_shown_is_once_per_surface_per_run() {
+        let telemetry = Telemetry::for_test("anon");
+        for _ in 0..3 {
+            telemetry.capture("upgrade_prompt_shown", &[("surface", json!("settings"))]);
+        }
+        telemetry.capture(
+            "upgrade_prompt_shown",
+            &[("surface", json!("credits_card"))],
+        );
+        telemetry.capture(
+            "upgrade_prompt_shown",
+            &[("surface", json!("credits_card"))],
+        );
+        // A click is reported every time.
+        telemetry.capture("upgrade_clicked", &[("surface", json!("settings"))]);
+        telemetry.capture("upgrade_clicked", &[("surface", json!("settings"))]);
+        let queue = telemetry.queue.lock().unwrap();
+        let names: Vec<&str> = queue
+            .iter()
+            .map(|event| event["event"].as_str().expect("event name"))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "upgrade_prompt_shown",
+                "upgrade_prompt_shown",
+                "upgrade_clicked",
+                "upgrade_clicked",
+            ]
+        );
+        assert_eq!(queue[0]["properties"]["surface"], json!("settings"));
+        assert_eq!(queue[1]["properties"]["surface"], json!("credits_card"));
+    }
+
+    #[test]
+    fn onboarding_steps_are_remembered_in_the_state_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("onboarding.json");
+        let store = OnboardingStore::new(Some(path.clone()));
+        assert!(store.mark_once(ONBOARDING_SIGNED_IN));
+        assert!(!store.mark_once(ONBOARDING_SIGNED_IN));
+        assert!(store.mark_once(ONBOARDING_FIRST_MEETING));
+        assert!(!store.mark_once(ONBOARDING_FIRST_MEETING));
+
+        // The next app run reads the file and remembers both steps.
+        let next_run = OnboardingStore::new(Some(path.clone()));
+        assert!(!next_run.mark_once(ONBOARDING_SIGNED_IN));
+        assert!(!next_run.mark_once(ONBOARDING_FIRST_MEETING));
+        assert!(next_run.mark_once(ONBOARDING_PERMISSIONS_GRANTED));
+    }
+
+    #[test]
+    fn onboarding_step_is_sent_once_per_install() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("onboarding.json");
+        let telemetry = Telemetry::for_test_with("anon", OnboardingStore::new(Some(path.clone())));
+        telemetry.capture("onboarding_step", &[("step", json!("permissions_granted"))]);
+        telemetry.capture("onboarding_step", &[("step", json!("permissions_granted"))]);
+        assert_eq!(telemetry.queue.lock().unwrap().len(), 1);
+
+        // A later run with the same data directory stays quiet.
+        let next_run = Telemetry::for_test_with("anon", OnboardingStore::new(Some(path)));
+        next_run.capture("onboarding_step", &[("step", json!("permissions_granted"))]);
+        assert!(next_run.queue.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_step_outside_the_enum_is_not_remembered() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("onboarding.json");
+        let telemetry = Telemetry::for_test_with("anon", OnboardingStore::new(Some(path.clone())));
+        telemetry.capture("onboarding_step", &[("step", json!("signed-in"))]);
+        assert!(telemetry.queue.lock().unwrap().is_empty());
+        // Nothing was recorded, so the real step still goes out.
+        assert!(OnboardingStore::new(Some(path)).mark_once(ONBOARDING_SIGNED_IN));
+    }
+
+    #[test]
+    fn an_onboarding_store_without_a_path_still_dedupes_in_memory() {
+        let store = OnboardingStore::new(None);
+        assert!(store.mark_once(ONBOARDING_SIGNED_IN));
+        assert!(!store.mark_once(ONBOARDING_SIGNED_IN));
     }
 
     #[test]
