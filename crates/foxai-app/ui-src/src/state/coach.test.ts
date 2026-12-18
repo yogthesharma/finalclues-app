@@ -22,7 +22,7 @@ describe("coach notes", () => {
   it("puts the newest note first", () => {
     let notes: CoachNote[] = [];
     notes = applyCoachNote(notes, NOTE);
-    notes = applyCoachNote(notes, { ...NOTE, id: "n8", title: "Add an index", severity: "next" });
+    notes = applyCoachNote(notes, { ...NOTE, id: "n8", title: "Test fails", severity: "error" });
     expect(notes.map((note) => note.id)).toEqual(["n8", "n7"]);
     expect(noteLocation(notes[1])).toBe("src/api/list.py:58");
     expect(openCoachNotes(notes)).toBe(2);
@@ -37,9 +37,23 @@ describe("coach notes", () => {
     expect(openCoachNotes(notes)).toBe(0);
   });
 
-  it("normalizes severity and optional location", () => {
-    const notes = applyCoachNote([], { id: "n1", severity: "future", title: "x", markdown: "y" });
-    expect(notes[0].severity).toBe("tip");
+  it("drops next steps, tips and unknown severities", () => {
+    for (const severity of ["next", "tip", "future"]) {
+      expect(applyCoachNote([], { id: "n1", severity, title: "x", markdown: "y" })).toEqual([]);
+    }
+  });
+
+  it("keeps the fixed code and normalizes the optional location", () => {
+    const notes = applyCoachNote([], {
+      id: "n1",
+      severity: "error",
+      title: "x",
+      markdown: "y",
+      code: "x = 1",
+      lang: "python",
+    });
+    expect(notes[0].code).toBe("x = 1");
+    expect(notes[0].lang).toBe("python");
     expect(notes[0].path).toBe("");
     expect(notes[0].line).toBe(0);
     expect(noteLocation(notes[0])).toBe("");

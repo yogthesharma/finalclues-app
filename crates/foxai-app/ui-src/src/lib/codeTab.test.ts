@@ -24,6 +24,8 @@ function note(overrides: Partial<CoachNote> = {}): CoachNote {
     path: "",
     line: 0,
     markdown: "",
+    code: "",
+    lang: "",
     resolved: false,
     ...overrides,
   };

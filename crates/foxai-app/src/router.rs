@@ -178,6 +178,8 @@ impl FrameRouter {
                         "path": frame.path,
                         "line": frame.line,
                         "markdown": frame.markdown,
+                        "code": frame.code,
+                        "lang": frame.lang,
                     }),
                 );
             }
@@ -1232,7 +1234,8 @@ mod tests {
         route(
             json!({"type": "coach.note", "id": "n7", "severity": "bug",
                    "title": "Off-by-one", "path": "src/list.py", "line": 58,
-                   "markdown": "Fix it."}),
+                   "markdown": "Fix it.",
+                   "code": "for i in range(len(items)):", "lang": "python"}),
             &mut router,
             &emitter,
         );
@@ -1241,6 +1244,8 @@ mod tests {
         assert_eq!(note.2["severity"], "bug");
         assert_eq!(note.2["path"], "src/list.py");
         assert_eq!(note.2["line"], 58);
+        assert_eq!(note.2["code"], "for i in range(len(items)):");
+        assert_eq!(note.2["lang"], "python");
 
         route(
             json!({"type": "coach.resolved", "id": "n7"}),

@@ -42,6 +42,18 @@ import {
   windowFocusTab,
   type FocusRequest,
 } from "./focus";
+import {
+  activeContent,
+  applyCoachFix,
+  applyParsed,
+  emptyItems,
+  extractItems,
+  selectItem as selectItemIn,
+  selectVersion as selectVersionIn,
+  stepItem,
+  stepVersion,
+  type ItemsState,
+} from "./items";
 import { applyPanelHistory, type PanelHistoryItem } from "./panel";
 import {
   applyProjectActiveFile,
@@ -134,6 +146,8 @@ export interface OverlayStoreState {
   board: BoardState;
   /** Coach notes for the Code tab (C14), newest first. */
   coachNotes: CoachNote[];
+  /** The Code tab's on-screen items and their versions (whole meeting). */
+  items: ItemsState;
   /** Archived panel topics, newest first (C15 §1). */
   panelHistory: PanelHistoryItem[];
   /** True after `panel.clear`, until the next answer fills the panel. */
@@ -227,6 +241,7 @@ export const overlayStore = createStore<OverlayStoreState>({
   pendingFocus: "",
   board: EMPTY_BOARD_STATE,
   coachNotes: [],
+  items: emptyItems(),
   panelHistory: [],
   panelCleared: false,
   focusTab: null,
@@ -285,7 +300,12 @@ export function tabHasContent(
   if (state.panelCleared) return false;
   if (name === "design") return activeBoard(state.board) !== null;
   if (name === "code")
-    return state.coachNotes.length > 0 || Boolean(state.overlay.shared);
+    return (
+      state.items.items.length > 0 ||
+      state.coachNotes.length > 0 ||
+      Boolean(state.overlay.shared) ||
+      tabText(state.tabs.code).trim().length > 0
+    );
   return tabText(state.tabs[name]).trim().length > 0;
 }
 
@@ -936,6 +956,7 @@ export function resetSession(): void {
     pendingFocus: "",
     board: EMPTY_BOARD_STATE,
     coachNotes: [],
+    items: emptyItems(),
     panelHistory: [],
     panelCleared: false,
     focusTab: null,
@@ -1022,22 +1043,59 @@ function scrollCurrent(message: ScrollPayload | undefined): void {
     return;
   }
   const state = overlayStore.peek();
-  let target: HTMLElement | null = null;
-  if (state.route === "meeting") {
-    const panel = document.querySelector<HTMLElement>(
-      `#tab-${state.activeTab}:not([hidden])`,
-    );
-    target =
-      panel ??
-      document.querySelector<HTMLElement>("#say:not([hidden])") ??
-      document.querySelector<HTMLElement>("#heard:not([hidden])");
-  }
+  if (state.route !== "meeting") return;
+  const dy = Number(message.dy) || 0;
+  const dx = Number(message.dx) || 0;
+  if (!dy && !dx) return;
+  const panel = document.querySelector<HTMLElement>(
+    `#tab-${state.activeTab}:not([hidden])`,
+  );
+  const candidates = [
+    ...(panel ? [panel, ...panel.querySelectorAll<HTMLElement>("[data-scroll]")] : []),
+    ...["#say", "#heard"].flatMap((selector) => {
+      const el = document.querySelector<HTMLElement>(`${selector}:not([hidden])`);
+      return el ? [el] : [];
+    }),
+  ];
+  const target = scrollTarget(candidates, dy !== 0 ? "y" : "x");
   if (!target) return;
   target.scrollBy({
-    top: Number(message.dy) || 0,
-    left: Number(message.dx) || 0,
+    top: scrollStep(dy, target.clientHeight),
+    left: scrollStep(dx, target.clientWidth),
     behavior: "auto",
   });
+}
+
+/**
+ * The box a scroll shortcut moves: the innermost visible one in the active tab
+ * that can scroll on that axis (a file preview or the items body inside a tab
+ * that itself never scrolls), else the tab itself, then the spoken answer.
+ */
+export function scrollTarget(
+  candidates: HTMLElement[],
+  axis: "x" | "y",
+): HTMLElement | null {
+  const canScroll = (el: HTMLElement) =>
+    !el.hidden &&
+    el.offsetParent !== null &&
+    (axis === "y"
+      ? el.scrollHeight > el.clientHeight + 1
+      : el.scrollWidth > el.clientWidth + 1);
+  const scrollable = candidates.filter(canScroll);
+  // Inside the tab, a deeper box wins; the tab comes first in the list, so the
+  // last scrollable entry that sits inside the tab is the deepest one.
+  const panel = candidates[0];
+  const inner = scrollable.filter(
+    (el) => el !== panel && panel?.contains(el),
+  );
+  if (inner.length) return inner[inner.length - 1];
+  return scrollable[0] ?? null;
+}
+
+/** The Rust side sends ±40px a press; move most of a screen instead. */
+export function scrollStep(delta: number, size: number): number {
+  if (!delta) return 0;
+  return Math.sign(delta) * Math.max(80, Math.round(0.8 * size));
 }
 
 // ── Overlay state ──────────────────────────────────────────────────────────
@@ -1179,7 +1237,19 @@ export function runCommand(name: string | undefined): void {
       /^(Done|Dismiss|Cancel|Hide)$/.test(el.textContent?.trim() ?? ""),
     );
     close?.click();
+  } else if (name === "item_next" || name === "item_prev") {
+    itemStep(name === "item_next" ? 1 : -1);
+  } else if (name === "version_next" || name === "version_prev") {
+    versionStep(name === "version_next" ? 1 : -1);
   } else if (name === "copy") {
+    const shown =
+      state.activeTab === "code" && state.items.items.length > 0
+        ? activeContent(state.items)
+        : "";
+    if (shown) {
+      copyText(shown);
+      return;
+    }
     const code =
       state.activeTab === "code"
         ? document.querySelector<HTMLElement>("#tab-code pre code")
@@ -1195,11 +1265,51 @@ export function runCommand(name: string | undefined): void {
 
 /** A `coach-note`: a new note in the Code tab; it never steals focus. */
 export function applyCoachNoteFrame(payload: CoachNotePayload): void {
-  set((state) => ({
-    ...state,
-    coachNotes: applyCoachNote(state.coachNotes, payload),
-    coachReviewAt: Date.now(),
-  }));
+  set((state) => {
+    // A note with corrected code is a new version of that file's fix item; a
+    // note without code stays a one-line note.
+    const items = applyCoachFix(state.items, payload, Date.now());
+    return {
+      ...state,
+      coachNotes: applyCoachNote(state.coachNotes, payload),
+      items,
+      coachReviewAt: Date.now(),
+    };
+  });
+}
+
+// ── Code items (versions per file or snippet) ─────────────────────────────
+
+function withItems(
+  update: (items: ItemsState) => ItemsState,
+  showCode = true,
+): void {
+  set((state) => {
+    const items = update(state.items);
+    if (items === state.items) return state;
+    const next = { ...state, items };
+    return showCode && state.activeTab !== "code"
+      ? requestTabFocus(next, "code")
+      : next;
+  });
+}
+
+/** Next (1) or previous (-1) file or snippet in the Code tab. */
+export function itemStep(dir: 1 | -1): void {
+  withItems((items) => stepItem(items, dir));
+}
+
+/** Newer (1) or older (-1) version of the shown file or snippet. */
+export function versionStep(dir: 1 | -1): void {
+  withItems((items) => stepVersion(items, dir));
+}
+
+export function selectItem(key: string): void {
+  withItems((items) => selectItemIn(items, key), false);
+}
+
+export function selectVersion(key: string, index: number): void {
+  withItems((items) => selectVersionIn(items, key, index), false);
 }
 
 /** A `board.snapshot`: the server's full board list (a restore refills it). */
@@ -1343,9 +1453,20 @@ export function applyWindowResponse(payload: WindowPayload | undefined): void {
       section = Number(paged[3]) - 1;
       content = paged[1] + content.slice(paged[0].length).replace(/^\n+/, "");
     }
+    const isError = Boolean(
+      (payload.metadata as { isError?: unknown } | undefined)?.isError,
+    );
+    const view = String(payload.view ?? "").trim().toLowerCase();
+    // A code answer is only what goes on screen: each named block is an item,
+    // and a block that comes back changed becomes its next version.
+    const items =
+      view === "code" && !isError
+        ? applyParsed(s.items, extractItems(content), Date.now())
+        : s.items;
     return {
       ...s,
       panelCleared: false,
+      items,
       tabs: {
         ...s.tabs,
         [name]: {

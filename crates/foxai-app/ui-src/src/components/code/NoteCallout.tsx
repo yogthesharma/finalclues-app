@@ -13,8 +13,6 @@ const SEVERITY: Record<
 > = {
   bug: { label: "Bug", dot: "bg-destructive" },
   error: { label: "Error", dot: "bg-warning" },
-  next: { label: "Next", dot: "bg-info" },
-  tip: { label: "Tip", dot: "bg-muted-foreground" },
 };
 
 /**

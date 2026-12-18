@@ -110,6 +110,26 @@ pub const SHORTCUTS: &[(&str, &str, &str)] = &[
         "Toggle between the project and single-file views",
     ),
     (
+        "shortcuts.version_prev",
+        "Ctrl+Alt+BracketLeft",
+        "Show the previous version of this code",
+    ),
+    (
+        "shortcuts.version_next",
+        "Ctrl+Alt+BracketRight",
+        "Show the next version of this code",
+    ),
+    (
+        "shortcuts.item_prev",
+        "Ctrl+Alt+J",
+        "Show the previous file or snippet",
+    ),
+    (
+        "shortcuts.item_next",
+        "Ctrl+Alt+K",
+        "Show the next file or snippet",
+    ),
+    (
         "shortcuts.undo",
         "Ctrl+Alt+Z",
         "Undo the last answer in the primary window",
@@ -1034,6 +1054,10 @@ project_next = "Ctrl+Alt+Period"
 project_prev = "Ctrl+Alt+Comma"
 project_parent = "Ctrl+Alt+Slash"
 project_toggle_mode = "Ctrl+Alt+F"
+version_prev = "Ctrl+Alt+BracketLeft"
+version_next = "Ctrl+Alt+BracketRight"
+item_prev = "Ctrl+Alt+J"
+item_next = "Ctrl+Alt+K"
 undo = "Ctrl+Alt+Z"
 scroll_up = "Ctrl+Alt+Up"
 scroll_down = "Ctrl+Alt+Down"
@@ -1227,6 +1251,33 @@ mod tests {
     fn default_config_matches_typed_defaults() {
         let file = ConfigFile::from_text("config.toml", "").expect("empty config parses");
         assert_eq!(file.config().expect("defaults"), Config::default());
+    }
+
+    #[test]
+    fn existing_files_get_new_shortcut_defaults() {
+        // A config written before the item/version shortcuts existed has no
+        // such keys; loading it fills them in from the defaults table.
+        let old = "[shortcuts]\ncopy = \"Ctrl+Alt+C\"\n";
+        let file = ConfigFile::from_text("config.toml", old).expect("parse");
+        let config = file.config().expect("defaults");
+        assert_eq!(
+            config.shortcuts.get("version_prev").map(String::as_str),
+            Some("Ctrl+Alt+BracketLeft")
+        );
+        assert_eq!(
+            config.shortcuts.get("version_next").map(String::as_str),
+            Some("Ctrl+Alt+BracketRight")
+        );
+        assert_eq!(
+            config.shortcuts.get("item_prev").map(String::as_str),
+            Some("Ctrl+Alt+J")
+        );
+        assert_eq!(
+            config.shortcuts.get("item_next").map(String::as_str),
+            Some("Ctrl+Alt+K")
+        );
+        // An explicit value still wins.
+        assert_eq!(file.get("shortcuts.copy").expect("get"), "Ctrl+Alt+C");
     }
 
     #[test]

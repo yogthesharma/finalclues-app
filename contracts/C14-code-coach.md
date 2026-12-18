@@ -1,7 +1,7 @@
 # C14 — Code coach (v1)
 
 During a coding session the assistant watches the user's project and screen
-and **tells** the user what is wrong and what to do next. It never edits
+and **tells** the user what is wrong, with the corrected code. It never edits
 files, never runs commands, never writes to the project. Between fox-app
 (project detection, local read-only scanning, screen change detection) and
 fox-realtime (the coach). Extends C3 (workspace sync, screen capture).
@@ -11,9 +11,9 @@ fox-realtime (the coach). Extends C3 (workspace sync, screen capture).
 - **Read-only, always.** The app reads files and git state; the server only
   receives copies. No tool, frame or prompt can write to disk or execute.
 - **Proactive, not chatty.** The coach speaks when something new is worth
-  saying: a bug in what was just written, an error on screen, a missed
-  requirement, a better next step. It remembers what it already said and
-  stays quiet otherwise.
+  saying: a bug in what was just written or an error on screen. It never
+  sends next steps or tips (v2, 2026-12-18): there is no time to read them in
+  a live call. It remembers what it already said and stays quiet otherwise.
 - **Works without access.** With no project connected it still coaches from
   the conversation and screenshots: commands to run, files to create, code to
   type.
@@ -152,16 +152,11 @@ review.
 
 **Progress.** Every edits review starts from what changed since the last one:
 the changed paths with added/removed line counts and the `project_diff` text,
-plus the conversation so the coach knows the task the interviewer set. If the
-candidate did what an open `next` or `bug` note asked, the coach puts its id in
-`resolved` and, while the task is not finished, states the following concrete
-step as a new `next` note ("Next: add the repository query"). Exactly one
-`next` note is open at a time: when a new one is emitted the server resolves
-the previous open `next` (unless the model already did), so the candidate
-always sees the current step. A reply that names several `next` notes keeps
-only the newest one; the others are dropped before they are sent. Notes are
-sent before the resolves of the same review and the server only resolves ids
-the client has actually received. A bug is reported as soon as it appears in
+plus the conversation so the coach knows the task the interviewer set. If an open
+note is fixed, the coach puts its id in `resolved`. Notes of any severity other
+than `bug` or `error` are dropped by the server before they get an id. Notes
+are sent before the resolves of the same review and the server only resolves
+ids the client has actually received. A bug is reported as soon as it appears in
 the change.
 
 Output: a coach note.
@@ -169,23 +164,27 @@ Output: a coach note.
 ```json
 {"type": "coach.note", "id": "n7", "turn_id": "…", "severity": "bug",
  "title": "Off-by-one in pagination", "path": "src/api/list.py", "line": 58,
- "markdown": "**What's wrong:** …\n**Do next:** …\n```bash\npytest tests/test_list.py\n```"}
+ "lang": "python", "code": "def page(rows, n):\n    return rows[n * SIZE:(n + 1) * SIZE]",
+ "markdown": "Page + 1 skips the first row of every page."}
 ```
 
 | Field | Notes |
 |---|---|
-| `severity` | `bug` \| `error` (something on screen failed) \| `next` (next step) \| `tip` |
+| `severity` | `bug` \| `error` (something on screen failed). `next` and `tip` were removed in v2; clients ignore unknown severities |
 | `title` | ≤ 70 chars |
 | `path`, `line` | optional location |
-| `markdown` | ≤ 120 words: what is wrong, why, what to do, and a command or code snippet to type when it helps |
+| `code` | optional: the corrected version of the smallest complete unit (function, method or block) that contains the problem, ≤ 60 lines, no fences. Shown as code, never written to disk |
+| `lang` | optional fence language of `code` (`[a-z0-9+#.-]`, ≤ 20 chars) |
+| `markdown` | ≤ 25 words: one sentence on what was wrong |
 
 `{"type": "coach.resolved", "id": "n7"}` when the coach sees the issue was
 fixed (the user did it; the coach never does). The server keeps every note of
 the session with a fingerprint (path + title) and does not repeat a note that
 is open or was resolved unless the code regressed.
 
-The overlay shows notes in the Code tab as a stack, newest first, with the
-severity colour; resolved notes collapse. The Say panel is not used for coach
+The overlay shows a note's `code` as a new version of a "fix" item for that
+file in the Code tab (see the app's items view); a note without `code` shows as
+one line. Resolved notes collapse. The Say panel is not used for coach
 notes unless the user asked by voice.
 
 ## 6. Screen as a tool

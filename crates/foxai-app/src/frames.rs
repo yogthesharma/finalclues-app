@@ -363,7 +363,7 @@ pub struct CoachNote {
     pub id: String,
     /// Turn that produced it.
     pub turn_id: String,
-    /// `bug`, `error`, `next` or `tip`.
+    /// `bug` or `error` (the server only sends those two).
     pub severity: String,
     /// Short title.
     pub title: String,
@@ -373,6 +373,11 @@ pub struct CoachNote {
     pub line: i64,
     /// Note body markdown.
     pub markdown: String,
+    /// Corrected snippet the note proposes (at most 40 lines; empty when the
+    /// note only describes the problem).
+    pub code: String,
+    /// Language of `code` (`python`, `ts`, …; empty when unknown).
+    pub lang: String,
     /// Remaining fields.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
@@ -1174,6 +1179,7 @@ mod tests {
             "type": "coach.note", "id": "n7", "turn_id": "t1", "severity": "bug",
             "title": "Off-by-one in pagination", "path": "src/api/list.py", "line": 58,
             "markdown": "**What's wrong:** …",
+            "code": "for i in range(len(items) - 1):", "lang": "python",
         })) {
             ServerFrame::CoachNote(frame) => {
                 assert_eq!(frame.severity, "bug");
@@ -1181,16 +1187,21 @@ mod tests {
                 assert_eq!(frame.path, "src/api/list.py");
                 assert_eq!(frame.line, 58);
                 assert!(frame.markdown.contains("What's wrong"));
+                assert_eq!(frame.code, "for i in range(len(items) - 1):");
+                assert_eq!(frame.lang, "python");
             }
             other => panic!("expected coach.note, got {other:?}"),
         }
-        // `path`/`line` are optional.
-        match parse(json!({"type": "coach.note", "id": "n8", "severity": "tip",
-                           "title": "Add an index", "markdown": "Do next."}))
-        {
+        // `path`/`line`/`code`/`lang` are optional.
+        match parse(
+            json!({"type": "coach.note", "id": "n8", "severity": "error",
+                           "title": "Add an index", "markdown": "Do next."}),
+        ) {
             ServerFrame::CoachNote(frame) => {
                 assert_eq!(frame.path, "");
                 assert_eq!(frame.line, 0);
+                assert_eq!(frame.code, "");
+                assert_eq!(frame.lang, "");
             }
             other => panic!("expected coach.note, got {other:?}"),
         }

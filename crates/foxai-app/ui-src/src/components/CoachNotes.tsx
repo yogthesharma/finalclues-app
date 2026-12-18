@@ -1,4 +1,4 @@
-import { ChevronRight, CircleCheck, CircleDot, Lightbulb, TriangleAlert } from "lucide-react";
+import { ChevronRight, CircleCheck, TriangleAlert } from "lucide-react";
 
 import { cn } from "../lib/cn";
 import { projectBasename, sameProjectFile } from "../lib/project";
@@ -9,12 +9,10 @@ import { Badge } from "./ui/Badge";
 
 const SEVERITY: Record<
   CoachSeverity,
-  { label: string; icon: typeof CircleDot; className: string }
+  { label: string; icon: typeof TriangleAlert; className: string }
 > = {
   bug: { label: "Bug", icon: TriangleAlert, className: "text-destructive bg-destructive/10" },
   error: { label: "Error", icon: TriangleAlert, className: "text-warning bg-warning/10" },
-  next: { label: "Next", icon: CircleDot, className: "text-info bg-info/10" },
-  tip: { label: "Tip", icon: Lightbulb, className: "text-muted-foreground inner-surface-strong" },
 };
 
 function NoteBody({ note, collapsed }: { note: CoachNote; collapsed: boolean }): React.ReactElement {

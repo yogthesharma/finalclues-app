@@ -3,8 +3,24 @@
  */
 
 /** "Ctrl+Alt+R" reads as "⌃⌥R" on a Mac. */
+const KEY_NAMES: Record<string, string> = {
+  BracketLeft: "[",
+  BracketRight: "]",
+  Period: ".",
+  Comma: ",",
+  Slash: "/",
+};
+
+/** "Ctrl+Alt+BracketLeft" reads as "Ctrl+Alt+[". */
+function keyNames(value: string): string {
+  return value.replace(
+    /\b(BracketLeft|BracketRight|Period|Comma|Slash)\b/g,
+    (key) => KEY_NAMES[key] ?? key,
+  );
+}
+
 export function prettyKeys(text: unknown): string {
-  const value = String(text ?? "");
+  const value = keyNames(String(text ?? ""));
   if (!/Mac/.test(navigator.platform)) {
     return value.replace(/CmdOrCtrl/g, "Ctrl");
   }

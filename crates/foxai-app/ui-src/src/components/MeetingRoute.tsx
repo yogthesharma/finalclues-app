@@ -32,6 +32,7 @@ import { Tabs } from "./ui/Tabs";
 import { AnswerSourceLine } from "./AnswerSourceLine";
 import { CoachNotes } from "./CoachNotes";
 import { DesignBoard } from "./DesignBoard";
+import { ItemsPanel } from "./ItemsPanel";
 import { EarlierMenu } from "./PanelHistory";
 import { ProjectPanel } from "./ProjectPanel";
 import { StreamingMarkdown } from "./StreamingMarkdown";
@@ -49,22 +50,20 @@ const TAB_ICONS: Record<TabName, typeof Network> = {
   notes: NotebookText,
 };
 
-/** Shrink the details' text until they fit, down to a size still readable. */
-function useFitDetails(deps: unknown[]): void {
+/**
+ * The details keep one readable size. They used to shrink to avoid scrolling,
+ * down to 10px; now they scroll instead (the scroll shortcuts move them).
+ */
+function useFixedDetailSize(deps: unknown[]): void {
   useLayoutEffect(() => {
     document
       .querySelectorAll<HTMLElement>(".tab-panel:not([hidden])")
-      .forEach((box) => {
-        let size = 13;
-        box.style.setProperty("--detail-size", `${size}px`);
-        while (size > 10 && box.scrollHeight > box.clientHeight + 1) {
-          size -= 0.5;
-          box.style.setProperty("--detail-size", `${size}px`);
-        }
-      });
+      .forEach((box) => box.style.setProperty("--detail-size", "13px"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }
+
+const CODE_VIEWS = ["Answer", "Project"];
 
 function SaveFolderPanel(): React.ReactElement | null {
   const [open, setOpen] = useState(false);
@@ -338,7 +337,20 @@ export function MeetingRoute(): React.ReactElement {
   const sections = activeTabState.sections ?? [];
   const sectionVisible = sections.length >= 2;
 
-  useFitDetails([activeTab, tabs, detailVisible]);
+  useFixedDetailSize([activeTab, tabs, detailVisible]);
+
+  // With a project shared, the Code tab can show the answer's items or the
+  // project. Every new item or version brings the Answer view back.
+  const hasItems = state.items.items.length > 0;
+  const latestItemAt = state.items.items[0]?.updatedAt ?? 0;
+  const [codeView, setCodeView] = useState<0 | 1>(0);
+  useEffect(() => {
+    setCodeView(0);
+  }, [latestItemAt, state.items.activeKey]);
+  const showItems =
+    hasItems &&
+    !tabs.code.loading &&
+    (!projectConnected || codeView === 0);
 
   const latest = heard[heard.length - 1];
   const hasHeard = Boolean(latest && String(latest.text ?? "").trim());
@@ -537,13 +549,26 @@ export function MeetingRoute(): React.ReactElement {
                       "markdown tab-panel min-h-0 rounded-[12px] border border-border leading-[1.45]",
                       name === "design" && boardVisible
                         ? "flex flex-col overflow-hidden p-3"
-                        : name === "code" && projectConnected
-                          ? "project-tab flex flex-col overflow-hidden p-0"
-                          : "overflow-y-auto p-3",
+                        : name === "code" && showItems
+                          ? "flex flex-col gap-1.5 overflow-hidden p-2"
+                          : name === "code" && projectConnected
+                            ? "project-tab flex flex-col overflow-hidden p-0"
+                            : "overflow-y-auto p-3",
                     )}
                   >
+                    {name === "code" && projectConnected && hasItems && (
+                      <SegmentedControl
+                        ariaLabel="Code view"
+                        options={CODE_VIEWS}
+                        value={codeView}
+                        onSelect={(index) => setCodeView(index === 1 ? 1 : 0)}
+                        className={cn("shrink-0", !showItems && "m-2 mb-0")}
+                      />
+                    )}
                     {name === "design" && boardVisible ? (
                       <DesignBoard />
+                    ) : name === "code" && showItems ? (
+                      <ItemsPanel />
                     ) : name === "code" &&
                       codeTabMode(projectConnected, hasText) === "project" ? (
                       <ProjectPanel />

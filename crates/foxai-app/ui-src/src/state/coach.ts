@@ -6,7 +6,8 @@
  * The notes are display state only: the server owns the session's note list.
  */
 
-export type CoachSeverity = "bug" | "error" | "next" | "tip";
+/** Only bugs and errors are shown; next steps and tips were removed (C14 v2). */
+export type CoachSeverity = "bug" | "error";
 
 export interface CoachNote {
   id: string;
@@ -18,6 +19,9 @@ export interface CoachNote {
   /** Line in that file, 0 when unknown. */
   line: number;
   markdown: string;
+  /** Corrected code the note proposes (shown as a fix item), or empty. */
+  code: string;
+  lang: string;
   resolved: boolean;
 }
 
@@ -29,31 +33,36 @@ export interface CoachNotePayload {
   path?: unknown;
   line?: unknown;
   markdown?: unknown;
+  code?: unknown;
+  lang?: unknown;
 }
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function severityOf(value: unknown): CoachSeverity {
+function severityOf(value: unknown): CoachSeverity | null {
   const severity = text(value).toLowerCase();
-  return severity === "bug" || severity === "error" || severity === "next" || severity === "tip"
-    ? severity
-    : "tip";
+  return severity === "bug" || severity === "error" ? severity : null;
 }
 
 /** Add or refresh one note; the newest note sits at index 0. */
 export function applyCoachNote(notes: CoachNote[], payload: CoachNotePayload | undefined): CoachNote[] {
   const id = text(payload?.id);
   if (!id) return notes;
+  const severity = severityOf(payload?.severity);
+  // An older server may still send next steps or tips: they are not shown.
+  if (!severity) return notes;
   const note: CoachNote = {
     id,
     turnId: text(payload?.turn_id),
-    severity: severityOf(payload?.severity),
+    severity,
     title: text(payload?.title),
     path: text(payload?.path),
     line: Number(payload?.line) > 0 ? Number(payload?.line) : 0,
     markdown: text(payload?.markdown),
+    code: text(payload?.code),
+    lang: text(payload?.lang),
     resolved: false,
   };
   if (!note.title && !note.markdown) return notes;

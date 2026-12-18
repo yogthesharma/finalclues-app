@@ -50,6 +50,14 @@ pub enum Action {
     ProjectParent,
     /// Toggle the project/single-file view (`project_toggle_mode`).
     ProjectToggleMode,
+    /// Show the previous version of the shown code item (`version_prev`).
+    VersionPrev,
+    /// Show the next version of the shown code item (`version_next`).
+    VersionNext,
+    /// Show the previous file or snippet (`item_prev`).
+    ItemPrev,
+    /// Show the next file or snippet (`item_next`).
+    ItemNext,
     /// Undo the last answer (`undo`).
     Undo,
     /// Scroll the overlay up (`scroll_up`).
@@ -160,6 +168,10 @@ pub fn action_for(name: &str) -> Option<Action> {
         "project_prev" => Action::ProjectPrev,
         "project_parent" => Action::ProjectParent,
         "project_toggle_mode" => Action::ProjectToggleMode,
+        "version_prev" => Action::VersionPrev,
+        "version_next" => Action::VersionNext,
+        "item_prev" => Action::ItemPrev,
+        "item_next" => Action::ItemNext,
         "undo" => Action::Undo,
         "scroll_up" => Action::ScrollUp,
         "scroll_down" => Action::ScrollDown,
@@ -198,6 +210,12 @@ pub fn command_for(action: Action) -> Command {
         Action::ProjectPrev => Command::Project("prev_file".to_owned()),
         Action::ProjectParent => Command::Project("parent".to_owned()),
         Action::ProjectToggleMode => Command::Project("toggle_mode".to_owned()),
+        // The overlay's Code tab pages through the items and their versions
+        // itself, so these travel as page commands (like `copy` and `help`).
+        Action::VersionPrev => Command::Page("version_prev"),
+        Action::VersionNext => Command::Page("version_next"),
+        Action::ItemPrev => Command::Page("item_prev"),
+        Action::ItemNext => Command::Page("item_next"),
         Action::Undo => Command::Undo,
         Action::ScrollUp => Command::Scroll {
             dx: 0.0,
@@ -528,6 +546,10 @@ mod tests {
             "project_prev",
             "project_parent",
             "project_toggle_mode",
+            "version_prev",
+            "version_next",
+            "item_prev",
+            "item_next",
             "undo",
             "scroll_up",
             "scroll_down",
@@ -613,6 +635,10 @@ mod tests {
             Action::ProjectPrev,
             Action::ProjectParent,
             Action::ProjectToggleMode,
+            Action::VersionPrev,
+            Action::VersionNext,
+            Action::ItemPrev,
+            Action::ItemNext,
             Action::Undo,
             Action::ScrollUp,
             Action::ScrollDown,
@@ -736,6 +762,18 @@ mod tests {
             command_for(Action::ProjectToggleMode),
             Command::Project("toggle_mode".to_owned())
         );
+        // Item and version paging travels to the page like `copy`/`help`.
+        assert_eq!(
+            command_for(Action::VersionPrev),
+            Command::Page("version_prev")
+        );
+        assert_eq!(
+            command_for(Action::VersionNext),
+            Command::Page("version_next")
+        );
+        assert_eq!(command_for(Action::ItemPrev), Command::Page("item_prev"));
+        assert_eq!(command_for(Action::ItemNext), Command::Page("item_next"));
+        assert!(command_frame(&Command::Page("version_next")).is_none());
         assert_eq!(
             command_for(Action::ScrollDown),
             Command::Scroll {

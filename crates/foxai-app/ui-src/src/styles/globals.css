@@ -540,6 +540,12 @@
   .code-gutter {
     min-width: 2.2em;
   }
+  /* Inside the dark viewer the primary tint is dark on dark: mark focused and
+     changed lines with the lime accent instead, so they stay visible. */
+  .code-viewer .code-line-focus {
+    background: color-mix(in srgb, var(--lime) 14%, transparent);
+    box-shadow: inset 2px 0 0 var(--lime);
+  }
   .code-note,
   .code-suggestion {
     --foreground: var(--panel-foreground, var(--foreground));
@@ -1060,6 +1066,9 @@
 
   /* ── Detail panels and the home list ───────────────────────────────────── */
   .tab-panel {
+    /* The panel is capped at --max-height and clips what does not fit, so a
+       detail panel needs its own limit to scroll instead of being cut off. */
+    max-height: max(260px, calc(var(--max-height, 720px) * 0.55));
     font-size: var(--detail-size, var(--text-base));
     scrollbar-width: thin !important;
     scrollbar-color: color-mix(in srgb, var(--foreground) 35%, transparent) transparent;
